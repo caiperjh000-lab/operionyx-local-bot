@@ -1,88 +1,185 @@
-# OPERIONYX Demo
+# OPERIONYX Local Bot (Qwen4 + Basalt)
 
-**OPERIONYX의 초기 개발 버전**으로, Discord 메시지를 통해 PC의 AI 에이전트(Claude Code 또는 로컬 Qwen4/Basalt)에 작업을 요청하고 결과를 확인할 수 있는 개인용 AI 작업 플랫폼입니다.
+**Claude Code CLI나 Claude 구독 없이, 내 PC의 로컬 모델(Qwen4 / Basalt)로 동작하는 디스코드 AI 에이전트 봇**입니다.
 
-내 PC에서 실행되며, 휴대폰을 포함한 Discord 환경에서 프로젝트 작업을 요청하고 진행 상황과 결과를 확인할 수 있습니다.
+디스코드 DM이나 서버 채널에서 말을 걸면 로컬 OpenAI 호환 서버(`http://127.0.0.1:8080/v1`)의 `qwen4`가 도구를 사용해 작업 폴더의 파일을 읽고, 고치고, 테스트하고, 결과를 보고합니다. 대화·진행 상황·검토·예약·기억은 모두 디스코드에서 그대로 씁니다.
+
+- 저장소: <https://github.com/caiperjh000-lab/operionyx-local-bot>
+- 기반: [OPERIONYX Demo](https://github.com/caiperjh000-lab/claude-discord-bot)의 기능을 유지하면서 로컬 백엔드(`AGENT_BACKEND=local`)를 추가한 버전입니다.
+- 로컬 백엔드는 Claude Code 실행 파일도, Anthropic API 키도, Claude 구독도 사용하지 않습니다. (디스코드와의 통신은 인터넷을 사용합니다.)
 
 ```text
-나   src/app.js의 로그인 함수에 입력 검증 추가해줘
-봇   🧭 로그인 함수와 테스트 파일을 먼저 확인하겠습니다.
-봇   입력 검증을 추가했습니다. 빈 값과 너무 긴 값을 거부하고, 테스트 3개를 더했습니다.
+나   temp-converter.js에 화씨 변환 함수를 추가해줘
+봇   🧭 temp-converter.js와 시험 파일을 먼저 확인하겠습니다.
+봇   화씨 변환 함수와 테스트를 추가했습니다. 테스트 4개가 모두 통과했습니다.
 ```
-
-- Claude 구독 계정(Pro, Max 등)으로 Claude Code를 쓰거나, OpenAI 호환 로컬 모델 서버(Basalt + Qwen4 등, `AGENT_BACKEND=local`)를 씁니다.
-- Windows, Linux(Ubuntu 등), macOS 환경을 지원합니다.
-- Owner·Reviewer·Moderator 역할을 통해 작업과 검토를 분리합니다.
-- 작업 진행 상황을 먼저 알리고, 완료 여부와 결과를 보고합니다.
-- 허용된 사용자와 작업 폴더를 기준으로 실행을 통제합니다.
-
-> 이 저장소는 OPERIONYX의 초기 개발 및 검증을 위한 데모 버전입니다. 기능별 구현 상태와 검증 범위는 아래 문서에서 구분해 안내합니다.
 
 ## 할 수 있는 일
 
-- **말로 일 시키기**: DM이나 멘션으로 "이 오류 고쳐줘", "테스트 추가해줘"라고 보내면 됩니다. 이미지를 첨부하면 Claude가 열어 봅니다.
+- **말로 일 시키기**: DM이나 멘션으로 "이 오류 고쳐줘", "테스트 추가해줘"라고 보내면 됩니다. 이미지를 첨부하면 로컬 모델이 열어 봅니다.
 - **먼저 알려주는 봇**: 시작할 때 무엇을 하려는지, 길어지면 진행 상황을, 끝나면 결과를 묻지 않아도 올립니다.
 - **검토까지 맡기기**: `!검토`를 붙이면 오너가 작업하고, 리뷰어가 검사하고, 의견이 갈리면 중재자가 판정합니다. 끝나면 완료인지 미완료인지 밝힙니다.
 - **예약 작업**: `!예약 평일 09:00 할 일`처럼 정해 두면 그 시각에 일하고 결과를 올립니다.
+- **오래 남는 기억**: `!기억`으로 대화가 바뀌어도 남는 기억을 보고, 고치고, 지웁니다. 기억은 `G:\ai\memory` 같은 일반 `.md` 파일로 저장됩니다.
 - **한국어 명령어**: 디스코드 입력창에 `/`를 치면 한국어 명령어 목록이 설명과 함께 뜹니다.
-- **안전장치**: 작업 폴더 밖과 비밀 파일은 막혀 있고, 인증 앱 코드 잠금을 켜면 디스코드 계정이 도용돼도, 잠겨 있는 동안에는 봇을 쓸 수 없습니다.
+- **안전장치**: 작업 폴더 밖과 `.env` 같은 비밀 파일은 막혀 있고, 허용한 도구와 승인 규칙 안에서만 실행합니다.
 - **선택 기능**: 명령을 디스코드 버튼으로 허용·거부하기, 오너·리뷰어·중재자를 각자의 이름으로 보이기, 다른 기기(우분투 등)에 접속해 관리하기.
 
-## 설치
+## 동작 구조
 
-10~15분쯤 걸립니다. 자세한 설명과 막혔을 때의 해결 방법은 [설치 안내](docs/install.md)에 있습니다.
+```text
+Discord
+   │  메시지 · 슬래시 명령 · 버튼 · 첨부 이미지
+   ▼
+bot.js  (권한 · 승인 · 검토/중재 · 예약 · 기억 · 진행 표시)
+   │  OpenAI 호환 Chat Completions + 도구 호출
+   ▼
+local-agent.js  (Read · Write · Edit · Glob · Grep · Bash)
+   │  HTTP  http://127.0.0.1:8080/v1
+   ▼
+Basalt 서버  ──  Qwen4 (qwen4, 262144 컨텍스트, 이미지 입력 지원)
+```
 
-**준비물**
+- `AGENT_BACKEND=local`이면 오너·리뷰어·중재자·예약 작업이 모두 `LOCAL_MODEL`(기본 `qwen4`)을 씁니다. `MODEL`·`REVIEW_MODEL`·`ARBITER_MODEL`·`SCHEDULE_MODEL`은 무시됩니다.
+- 기존 Claude Code 백엔드(`AGENT_BACKEND=claude`)도 코드에 그대로 남아 있습니다. 이 저장소의 기본 실행 설정은 로컬 백엔드입니다.
+- 로컬 백엔드에서 샌드박스(`SANDBOX=true`)는 지원하지 않습니다.
 
-- Windows 10·11, Linux, macOS 중 하나인 PC (봇은 이 PC가 켜져 있는 동안 동작합니다)
-- Claude Code를 쓸 수 있는 Claude 구독 계정, 그리고 디스코드 계정
-- Git, Node.js 20.12 이상, Claude Code 2.1.259 이상. **없으면 설치 도우미가 물어본 뒤 설치**하므로 미리 준비하지 않아도 됩니다.
+## 준비물
 
-### 1. 디스코드 봇 만들기
+| 준비물 | 설명 |
+|---|---|
+| PC | Windows 10·11, Linux, macOS. 봇은 이 PC가 켜져 있는 동안 동작합니다 |
+| Node.js | **Node.js 20.12 이상** |
+| Git | 저장소 받기와 작업 폴더 변경 확인용 |
+| Basalt + Qwen4 | `http://127.0.0.1:8080/v1`에서 OpenAI 호환 API 제공. `GET /health`가 `status: "ok"`, `loaded: true`를 돌려주면 준비 완료 |
+| 디스코드 봇 | 디스코드 개발자 포털에서 만든 봇 토큰, **Message Content Intent** 켬, 내 사용자 ID |
+| 휴대폰 인증 앱 (권장) | `TOTP_SECRET` 코드 잠금을 켤 때 사용 |
 
-1. <https://discord.com/developers/applications> → **New Application** → 이름을 정하고 **Create**
-2. 왼쪽 **Bot** → **Reset Token** → **Copy**로 토큰을 복사해 둡니다. 토큰은 봇의 비밀번호이니 누구에게도 보여주지 마세요.
-3. 같은 화면 아래쪽의 **Message Content Intent**를 켜고 **Save Changes**
-4. 디스코드 앱에서 **설정 → 고급 → 개발자 모드**를 켠 뒤, 내 프로필을 눌러 **사용자 ID 복사**
+> 원본 Claude Code 백엔드(`AGENT_BACKEND=claude`)를 쓰려면 **Claude Code 2.1.259 이상**과 Claude 구독 계정이 추가로 필요합니다. 로컬 백엔드에는 필요하지 않습니다.
 
-### 2. 한 줄로 설치하기
+### Basalt 서버 켜기
 
-**Windows**: 시작 메뉴에서 PowerShell을 열고 아래 한 줄을 붙여 넣습니다. 관리자 권한으로 열 필요는 없습니다. Git이나 Node.js를 새로 설치할 때 "이 앱이 디바이스를 변경하도록 허용하시겠어요?"라는 창이 뜨면 **예**를 누르세요.
+Basalt가 `G:\ai\basalt`에 설치돼 있고 `G:\ai\run_serve.ps1`이 준비돼 있다면:
+
+```powershell
+Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','G:\ai\run_serve.ps1'
+Invoke-RestMethod http://127.0.0.1:8080/health
+```
+
+`status: ok`, `model: qwen4`, `loaded: true`, `max_context: 262144`가 나오면 됩니다. PC를 재부팅하면 Basalt 서버도 다시 켜야 합니다.
+
+## 설치와 실행
+
+### 1. 저장소 받기
+
+```powershell
+git clone https://github.com/caiperjh000-lab/operionyx-local-bot.git
+cd operionyx-local-bot
+npm install
+Copy-Item .env.example .env
+```
+
+Linux·macOS에서는 `cp .env.example .env`를 씁니다.
+
+### 2. `.env` 설정
+
+`.env`를 열어 아래 항목을 채웁니다. 비밀값(토큰)은 절대 채팅·깃허브·스크린샷에 남기지 마세요.
+
+```ini
+# 디스코드
+DISCORD_BOT_TOKEN=내_봇_토큰
+ALLOWED_USER_IDS=내_디스코드_사용자_ID
+ALLOWED_CHANNEL_IDS=멘션_없이_답할_채널_ID   # 선택, 비워도 됨
+
+# 에이전트 백엔드: 로컬 모델
+AGENT_BACKEND=local
+LOCAL_BASE_URL=http://127.0.0.1:8080/v1
+LOCAL_MODEL=qwen4
+LOCAL_CONTEXT_WINDOW=262144
+LOCAL_MEMORY_DIR=G:\ai\memory
+
+# 작업 폴더 (봇 폴더·상태 폴더와 다른 폴더여야 함)
+WORKING_DIR=G:\ai\workspace
+STATE_DIR=.
+
+# 도구와 검토
+ALLOWED_TOOLS=Read,Edit,Write,Glob,Grep,Bash(npm test),Bash(node --test *)
+REVIEW_MODE=command
+REVIEW_TOOLS=Read,Glob,Grep
+ARBITER_MODE=on
+PERSONAS=on
+APPROVALS=false
+SANDBOX=false
+```
+
+- **Windows 경로**는 큰따옴표 없이 적거나 작은따옴표로 감싸세요. 큰따옴표로 감싸면 `\n`이 줄바꿈으로 바뀌어 봇이 켜지지 않습니다.
+- `WORKING_DIR`은 git 저장소로 만들어 두면 변경 내역 확인과 검토가 수월합니다 (`git init` 후 첫 커밋).
+- `ALLOWED_TOOLS`에 `Bash(...)`를 넣을 때는 반드시 범위를 지정하세요. 비밀번호·토큰 같은 값은 `DENY_RULES`와 기본 차단 규칙이 막아 줍니다.
+- 전체 설정 항목과 설명은 [.env.example](.env.example)과 [설정 안내](docs/settings.md)에 있습니다.
+
+### 3. 점검하고 켜기
+
+```powershell
+# 설정·Basalt 연결·작업 폴더 점검
+node tools/selftest.mjs check
+
+# 봇 켜기 (터미널에서 바로 보며 실행)
+npm start
+```
+
+로그에 아래처럼 나오면 정상입니다.
+
+```text
+[INFO] 로그인: OPERIONYX#2106 (허용 사용자 1명, ... 백엔드 local, 모델 qwen4 (http://127.0.0.1:8080/v1), ...)
+[INFO] 슬래시 명령어 13개 등록 (/도움말, /검토 …)
+```
+
+디스코드에서 봇에게 DM으로 `!도움말`을 보내 보세요. 카드가 오면 성공입니다.
+(코드 잠금을 켰다면 먼저 `!잠금해제 123456`처럼 인증 앱의 코드를 보냅니다.)
+
+### 4. 창 없이 켜고 자동 시작하기
+
+Windows에서는 봇 폴더의 `manage.bat`을 더블클릭하면 메뉴가 나옵니다.
+
+| 메뉴 | 하는 일 |
+|---|---|
+| 1. 켜기 · 2. 끄기 · 3. 다시 켜기 | 봇을 뒤에서 켜고 끕니다. `.env`를 바꾼 뒤에는 3번으로 적용합니다 |
+| 4. 로그 보기 | `logs/bot.log`와 `logs/bot.err.log` 끝부분을 봅니다 |
+| 5. 자동 시작 등록 · 6. 자동 시작 해제 | Windows 로그인 시 창 없이 자동으로 켜지게 등록/해제합니다 |
+| 7. 기능 시험 | 설정 점검부터 중재자까지 시험합니다 ([기능 시험](docs/testing.md)) |
+| 8. 설치·설정 도우미 | 원본 Claude Code 기준 도우미입니다. 로컬 모드에서는 `.env`를 직접 고치는 편을 권장합니다 |
+| 9. 업데이트 | 원본 저장소 기준 업데이트입니다. 이 저장소는 `git pull`로 받은 뒤 3번으로 다시 켜세요 |
+
+- **같은 봇 토큰으로 두 봇을 동시에 켜지 마세요.** 같은 메시지에 두 번 답할 수 있습니다. 예전 폴더(예: `C:\Users\caipe\claude-discord-bot`)의 봇이 켜져 있다면 먼저 끄고, 자동 시작도 이 폴더로 옮기세요.
+- `manage.bat`의 설치 도우미와 한 줄 설치 스크립트는 아직 원본 Claude Code 설치·로그인 흐름을 확인합니다. 로컬 백엔드에서는 [.env.example](.env.example)을 참고해 `.env`를 직접 설정하는 것이 확실합니다.
+
+<details>
+<summary><b>참고: 원본 Claude Code 백엔드용 한 줄 설치 (Upstream)</b></summary>
+
+아래 명령은 원본 `claude-discord-bot` 저장소를 받아 Claude Code 기준으로 설치하는 명령입니다. 이 저장소의 로컬 백엔드 설치에는 쓰지 마세요.
+
+**Windows**
 
 ```powershell
 irm https://raw.githubusercontent.com/caiperjh000-lab/claude-discord-bot/main/install.ps1 | iex
 ```
 
-**Linux · macOS**: 터미널에 아래 한 줄을 붙여 넣습니다.
+**Linux · macOS**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/caiperjh000-lab/claude-discord-bot/main/install.sh | bash
 ```
 
-그다음은 화면의 물음에 답하면 됩니다.
+자세한 절차는 [설치 안내](docs/install.md)에 있습니다.
 
-| 순서 | 하는 일 |
-|---|---|
-| 프로그램 확인 | Git, Node.js, Claude Code가 없으면 "설치할까요?"라고 묻고 설치합니다 |
-| 봇 내려받기 | 홈 폴더의 `claude-discord-bot` 폴더에 받습니다 |
-| 설정 | **1번에서 복사한 토큰과 사용자 ID**, 작업 폴더, 인증 앱 코드 잠금을 묻습니다. 토큰이 맞는지 바로 확인해 주고, 봇을 서버에 초대하는 주소도 알려줍니다 |
-| Claude 로그인 | 로그인이 안 돼 있으면 브라우저를 열어 로그인합니다 |
-| 점검하고 켜기 | 설정이 맞는지 확인한 뒤 봇을 켜고, PC를 켜면 자동으로 켜지게 등록할지 묻습니다 |
-
-- 프로그램(Git, Node.js, Claude Code)을 설치할 때는 먼저 무엇을 받는지 알려주고 묻습니다. 윈도우의 보안 설정은 바꾸지 않습니다.
-- 중간에 멈췄다면 같은 줄을 다시 실행하세요. 이미 된 단계는 건너뛰고 이어서 합니다.
-- macOS에서는 설치 도우미가 Git을 설치하지 않습니다. 개발자 도구를 설치하라는 안내가 나오면 설치한 뒤 같은 줄을 다시 실행하세요. 자동 시작 등록도 묻지 않습니다.
-
-### 3. 써 보기
-
-디스코드에서 봇에게 DM으로 `!도움말`을 보내 보세요. 명령어 목록이 오면 성공입니다. (코드 잠금을 켰다면 먼저 `!잠금해제 123456`처럼 인증 앱의 코드를 보냅니다.)
+</details>
 
 ## 쓰는 법
 
 봇에게 **DM**을 보내거나, 서버 채널에서 **봇을 멘션**하면 됩니다. 같은 채널에서는 대화가 이어집니다.
 
 ```
-src/app.js의 로그인 함수에 입력 검증 추가해줘
+temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 !검토 이 프로젝트 구조를 분석해줘
 !예약 평일 18:30 오늘 바뀐 내용 요약해줘
 ```
@@ -91,14 +188,14 @@ src/app.js의 로그인 함수에 입력 검증 추가해줘
 
 | 명령어 | 하는 일 |
 |---|---|
-| (그냥 메시지) · `/작업` | Claude에게 일 맡기기 |
+| (그냥 메시지) · `/작업` | 로컬 모델에게 일 맡기기 |
 | `!검토 할 일` | 오너가 작업하고 리뷰어가 검토. 의견이 갈리면 중재자가 판정 |
 | `!중단` | 하던 작업 멈추기 (작업 중 카드의 [중단] 버튼과 같음) |
 | `!예약 매일 09:00 할 일` · `!예약 목록` · `!예약 삭제 번호` | 예약 작업 등록 · 목록 · 삭제 |
-| `!상태` · `!사용량` | 지금 설정과 작업 상태 · Claude 사용량 |
+| `!상태` · `!사용량` | 지금 설정과 작업 상태 · 사용량 |
 | `!맥락` · `!요약` | 대화가 얼마나 길어졌는지 · 요약하고 새 대화로 |
 | `!초기화` | 대화를 처음부터 다시 시작 |
-| `!기억` | 계속 기억하고 있는 것 보기 · 고치기 · 지우기 |
+| `!기억` · `!기억 보기 번호` · `!기억 수정 번호 내용` · `!기억 삭제 번호` | 계속 기억하고 있는 것 보기 · 고치기 · 지우기 |
 | `!시스템` · `!보안` | PC 상태(CPU·메모리·디스크) · 보안 점검 |
 | `!잠금해제 코드` · `!잠금` | 인증 앱 코드로 잠금 풀기 · 바로 잠그기 (코드 잠금을 켰을 때) |
 | `!기기` | 등록한 다른 기기의 상태 (다른 기기 관리를 켰을 때) |
@@ -106,99 +203,103 @@ src/app.js의 로그인 함수에 입력 검증 추가해줘
 
 기능별 자세한 설명은 [사용법](docs/usage.md)과 [검토 안내](docs/review.md)에 있습니다.
 
-## 켜고 끄기, 업데이트
-
-봇 폴더의 관리 도구로 합니다. **Windows는 `manage.bat`을 더블클릭**, **Linux·macOS는 `./manage.sh`** 를 실행하면 메뉴가 나옵니다.
-
-| 메뉴 | 하는 일 |
-|---|---|
-| 1. 켜기 · 2. 끄기 · 3. 다시 켜기 | 봇을 뒤에서 켜고 끕니다. 설정을 바꾼 뒤에는 3번으로 적용합니다 |
-| 4. 로그 보기 | 봇이 남긴 기록을 봅니다. 답이 없을 때 먼저 보세요 |
-| 5. 자동 시작 등록 · 6. 해제 | Windows: 내 계정으로 로그인하면 봇이 자동으로 시작됩니다.<br>Linux: systemd를 사용할 수 있는 환경에서는 PC 부팅 시 자동 시작됩니다.<br>macOS·Docker·WSL1: 자동 시작 등록을 지원하지 않으므로 관리 도구에서 직접 시작해야 합니다. |
-| 7. 기능 시험 | 설정 점검부터 중재자까지 잘 동작하는지 확인합니다 ([기능 시험](docs/testing.md)) |
-| 8. 설치·설정 도우미 | 빠진 프로그램을 채우고, 설정(토큰, 작업 폴더, 코드 잠금 등)을 바꿉니다 |
-| 9. 업데이트 | 새 버전을 받아 적용합니다. 설정과 기록은 그대로 둡니다 |
-
-압축 파일로 받아 쓰던 예전 봇 폴더는 한 줄 설치를 다시 실행하면 설정을 그대로 둔 채 새 버전으로 바뀝니다 ([설치 안내](docs/install.md#예전에-받아-둔-봇-폴더가-있다면)).
-
 ## 설정 바꾸기
 
-설정은 봇 폴더의 `.env` 파일에 있습니다. 관리 도구의 **8번**(설치·설정 도우미)에서 물음에 답하며 바꾸거나, `.env`를 직접 고친 뒤 **3번**(다시 켜기)으로 적용합니다.
+설정은 봇 폴더의 `.env`에 있습니다. `.env`를 고친 뒤 `manage.bat` → **3. 다시 켜기**(Linux·macOS는 `./manage.sh restart`)로 적용합니다.
 
 | 하고 싶은 일 | 바꿀 설정 |
 |---|---|
-| 다른 프로젝트 폴더에서 일하게 하기 | `WORKING_DIR` |
-| "테스트 돌려줘", "패키지 설치해줘"가 되게 하기 | `ALLOWED_TOOLS` ([명령 실행 허용하기](docs/security.md#명령-실행-허용하기)) |
+| 다른 모델 서버 주소·모델 이름 | `LOCAL_BASE_URL`, `LOCAL_MODEL` |
+| 더 큰/작은 컨텍스트 창 | `LOCAL_CONTEXT_WINDOW` (Basalt qwen4 기본 262144) |
+| 다른 프로젝트 폴더에서 일하게 하기 | `WORKING_DIR` (봇 폴더·상태 폴더와 달라야 함) |
+| 기억 저장 위치 | `LOCAL_MEMORY_DIR` |
+| "테스트 돌려줘"가 되게 하기 | `ALLOWED_TOOLS`에 `Bash(...)` 범위 추가 ([명령 실행 허용하기](docs/security.md#명령-실행-허용하기)) |
 | 모든 작업에 검토 붙이기 | `REVIEW_MODE=always` |
 | 멘션 없이 답할 채널 정하기 | `ALLOWED_CHANNEL_IDS` |
-| Claude 구독 없이 로컬 모델로 돌리기 | `AGENT_BACKEND=local` ([로컬 모델로 돌리기](#로컬-모델basalt--qwen4로-돌리기)) |
+| 역할별 이름 표시 | `PERSONAS=on` (서버에서 봇 역할에 **웹후크 관리** 권한 필요) |
+| 명령 버튼 승인 | `APPROVALS=true` ([보안](docs/security.md)) |
+| 코드 잠금(TOTP) | `TOTP_SECRET` ([설정 안내](docs/settings.md)) |
 
-모든 설정은 [설정 안내](docs/settings.md)와 [.env.example](.env.example)에 있습니다.
+- `LOCAL_BASE_URL`은 `/v1`까지 포함합니다. Basalt 기본 주소는 `http://127.0.0.1:8080/v1`입니다.
+- `LOCAL_MODEL`은 오너·리뷰어·중재자·예약 작업 모두에 적용됩니다.
+- 기억 폴더를 비우면 기본값은 `~/.operionyx/memory`입니다. 이 저장소의 운용 설정은 `LOCAL_MEMORY_DIR=G:\ai\memory`, `WORKING_DIR=G:\ai\workspace`를 씁니다.
+- 모든 설정 항목은 [설정 안내](docs/settings.md)에 있습니다.
 
-## 로컬 모델(Basalt + Qwen4)로 돌리기
+## 기억(메모리)
 
-Claude Code CLI 없이 **OpenAI 호환 로컬 모델 서버**로 봇을 돌릴 수 있습니다. `.env`에 아래처럼 적고 봇을 다시 켜면 됩니다.
+기억은 대화를 초기화(`!초기화`)해도 남습니다. `LOCAL_MEMORY_DIR`에 사람이 읽을 수 있는 `.md` 파일로 저장됩니다.
 
-```ini
-AGENT_BACKEND=local
-LOCAL_BASE_URL=http://127.0.0.1:8080/v1
-LOCAL_MODEL=qwen4
-LOCAL_CONTEXT_WINDOW=262144
-WORKING_DIR=G:\ai\workspace
+```text
+앞으로 계속 기억해줘: 보고서는 항상 결론부터 써줘
+!기억
+!기억 보기 1
+!기억 수정 1 새 내용
+!기억 삭제 1
 ```
 
-- Basalt 서버가 먼저 켜져 있어야 합니다 (`http://127.0.0.1:8080/health`가 `ok`를 돌려주는지 확인). `npm run selftest`가 연결과 모델 이름을 대신 확인해 줍니다.
-- `MODEL`·`REVIEW_MODEL`·`ARBITER_MODEL`·`SCHEDULE_MODEL`은 무시되고 모든 역할이 `LOCAL_MODEL`을 씁니다.
-- `WORKING_DIR`은 봇 폴더·상태 폴더와 다른 폴더여야 합니다 (봇이 자기 `.env`와 상태 파일을 보호 경로로 막습니다).
-- 파일 도구(`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), 채팅 승인, `!검토`·중재, 예약, `!기억`, `!요약`, 이미지 첨부가 그대로 동작합니다. 샌드박스(`SANDBOX`)는 로컬 백엔드에서 지원하지 않습니다.
-- 자세한 설정은 [설정 안내](docs/settings.md#로컬-모델basalt--qwen4로-돌리기-agent_backendlocal)에 있습니다.
+- 기억 파일은 오너 역할에만 주입됩니다. 리뷰어·중재자는 판단이 기억에 휘둘리지 않도록 기억을 받지 않습니다.
+- 비밀번호·토큰 같은 비밀값은 기억에 저장하지 마세요. 암호화되지 않은 `.md` 파일로 저장됩니다.
+- `!맥락`으로 지금 대화에 어떤 기억·맥락이 들어가는지 확인할 수 있습니다.
 
 ## 보안
 
-디스코드 계정이 곧 내 PC에서 일을 시키는 열쇠가 됩니다. 아래는 꼭 지키세요.
+디스코드 계정이 곧 내 PC에서 일을 시키는 열쇠가 됩니다.
 
-- **인증 앱 코드 잠금을 켜세요.** 설치할 때 물어봅니다. 디스코드 계정이 도용돼도 휴대폰의 인증 앱 없이는 잠긴 봇을 쓸 수 없습니다. 한 번 풀면 4시간 동안 풀려 있으니, 다 쓰면 `!잠금`을 보내세요.
-- **봇 토큰과 `.env` 파일을 누구에게도 보여주지 마세요.** 새어 나갔다면 개발자 포털에서 바로 **Reset Token**을 누르세요.
-- **봇을 쓸 사람은 본인 한 명만** 두고, 그 디스코드 계정에 2단계 인증을 켜세요.
-- **필요한 명령만 허용하세요.** 기본 설정에서는 셸 명령을 실행하지 못하고, 작업 폴더 밖과 `.env` 같은 비밀 파일은 읽지 못합니다.
-- **믿을 수 있는 폴더만 작업 폴더로 쓰세요.** 남이 만든 저장소에는 Claude Code가 확인 없이 실행하는 설정이 들어 있을 수 있습니다.
+- **인증 앱 코드 잠금(`TOTP_SECRET`)을 켜세요.** 디스코드 계정이 도용돼도 휴대폰의 인증 앱 없이는 잠긴 봇을 쓸 수 없습니다.
+- **봇 토큰과 `.env`를 누구에게도 보여주지 마세요.** 새어 나갔다면 개발자 포털에서 바로 **Reset Token**을 누르세요.
+- **허용 사용자(`ALLOWED_USER_IDS`)는 본인 한 명만** 두고, 그 디스코드 계정에 2단계 인증을 켜세요.
+- **필요한 도구만 허용하세요.** 로컬 백엔드는 작업 폴더 밖 경로, `.env`, 봇 폴더, 상태 폴더를 보호 경로로 막습니다. `Bash`는 `ALLOWED_TOOLS` 규칙이 있을 때만 동작하며 셸 메타문자(`;`, `|`, `&&` 등)를 쓰는 명령은 허용 규칙 앞에서 거부됩니다.
+- **믿을 수 있는 폴더만 작업 폴더로 쓰세요.** 작업 폴더 안에 `AGENTS.md`·`CLAUDE.md`가 있으면 로컬 모델의 지침에 들어갑니다.
+- 켜져 있는 보호 장치는 디스코드에서 `!보안`으로 볼 수 있습니다. 자세한 내용은 [권한과 보안](docs/security.md)에 있습니다.
 
-지금 켜져 있는 보호 장치는 디스코드에서 `!보안`으로 볼 수 있습니다. 자세한 내용은 [권한과 보안](docs/security.md)에 있습니다.
+## 시험
+
+```bash
+npm test                       # 전체 자동 시험 (531개: 통과 502, 건너뜀 29, 실패 0 — Windows 로컬 기준)
+node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
+node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
+node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
+```
+
+- `test/local-agent.test.js`에 로컬 에이전트 시험 13개가 추가되어 있습니다 (설정 도우미, 도구 권한·차단 경로·읽기 전용 역할·Bash 규칙, 파일 도구 실행, 대화 루프·승인·중단·오류 처리).
+- `flow`·`real` 시험은 임시 폴더에서 돌고 끝나면 지웁니다. 실제 작업 폴더와 디스코드는 건드리지 않습니다.
+- `.env`가 있는 폴더에서는 `node tools/check-tests.mjs`가 의도적으로 실행되지 않습니다 (실사용 설정 보호). 기준선 시험 도구는 `.env`가 없는 복사본에서 실행하세요.
+- 자세한 내용은 [기능 시험](docs/testing.md)에 있습니다.
 
 ## 문제가 생기면
 
-먼저 관리 도구의 **4번**(로그 보기)으로 봇이 남긴 기록을 보세요. 설치 중에 막혔다면 [설치 안내의 "설치가 안 될 때"](docs/install.md#설치가-안-될-때)를 보세요.
+먼저 `manage.bat` → **4. 로그 보기** 또는 `logs/bot.log`·`logs/bot.err.log`를 보세요.
 
 | 증상 | 확인할 것 |
 |---|---|
-| 봇이 메시지에 반응하지 않음 | 봇이 켜져 있는지(관리 도구 → 4번), DM이나 멘션으로 보냈는지, 내 ID가 `ALLOWED_USER_IDS`에 있는지 |
+| 봇이 답을 못 만듦 / `LOCAL_BASE_URL` 연결 오류 | Basalt가 켜져 있는지 `Invoke-RestMethod http://127.0.0.1:8080/health`로 확인하고, `loaded: true`인지 봅니다 |
+| `health`는 되는데 답이 이상함 | `LOCAL_MODEL`이 서버의 모델 이름(`qwen4`)과 같은지, `/v1/models`에 보이는지 확인합니다 |
+| 봇이 메시지에 반응하지 않음 | 봇이 켜져 있는지(관리 도구 → 4번), DM이나 멘션으로 보냈는지, 내 ID가 `ALLOWED_USER_IDS`에 있는지 확인합니다 |
 | "봇이 잠겨 있어요"라고 답함 | `!잠금해제 123456`처럼 인증 앱의 코드를 보냅니다 |
-| `/` 명령어가 안 보이거나 예전 이름으로 보임 | 디스코드에서 `Ctrl+R`을 눌러 새로 고칩니다 |
-| 상태·도움말이 카드가 아니라 글자로 보임 | 서버에서 봇 역할에 **링크 첨부**(Embed Links) 권한이 있는지 (없어도 내용은 같습니다) |
-| "테스트 돌려줘"가 거부됨 | 기본 설정에서는 셸 명령을 쓸 수 없습니다. [명령 실행 허용하기](docs/security.md#명령-실행-허용하기) |
-| 답장이 인증 오류 | 터미널(Windows는 명령 프롬프트)에서 `claude auth login`을 다시 하고 봇을 다시 켭니다 |
-| 로그에 `디스코드가 봇 토큰을 거부했습니다` | 개발자 포털에서 토큰을 새로 받아 8번(설치·설정 도우미)으로 다시 넣습니다 |
-| 로그에 `Message Content Intent가 꺼져 있습니다` | 개발자 포털 → Bot에서 **Message Content Intent**를 켭니다 |
-| 로그에 `Node.js가 너무 오래돼서`, `'claude' 실행 파일을 찾을 수 없습니다`, `필요한 패키지가 설치돼 있지 않습니다` | 8번(설치·설정 도우미)을 실행하면 빠진 것을 채워 줍니다 |
-| 로그에 `디스코드에 연결하지 못했습니다 … 다시 시도합니다`가 계속 나옴 | 인터넷 연결을 확인합니다. 연결되면 봇이 저절로 접속합니다 |
-| 로그에 `WORKING_DIR 값에 줄바꿈이나 탭이 들어 있습니다` | `.env`의 윈도우 경로를 큰따옴표로 감싸지 않았는지 (따옴표 없이 또는 작은따옴표로) |
+| `/` 명령어가 안 보임 | 디스코드에서 `Ctrl+R`로 새로 고칩니다 |
+| `DISCORD_BOT_TOKEN이 비어 있습니다` | `.env`에 토큰을 넣습니다 |
+| 로그에 `디스코드가 봇 토큰을 거부했습니다` | 개발자 포털에서 토큰을 새로 받아 `.env`에 넣습니다 |
+| 로그에 `Message Content Intent가 꺼져 있습니다` | 개발자 포털 → Bot에서 **Message Content Intent**를 켜고 저장합니다 |
+| `WORKING_DIR` 오류 | 작업 폴더가 봇 폴더·상태 폴더와 다른지, 경로를 큰따옴표로 감싸지 않았는지 확인합니다 |
+| 예전 봇과 동시에 답함 | 같은 토큰을 쓰는 다른 폴더의 봇을 끄고 자동 시작을 이 폴더로 옮깁니다 |
+| `Node.js가 너무 오래됐습니다` | Node.js를 20.12 이상으로 올립니다 |
 
 ## 문서
 
 | 문서 | 내용 |
 |---|---|
-| [설치 안내](docs/install.md) | 디스코드 봇 만들기, 한 줄 설치가 하는 일, 업데이트, 직접 설치, 지우기, 설치가 안 될 때 |
 | [사용법](docs/usage.md) | 명령어, 진행 상황 표시와 결과 보고, 이미지 첨부, 예약 작업, 대화 관리, 사용량 아끼기 |
 | [검토 안내](docs/review.md) | 오너·리뷰어·중재자가 일하는 순서, 중재 조건과 판정, 역할별 이름으로 보이기 |
 | [권한과 보안](docs/security.md) | 명령 실행 허용, 채팅 승인, 인증 앱 코드 잠금, 보안 점검, 샌드박스, 보안 원칙 |
-| [설정 안내](docs/settings.md) | 설정 도우미, `.env`의 모든 항목 |
-| [다른 기기 관리와 원격 접속](docs/remote-access.md) | 봇으로 다른 기기 관리하기, 밖에서 내 PC에 접속하기 (Tailscale, SSH, RustDesk, Beszel) |
+| [설정 안내](docs/settings.md) | 설정 도우미, `.env`의 모든 항목, 로컬 모델 설정 |
 | [기능 시험](docs/testing.md) | 잘 동작하는지 확인하는 방법, 확인한 것과 확인하지 못한 것 |
+| [설치 안내](docs/install.md) | 원본 Claude Code 백엔드 기준 설치 절차와 문제 해결 |
+| [다른 기기 관리와 원격 접속](docs/remote-access.md) | 봇으로 다른 기기 관리하기, 밖에서 내 PC에 접속하기 |
 
 ## 알아둘 점
 
-- **기본 Claude 백엔드는 구독 계정으로만 동작합니다.** 환경에 `ANTHROPIC_API_KEY`가 있어도 쓰지 않습니다. 검토·수정·중재는 그때마다 Claude를 한 번씩 더 실행하므로 사용량도 그만큼 늘어납니다. `AGENT_BACKEND=local`이면 Claude 구독 대신 로컬 모델 서버를 씁니다.
+- **로컬 백엔드는 Claude 구독 없이 동작합니다.** Basalt 서버가 켜져 있어야 하며, PC가 꺼지거나 Basalt가 멈추면 봇도 답을 만들지 못합니다.
 - **봇이 꺼져 있는 동안에는 답하지 않습니다.** 그 시간의 예약 작업은 건너뜁니다.
-- **내 Claude Code 설정이 그대로 적용됩니다 (Claude 백엔드).** `~/.claude/settings.json`에 넓은 허용 규칙(예: `Bash` 전체 허용)이 있으면 봇에도 적용됩니다. 로컬 백엔드는 작업 폴더의 `AGENTS.md`·`CLAUDE.md`를 읽고, 셸 명령은 `ALLOWED_TOOLS`와 `APPROVALS`로 통제합니다.
-- **Claude Code를 업데이트한 뒤 봇이 갑자기 이상해지면** [기능 시험](docs/testing.md)의 "알아둘 점"을 확인하세요. 진행 상황 표시와 채팅 승인은 `PROGRESS=off`, `APPROVALS=off`로 끌 수 있습니다.
-- **확인 범위**: Claude Code 2.1.331과 2.1.335에서 실제로 실행해 보았습니다. 코드를 올릴 때마다 깃허브의 Windows·우분투 PC에서 자동 시험과 한 줄 설치를 확인합니다. macOS에서는 돌려 보지 못했습니다. 디스코드 화면에서의 모양(버튼, 역할별 이름, 승인할 때의 코드 입력창 등), 실제 다른 기기에 접속해 관리하는 것, 샌드박스도 실제 환경에서는 확인하지 못했습니다(자동 시험에서는 디스코드를 흉내 낸 대역과 가짜 ssh로 확인합니다). 무엇을 확인했고 무엇을 확인하지 못했는지는 [기능 시험](docs/testing.md)에 적어 두었습니다.
+- **작업 폴더 밖과 비밀 파일은 막혀 있습니다.** 로컬 백엔드는 봇의 `.env`, 상태 파일, 봇 폴더 자체를 보호 경로로 취급합니다.
+- **색인 시험 수치는 Windows 개발 PC 기준입니다.** Linux·macOS나 다른 Node.js 버전에서는 환경에 따라 일부 시험이 건너뛰어질 수 있습니다.
+- **원본 문서와 설치 스크립트에는 Claude Code 기준 설명이 일부 남아 있습니다.** 로컬 백엔드의 실제 설정은 이 README와 [.env.example](.env.example), [설정 안내](docs/settings.md)를 기준으로 하세요.
