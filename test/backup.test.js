@@ -395,6 +395,15 @@ test("관리 스크립트에 백업·복원 명령과 메뉴가 연결돼 있다
   assert.match(ps, /'restore' \{ Invoke-RestoreCommand \$ExtraArgs; exit \$script:ActionCode \}/);
   assert.match(ps, /'b' \{ Invoke-BackupCommand @\(\) \}/);
   assert.match(ps, /'r' \{/);
+
+  // Windows 실행 종료 도구: 영문(ASCII) + CRLF 배치 파일, 봇 끄기와 자동 시작 해제를 부름
+  const stopRaw = fs.readFileSync(path.join(repo, "stop-windows-bot.bat"));
+  const stopBat = stopRaw.toString("utf8");
+  assert.equal(stopBat.replace(/\r\n/g, "").includes("\n"), false, "stop-windows-bot.bat: CRLF");
+  assert.equal([...stopRaw].filter((b) => b > 0x7e || (b < 0x20 && b !== 0x0d && b !== 0x0a)).length, 0, "stop-windows-bot.bat: ASCII만");
+  assert.match(stopBat, /scripts\\windows-bot\.ps1" stop/);
+  assert.match(stopBat, /scripts\\windows-bot\.ps1" uninstall/);
+  assert.match(stopBat, /if "%~1"=="" pause/);
 });
 
 const winSkip = isWin ? false : "윈도우에서만";
@@ -404,7 +413,7 @@ test("manage.bat backup → backup list → restore가 실제로 동작한다 (�
   try {
     fs.mkdirSync(path.join(bot, "scripts"), { recursive: true });
     fs.mkdirSync(path.join(bot, "tools"), { recursive: true });
-    for (const f of ["manage.bat", "version.js", "scripts/windows-bot.ps1", "tools/backup.mjs", "tools/backup-core.mjs", "tools/backup-env.mjs", "tools/backup-tar.mjs"]) {
+    for (const f of ["manage.bat", "stop-windows-bot.bat", "version.js", "scripts/windows-bot.ps1", "tools/backup.mjs", "tools/backup-core.mjs", "tools/backup-env.mjs", "tools/backup-tar.mjs"]) {
       fs.copyFileSync(path.join(repo, f), path.join(bot, f));
     }
     fs.mkdirSync(path.join(bot, "node_modules", "discord.js"), { recursive: true });
@@ -456,6 +465,21 @@ test("manage.bat backup → backup list → restore가 실제로 동작한다 (�
     assert.equal(fs.readFileSync(path.join(bot, "ws2", "hello.txt"), "utf8"), "hello\n");
     assert.equal(fs.readFileSync(path.join(bot, "mem2", "note.md"), "utf8"), "note\n");
     assert.equal(fs.readFileSync(path.join(bot, "st2", "sessions.json"), "utf8"), "{}\n");
+
+    // stop-windows-bot.bat: 이 폴더의 봇은 꺼져 있고 자동 시작은 이 폴더 것이 아니므로 건드리지 않는다
+    const stop = spawnSync("cmd.exe", ["/d", "/s", "/c", `""${path.join(bot, "stop-windows-bot.bat")}" nopause"`], {
+      encoding: "utf8",
+      timeout: 120_000,
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
+    });
+    const stopOut = `${stop.stdout || ""}${stop.stderr || ""}`.replace(/\r\n/g, "\n");
+    assert.equal(stop.status, 0, stopOut);
+    assert.match(stopOut, /봇이 꺼져 있습니다\./);
+    assert.match(stopOut, /자동 시작이 등록돼 있지 않습니다\./);
+    assert.ok(!stopOut.includes(SECRET));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

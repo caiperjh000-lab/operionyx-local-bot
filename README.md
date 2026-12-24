@@ -161,6 +161,7 @@ Windows에서는 봇 폴더의 `manage.bat`을 더블클릭하면 메뉴가 나�
 Linux·macOS에서는 같은 일을 `./manage.sh` 명령으로 합니다 (`./manage.sh backup`, `./manage.sh restore <파일>`, `./manage.sh setup` 등).
 
 - **같은 봇 토큰으로 두 봇을 동시에 켜지 마세요.** 같은 메시지에 두 번 답할 수 있습니다. 예전 폴더(예: `C:\Users\caipe\claude-discord-bot`)의 봇이 켜져 있다면 먼저 끄고, 자동 시작도 이 폴더로 옮기세요.
+- **Windows에서 봇을 완전히 끝내려면** 봇 폴더의 `stop-windows-bot.bat`을 더블클릭하세요. 이 폴더에서 돌고 있는 봇을 끄고 자동 시작 등록도 해제합니다(`manage.bat stop` + `manage.bat uninstall`과 같음). 다시 켜려면 `manage.bat start`를 실행하거나 `manage.bat` 메뉴에서 1번을 고릅니다.
 - 설치 도우미(`manage.bat` 8번, `./manage.sh setup`)는 `.env`의 `AGENT_BACKEND=local`을 감지하면 Claude Code 설치와 Claude 로그인을 건너뛰고 로컬 모델 서버 연결만 점검합니다. `.env`가 아직 없으면 원본 Claude Code 기준 흐름으로 동작하므로, 로컬 백엔드는 [.env.example](.env.example)을 참고해 `.env`를 먼저 만들면 확실합니다.
 
 <details>
@@ -320,7 +321,7 @@ manage.bat backup
    ./manage.sh start
    ```
 
-- **같은 디스코드 토큰으로 Windows와 Linux에서 봇을 동시에 켜지 마세요.** 같은 메시지에 두 번 답하고 세션·예약 파일이 서로 덮어써집니다. 옮긴 뒤에는 원래 PC의 봇을 끄고 자동 시작도 해제하세요 (Windows `manage.bat uninstall`, Linux `./manage.sh uninstall`).
+- **같은 디스코드 토큰으로 Windows와 Linux에서 봇을 동시에 켜지 마세요.** 같은 메시지에 두 번 답하고 세션·예약 파일이 서로 덮어써집니다. 옮긴 뒤에는 원래 PC의 봇을 끄고 자동 시작도 해제하세요: Windows에서는 `stop-windows-bot.bat`을 더블클릭하면 이 폴더의 봇을 끄고 자동 시작 등록까지 해제합니다(또는 `manage.bat uninstall`). Linux에서는 `./manage.sh uninstall`로 자동 시작을 해제합니다.
 - 같은 PC에서 예전 경로로 되돌리려면 `manage.bat restore backups\operionyx-backup-....tar.gz --force --working-dir G:\ai\workspace --memory-dir G:\ai\memory`처럼 기존 경로를 직접 지정할 수 있습니다.
 - 복원 대상 경로에 심볼릭 링크가 있거나 백업 안에 허용 범위 밖 경로(`..`, 절대 경로, 링크 등)가 있으면 복원을 거부합니다. 자세한 보호 범위는 [권한과 보안](docs/security.md#백업과-복원)에 있습니다.
 
