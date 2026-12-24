@@ -1,0 +1,884 @@
+// OPERIONYX 백업 만들기·검사·복원의 본체. Windows·Linux·macOS 공용, Node.js 내장 기능만 쓴다.
+// 백업 파일에는 .env(디스코드 토큰·잠금 비밀값 포함), 상태 파일, 기억, 작업 폴더가 들어간다.
+// 봇 코드(node_modules 포함)는 백업하지 않고, 복원도 데이터 경로(config/.env, state/, memory/, workspace/)에만 쓴다.
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { readTarGz, writeTarGz, TarError } from "./backup-tar.mjs";
+import {
+  STATE_FILES, STATE_FILE_SET, expandHome, formatEnvValue, guessClaudeMemoryDir, isWindowsAbsPath, joinInside,
+  parseEnvText, resolveEnvPath, resolveTargetPath, rewriteEnvText, validateArchivePath,
+} from "./backup-env.mjs";
+
+export const FORMAT = "operionyx-backup";
+export const VERSION = 1;
+const IS_WIN = process.platform === "win32";
+const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
+const MAX_ENTRIES = 200_000;
+const SKIP_DIRS = new Set(["node_modules", ".discord-attachments"]);
+const PREFIXES = ["config", "state", "memory", "workspace"];
+
+export class BackupError extends Error {
+  constructor(message, code = 1) {
+    super(message);
+    this.name = "BackupError";
+    this.code = code;
+  }
+}
+
+export function defaultBotDir() {
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+}
+
+const lstatOrNull = async (p) => {
+  try {
+    return await fsp.lstat(p);
+  } catch (e) {
+    if (e.code === "ENOENT" || e.code === "ENOTDIR") return null;
+    throw e;
+  }
+};
+
+const samePath = (a, b) => {
+  const x = path.resolve(a);
+  const y = path.resolve(b);
+  return IS_WIN ? x.toLowerCase() === y.toLowerCase() : x === y;
+};
+
+function stampNow() {
+  return new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+}
+
+function hashBuffer(buf) {
+  return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+async function hashFile(filePath) {
+  const hash = crypto.createHash("sha256");
+  let size = 0;
+  const stream = fs.createReadStream(filePath);
+  for await (const chunk of stream) {
+    hash.update(chunk);
+    size += chunk.length;
+  }
+  return { size, sha256: hash.digest("hex") };
+}
+
+function privateMode(st, fallback = 0o600) {
+  return IS_WIN ? fallback : (st.mode & 0o777) || fallback;
+}
+
+async function readBotEnv(botDir, { required }) {
+  const envPath = path.join(botDir, ".env");
+  const st = await lstatOrNull(envPath);
+  if (!st) {
+    if (required) throw new BackupError(`.env가 없습니다. 먼저 봇을 설정하세요: ${envPath} (데이터만 백업하려면 --no-env)`);
+    return { env: {}, text: null, mtime: Math.floor(Date.now() / 1000) };
+  }
+  if (st.isSymbolicLink() || !st.isFile()) throw new BackupError(`.env가 보통 파일이 아니라서 읽을 수 없습니다: ${envPath}`);
+  const text = await fsp.readFile(envPath, "utf8");
+  let env;
+  try {
+    env = parseEnvText(text);
+  } catch {
+    throw new BackupError(".env 형식이 올바르지 않습니다. 파일을 직접 확인하세요 (내용은 표시하지 않습니다).");
+  }
+  return { env, text, mtime: Math.floor(st.mtimeMs / 1000) };
+}
+
+function envString(env, key, def = "") {
+  const v = env[key];
+  return typeof v === "string" ? v.trim() || def : def;
+}
+
+function checkPathSetting(name, value) {
+  if (/[\r\n\0]/.test(value)) {
+    throw new BackupError(`.env의 ${name} 값에 줄바꿈이나 탭이 들어 있습니다. 큰따옴표 대신 작은따옴표로 감싸거나 따옴표 없이 적으세요.`);
+  }
+}
+
+/** .env에 적힌 작업 폴더·상태 폴더·기억 폴더·백업 폴더를 봇과 같은 규칙으로 푼다. */
+export function resolveBotPaths(botDir, env) {
+  const base = path.resolve(botDir);
+  const workingRaw = envString(env, "WORKING_DIR", "~/claude-workspace");
+  const stateRaw = envString(env, "STATE_DIR", ".");
+  const memoryRaw = envString(env, "LOCAL_MEMORY_DIR", "");
+  checkPathSetting("WORKING_DIR", workingRaw);
+  checkPathSetting("STATE_DIR", stateRaw);
+  checkPathSetting("LOCAL_MEMORY_DIR", memoryRaw);
+  const backend = envString(env, "AGENT_BACKEND", "claude").toLowerCase() === "local" ? "local" : "claude";
+  const workingDir = resolveEnvPath(workingRaw, base);
+  const stateDir = resolveEnvPath(stateRaw, base);
+  const memoryDir = memoryRaw
+    ? resolveEnvPath(memoryRaw, base)
+    : backend === "local"
+      ? path.join(os.homedir(), ".operionyx", "memory")
+      : guessClaudeMemoryDir(workingDir);
+  const backupRaw = envString(env, "BACKUP_DIR", "");
+  checkPathSetting("BACKUP_DIR", backupRaw);
+  const backupDir = backupRaw ? resolveEnvPath(backupRaw, base) : path.join(base, "backups");
+  return { workingDir, stateDir, memoryDir, backupDir, backend };
+}
+
+// ── 만들기 ─────────────────────────────────────────────
+async function resolveOutputPath(botDir, env, paths, opts) {
+  const backupDir = paths.backupDir;
+  const out = opts.out ? String(opts.out).trim() : "";
+  if (out) {
+    if (/[\r\n\0]/.test(out)) throw new BackupError("출력 경로에 줄바꿈이나 널 문자를 넣을 수 없습니다");
+    const target = path.resolve(process.cwd(), expandHome(out));
+    if (/\.(tar\.gz|tgz)$/i.test(target)) {
+      const dir = path.dirname(target);
+      await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+      if (fs.existsSync(target) && !opts.force) throw new BackupError(`백업 파일이 이미 있습니다: ${target} (덮어쓰려면 --force)`);
+      return { filePath: target, dir };
+    }
+    await fsp.mkdir(target, { recursive: true, mode: 0o700 });
+    const baseName = `operionyx-backup-${stampNow()}`;
+    let filePath = path.join(target, `${baseName}.tar.gz`);
+    for (let i = 2; fs.existsSync(filePath); i++) filePath = path.join(target, `${baseName}-${i}.tar.gz`);
+    return { filePath, dir: target };
+  }
+  await fsp.mkdir(backupDir, { recursive: true, mode: 0o700 });
+  if (!IS_WIN) await fsp.chmod(backupDir, 0o700).catch(() => {});
+  const baseName = `operionyx-backup-${stampNow()}`;
+  let filePath = path.join(backupDir, `${baseName}.tar.gz`);
+  for (let i = 2; fs.existsSync(filePath); i++) filePath = path.join(backupDir, `${baseName}-${i}.tar.gz`);
+  return { filePath, dir: backupDir };
+}
+
+function makeCollector() {
+  const files = [];
+  const writer = [];
+  const skipped = { symlinks: 0, special: 0, skippedDirs: 0, missing: [] };
+  const seen = new Set();
+  const addDir = (archivePath, st, mode) => {
+    validateArchivePath(archivePath);
+    if (seen.has(archivePath)) throw new BackupError(`같은 경로가 두 번 나옵니다: ${archivePath}`);
+    seen.add(archivePath);
+    files.push({ path: archivePath, type: "dir", mode });
+    writer.push({ path: archivePath, type: "dir", mode, mtime: Math.floor(st.mtimeMs / 1000) });
+  };
+  const addFile = async (absPath, archivePath, st, mode, data) => {
+    validateArchivePath(archivePath);
+    if (seen.has(archivePath)) throw new BackupError(`같은 경로가 두 번 나옵니다: ${archivePath}`);
+    seen.add(archivePath);
+    let size, sha256;
+    if (data !== undefined) {
+      size = data.length;
+      sha256 = hashBuffer(data);
+    } else {
+      ({ size, sha256 } = await hashFile(absPath));
+    }
+    const mtime = Math.floor(st.mtimeMs / 1000);
+    files.push({ path: archivePath, type: "file", size, sha256, mode });
+    const entry = data !== undefined
+      ? { path: archivePath, type: "file", data, size, mode, mtime }
+      : { path: archivePath, type: "file", source: absPath, size, mode, mtime };
+    writer.push(entry);
+  };
+  return { files, writer, skipped, addDir, addFile };
+}
+
+async function walkTree(rootDir, prefix, collector, { privateTree, excludeDirs }) {
+  const rootSt = await lstatOrNull(rootDir);
+  if (!rootSt) {
+    collector.skipped.missing.push(prefix);
+    return;
+  }
+  if (rootSt.isSymbolicLink()) {
+    collector.skipped.symlinks += 1;
+    return;
+  }
+  if (!rootSt.isDirectory()) throw new BackupError(`폴더여야 하는 경로가 폴더가 아닙니다: ${rootDir}`);
+
+  const visit = async (absDir, archiveDir) => {
+    let names;
+    try {
+      names = await fsp.readdir(absDir);
+    } catch (e) {
+      throw new BackupError(`폴더를 읽지 못했습니다: ${absDir} (${e.code || e.message})`);
+    }
+    names.sort();
+    for (const name of names) {
+      const abs = path.join(absDir, name);
+      const rel = `${archiveDir}/${name}`;
+      const st = await lstatOrNull(abs);
+      if (!st) continue;
+      if (st.isSymbolicLink()) {
+        collector.skipped.symlinks += 1;
+        continue;
+      }
+      if (st.isDirectory()) {
+        if (prefix === "workspace" && SKIP_DIRS.has(name.toLowerCase())) {
+          collector.skipped.skippedDirs += 1;
+          continue;
+        }
+        if (excludeDirs.some((ex) => samePath(abs, ex))) {
+          collector.skipped.skippedDirs += 1;
+          continue;
+        }
+        validateArchivePath(rel);
+        const dirMode = privateTree ? 0o700 : IS_WIN ? 0o755 : (st.mode & 0o777) || 0o755;
+        collector.addDir(rel, st, dirMode);
+        await visit(abs, rel);
+      } else if (st.isFile()) {
+        const fileMode = privateTree ? 0o600 : IS_WIN ? 0o644 : (st.mode & 0o777) || 0o644;
+        await collector.addFile(abs, rel, st, fileMode);
+      } else {
+        collector.skipped.special += 1;
+      }
+    }
+  };
+  await visit(rootDir, prefix);
+}
+
+/** 백업을 만든다. opts: { botDir?, out?, force?, env?, state?, memory?, workspace? } */
+export async function createBackup(opts = {}) {
+  const botDir = path.resolve(opts.botDir || defaultBotDir());
+  const include = {
+    env: opts.env !== false,
+    state: opts.state !== false,
+    memory: opts.memory !== false,
+    workspace: opts.workspace !== false,
+  };
+  const { env, text: envText, mtime: envMtime } = await readBotEnv(botDir, { required: include.env });
+  const paths = resolveBotPaths(botDir, env);
+  const { filePath, dir: outDir } = await resolveOutputPath(botDir, env, paths, opts);
+  const collector = makeCollector();
+
+  if (include.env && envText !== null) {
+    const st = await fsp.lstat(path.join(botDir, ".env"));
+    await collector.addFile(path.join(botDir, ".env"), "config/.env", st, 0o600, Buffer.from(envText, "utf8"));
+  }
+  if (include.state) {
+    for (const name of STATE_FILES) {
+      const abs = path.join(paths.stateDir, name);
+      const st = await lstatOrNull(abs);
+      if (!st) continue;
+      if (st.isSymbolicLink()) {
+        collector.skipped.symlinks += 1;
+        continue;
+      }
+      if (!st.isFile()) {
+        collector.skipped.special += 1;
+        continue;
+      }
+      await collector.addFile(abs, `state/${name}`, st, 0o600);
+    }
+  }
+  if (include.memory) {
+    await walkTree(paths.memoryDir, "memory", collector, { privateTree: true, excludeDirs: [paths.backupDir, outDir] });
+  }
+  if (include.workspace) {
+    await walkTree(paths.workingDir, "workspace", collector, { privateTree: false, excludeDirs: [paths.backupDir, outDir] });
+  }
+
+  collector.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const fileCount = collector.files.filter((f) => f.type === "file").length;
+  const dirCount = collector.files.length - fileCount;
+  const totalBytes = collector.files.reduce((n, f) => n + (f.type === "file" ? f.size : 0), 0);
+  const createdAt = new Date().toISOString();
+  const manifest = {
+    format: FORMAT,
+    version: VERSION,
+    createdAt,
+    source: { platform: process.platform },
+    includes: include,
+    files: collector.files,
+    totals: { files: fileCount, dirs: dirCount, bytes: totalBytes },
+  };
+  const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + "\n", "utf8");
+  const writerEntries = [
+    { path: "manifest.json", type: "file", data: manifestBuf, size: manifestBuf.length, mode: 0o600, mtime: Math.floor(Date.now() / 1000) },
+    ...collector.writer,
+  ];
+  const tmp = path.join(outDir, `.${path.basename(filePath)}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
+  try {
+    await writeTarGz(tmp, writerEntries);
+    if (!IS_WIN) await fsp.chmod(tmp, 0o600);
+    // 다 쓴 백업을 바로 검사해, 만들다 만 파일이나 검증에 실패한 파일을 남기지 않는다.
+    await verifyBackup(tmp);
+    if (opts.force) await fsp.rm(filePath, { force: true });
+    await fsp.rename(tmp, filePath);
+  } catch (e) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    if (e instanceof BackupError) throw e;
+    if (e instanceof TarError) throw new BackupError(e.message);
+    throw new BackupError(`백업을 만들지 못했습니다: ${e.message}`);
+  }
+  const st = await fsp.stat(filePath);
+  return {
+    action: "create",
+    archive: filePath,
+    bytes: st.size,
+    files: fileCount,
+    dirs: dirCount,
+    contentBytes: totalBytes,
+    createdAt,
+    includes: { ...include },
+    source: { platform: process.platform },
+    skipped: collector.skipped,
+    totals: { files: fileCount, dirs: dirCount, bytes: totalBytes },
+  };
+}
+
+// ── 검사 ───────────────────────────────────────────────
+function validateManifest(m) {
+  const bad = (why) => new BackupError(`백업 매니페스트가 올바르지 않습니다: ${why}`);
+  if (!m || typeof m !== "object" || Array.isArray(m)) throw bad("형식");
+  if (m.format !== FORMAT) throw bad("이 백업 형식이 아닙니다");
+  if (m.version !== VERSION) throw bad(`지원하지 않는 버전 ${JSON.stringify(m.version)} (이 도구는 ${VERSION})`);
+  if (typeof m.createdAt !== "string" || !Number.isFinite(Date.parse(m.createdAt))) throw bad("만든 시각");
+  const inc = m.includes;
+  if (!inc || typeof inc !== "object" || Array.isArray(inc)) throw bad("포함 항목");
+  for (const key of ["env", "state", "memory", "workspace"]) if (typeof inc[key] !== "boolean") throw bad(`includes.${key}`);
+  if (!Array.isArray(m.files)) throw bad("파일 목록");
+  if (m.files.length > MAX_ENTRIES) throw bad("파일이 너무 많습니다");
+  const map = new Map();
+  let hasEnv = false;
+  for (const f of m.files) {
+    if (!f || typeof f !== "object" || Array.isArray(f)) throw bad("파일 항목");
+    let p;
+    try {
+      p = validateArchivePath(f.path);
+    } catch (e) {
+      throw bad(e.message);
+    }
+    if (map.has(p)) throw bad(`같은 경로가 두 번 있습니다: ${p}`);
+    if (f.type !== "file" && f.type !== "dir") throw bad(`허용되지 않는 종류: ${p}`);
+    if (f.mode !== undefined && (!Number.isInteger(f.mode) || f.mode < 0 || f.mode > 0o7777)) throw bad(`권한 값: ${p}`);
+    if (f.type === "file") {
+      if (typeof f.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(f.sha256)) throw bad(`해시: ${p}`);
+      if (!Number.isSafeInteger(f.size) || f.size < 0) throw bad(`크기: ${p}`);
+    }
+    if (p === "config/.env") hasEnv = true;
+    map.set(p, f);
+  }
+  if (inc.env !== hasEnv) throw bad("config/.env 포함 여부가 맞지 않습니다");
+  return map;
+}
+
+/** 백업 파일 하나를 검사한다. 통과하면 요약과 매니페스트를 돌려준다. */
+export async function verifyBackup(filePath) {
+  const archive = path.resolve(String(filePath));
+  let manifest = null;
+  const actual = new Map();
+  let count = 0;
+  let manifestSize = 0;
+  try {
+    for await (const entry of readTarGz(archive)) {
+      count += 1;
+      if (count > MAX_ENTRIES + 1) throw new BackupError("백업 안의 항목이 너무 많습니다");
+      if (entry.path === "manifest.json") {
+        if (manifest !== null) throw new BackupError("백업 안에 매니페스트가 두 개 있습니다");
+        if (entry.type !== "file") throw new BackupError("매니페스트가 파일이 아닙니다");
+        const chunks = [];
+        let size = 0;
+        for await (const c of entry.read()) {
+          size += c.length;
+          if (size > MAX_MANIFEST_BYTES) throw new BackupError("백업 매니페스트가 너무 큽니다");
+          chunks.push(Buffer.from(c));
+        }
+        manifestSize = size;
+        let parsed;
+        try {
+          parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        } catch {
+          throw new BackupError("백업 매니페스트가 손상되었습니다");
+        }
+        manifest = { raw: parsed, map: validateManifest(parsed) };
+        continue;
+      }
+      let safe;
+      try {
+        safe = validateArchivePath(entry.path);
+      } catch (e) {
+        throw new BackupError(`백업 안의 경로가 허용 범위를 벗어났습니다: ${entry.path}`);
+      }
+      if (actual.has(safe)) throw new BackupError(`백업 안에 같은 경로가 두 번 있습니다: ${safe}`);
+      if (entry.type === "dir") {
+        actual.set(safe, { type: "dir", mode: entry.mode & 0o7777 });
+      } else if (entry.type === "file") {
+        const hash = crypto.createHash("sha256");
+        let size = 0;
+        for await (const c of entry.read()) {
+          hash.update(c);
+          size += c.length;
+        }
+        actual.set(safe, { type: "file", size, sha256: hash.digest("hex"), mode: entry.mode & 0o7777 });
+      } else {
+        throw new BackupError(`백업 안에 지원하지 않는 항목(링크·장치 등)이 있습니다: ${safe}`);
+      }
+    }
+  } catch (e) {
+    if (e instanceof BackupError) throw e;
+    if (e instanceof TarError) throw new BackupError(e.message);
+    throw new BackupError(`백업 파일을 검사하지 못했습니다: ${e.message}`);
+  }
+  if (!manifest) throw new BackupError("백업 안에 매니페스트가 없습니다");
+  const { raw, map } = manifest;
+  if (map.size !== actual.size) throw new BackupError("백업 매니페스트의 파일 목록과 실제 내용이 다릅니다");
+  let files = 0;
+  let dirs = 0;
+  let bytes = 0;
+  for (const [p, expected] of map) {
+    const got = actual.get(p);
+    if (!got) throw new BackupError(`백업에 빠진 파일이 있습니다: ${p}`);
+    if (got.type !== expected.type) throw new BackupError(`백업 항목 종류가 다릅니다: ${p}`);
+    if (expected.mode !== undefined && got.mode !== expected.mode) throw new BackupError(`백업 항목 권한이 다릅니다: ${p}`);
+    if (expected.type === "file") {
+      if (got.size !== expected.size || got.sha256 !== expected.sha256) throw new BackupError(`백업 내용이 매니페스트와 다릅니다: ${p}`);
+      files += 1;
+      bytes += got.size;
+    } else {
+      dirs += 1;
+    }
+  }
+  return {
+    action: "verify",
+    archive,
+    createdAt: raw.createdAt,
+    source: raw.source,
+    includes: raw.includes,
+    files,
+    dirs,
+    contentBytes: bytes,
+    manifestBytes: manifestSize,
+    manifest: raw,
+  };
+}
+
+// ── 복원 ───────────────────────────────────────────────
+const MAX_ENV_BYTES = 1024 * 1024;
+
+async function readArchiveEnv(archive) {
+  for await (const entry of readTarGz(archive)) {
+    if (entry.path !== "config/.env") continue;
+    if (entry.type !== "file") throw new BackupError("백업 안의 .env가 파일이 아닙니다");
+    const chunks = [];
+    let size = 0;
+    for await (const c of entry.read()) {
+      size += c.length;
+      if (size > MAX_ENV_BYTES) throw new BackupError(".env 파일이 너무 큽니다");
+      chunks.push(Buffer.from(c));
+    }
+    return Buffer.concat(chunks);
+  }
+  return null;
+}
+
+function mapArchivePath(rel, targets) {
+  if (rel === "config/.env") return { kind: "env", root: targets.botDir, dest: targets.envPath };
+  const parts = rel.split("/");
+  const top = parts.shift();
+  if (top === "state") {
+    return { kind: "state", root: targets.stateDir, dest: joinInside(targets.stateDir, parts.join("/")) };
+  }
+  if (top === "memory") {
+    return { kind: "memory", root: targets.memoryDir, dest: joinInside(targets.memoryDir, parts.join("/")) };
+  }
+  if (top === "workspace") {
+    return { kind: "workspace", root: targets.workingDir, dest: joinInside(targets.workingDir, parts.join("/")) };
+  }
+  throw new BackupError(`백업 안의 경로가 허용 범위를 벗어났습니다: ${rel}`);
+}
+
+/**
+ * root 아래 dest까지 폴더를 확인한다. create=true면 없는 폴더를 만든다.
+ * 심볼릭 링크는 절대 따라가지 않는다 (링크가 있으면 오류).
+ */
+async function ensureDirTree(root, dest, { mode = 0o755, create = false } = {}) {
+  const rootAbs = path.resolve(root);
+  const destAbs = path.resolve(dest);
+  const back = path.relative(rootAbs, destAbs);
+  if (back.startsWith("..") || path.isAbsolute(back)) throw new BackupError("백업 안의 경로가 대상 폴더를 벗어났습니다");
+  const parts = back ? back.split(path.sep) : [];
+  let cur = rootAbs;
+  const check = async (p) => {
+    let st = await lstatOrNull(p);
+    if (!st) {
+      if (!create) return false;
+      try {
+        await fsp.mkdir(p, { recursive: true, mode });
+      } catch (e) {
+        if (e.code !== "EEXIST") throw new BackupError(`폴더를 만들지 못했습니다: ${p} (${e.code || e.message})`);
+      }
+      st = await lstatOrNull(p);
+      if (st && !st.isSymbolicLink() && st.isDirectory() && !IS_WIN) await fsp.chmod(p, mode).catch(() => {});
+    }
+    if (!st) throw new BackupError(`폴더를 만들지 못했습니다: ${p}`);
+    if (st.isSymbolicLink()) throw new BackupError(`대상 경로에 심볼릭 링크가 있어 복원하지 않습니다: ${p}`);
+    if (!st.isDirectory()) throw new BackupError(`폴더 자리에 다른 파일이 있습니다: ${p}`);
+    return true;
+  };
+  if (!(await check(cur))) return false;
+  for (const part of parts) {
+    cur = path.join(cur, part);
+    if (!(await check(cur))) return false;
+  }
+  return true;
+}
+
+function checkUserSetting(name, value) {
+  const v = String(value);
+  if (!v) throw new BackupError(`${name} 값이 비어 있습니다`);
+  if (/[\r\n\0]/.test(v)) throw new BackupError(`${name} 값에 줄바꿈이나 널 문자를 넣을 수 없습니다`);
+  if (process.platform !== "win32" && isWindowsAbsPath(v)) {
+    throw new BackupError(`${name}에 윈도우 경로를 쓸 수 없습니다: ${v} (예: ~/claude-workspace 처럼 적으세요)`);
+  }
+  if (process.platform === "win32" && v.startsWith("/") && !/^\/[A-Za-z]:/.test(v)) {
+    throw new BackupError(`${name}에 리눅스 절대 경로를 쓸 수 없습니다: ${v} (예: ~/claude-workspace 처럼 적으세요)`);
+  }
+  return v;
+}
+
+async function writeRestoredFile(entry, dest, { root, dirMode, mode, force, expected }) {
+  const parent = path.dirname(dest);
+  await ensureDirTree(root, parent, { mode: dirMode, create: true });
+  const tmp = path.join(parent, `.operionyx-restore-${process.pid}-${crypto.randomBytes(6).toString("hex")}.tmp`);
+  let fh = null;
+  try {
+    fh = await fsp.open(tmp, "wx", 0o600);
+    const hash = crypto.createHash("sha256");
+    let size = 0;
+    for await (const c of entry.read()) {
+      hash.update(c);
+      size += c.length;
+      let off = 0;
+      while (off < c.length) {
+        const { bytesWritten } = await fh.write(c, off, c.length - off, null);
+        if (bytesWritten <= 0) throw new BackupError(`파일을 쓰지 못했습니다: ${dest}`);
+        off += bytesWritten;
+      }
+    }
+    await fh.close();
+    fh = null;
+    if (size !== expected.size || hash.digest("hex") !== expected.sha256) {
+      throw new BackupError(`백업 내용이 매니페스트와 달라 복원을 멈췄습니다: ${expected.path}`);
+    }
+    const cur = await lstatOrNull(dest);
+    if (cur) {
+      if (cur.isDirectory()) throw new BackupError(`폴더가 있는 자리에는 파일을 복원할 수 없습니다: ${dest}`);
+      if (!force) throw new BackupError(`복원할 위치에 이미 파일이 있습니다: ${dest} (덮어쓰려면 --force)`);
+    }
+    if (!IS_WIN) await fsp.chmod(tmp, mode);
+    await fsp.rename(tmp, dest);
+  } catch (e) {
+    if (fh) await fh.close().catch(() => {});
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    if (e instanceof BackupError) throw e;
+    throw new BackupError(`파일을 복원하지 못했습니다: ${dest} (${e.message})`);
+  }
+}
+
+/**
+ * 백업을 복원한다. 봇 코드는 건드리지 않고 config/.env, state/, memory/, workspace/만 쓴다.
+ * opts: { botDir?, force?, workingDir?, memoryDir?, stateDir?, allowRunning? }
+ */
+export async function restoreBackup(archivePath, opts = {}) {
+  const verified = await verifyBackup(archivePath);
+  const archive = verified.archive;
+  const manifest = verified.manifest;
+  const botDir = path.resolve(opts.botDir || defaultBotDir());
+  const botSt = await lstatOrNull(botDir);
+  if (!botSt) throw new BackupError(`봇 폴더가 없습니다: ${botDir}`);
+  if (botSt.isSymbolicLink() || !botSt.isDirectory()) throw new BackupError(`봇 폴더가 올바르지 않습니다: ${botDir}`);
+  const envPath = path.join(botDir, ".env");
+  const archiveHasEnv = manifest.includes.env === true;
+
+  if (!opts.allowRunning) {
+    const pidFile = path.join(botDir, "bot.pid");
+    const pidSt = await lstatOrNull(pidFile);
+    if (pidSt && pidSt.isFile()) {
+      const pid = Number((await fsp.readFile(pidFile, "utf8")).trim());
+      if (Number.isInteger(pid) && pid > 0) {
+        let alive = false;
+        try {
+          process.kill(pid, 0);
+          alive = true;
+        } catch (e) {
+          alive = e.code === "EPERM";
+        }
+        if (alive) {
+          throw new BackupError(
+            `봇이 실행 중인 것 같습니다 (PID ${pid}). 먼저 봇을 끄거나 manage 스크립트의 복원 명령을 쓰세요 (봇을 끄고 복원한 뒤 다시 켭니다).`,
+          );
+        }
+      }
+    }
+  }
+
+  let existingEnvText = null;
+  let existingEnv = {};
+  if (!archiveHasEnv) {
+    const st = await lstatOrNull(envPath);
+    if (st) {
+      if (st.isSymbolicLink() || !st.isFile()) throw new BackupError(`기존 .env가 보통 파일이 아니라서 복원할 수 없습니다: ${envPath}`);
+      existingEnvText = await fsp.readFile(envPath, "utf8");
+      try {
+        existingEnv = parseEnvText(existingEnvText);
+      } catch {
+        throw new BackupError("기존 .env 형식이 올바르지 않아 복원할 수 없습니다 (내용은 표시하지 않습니다).");
+      }
+    }
+  }
+  let archiveEnvText = null;
+  let archiveEnv = null;
+  if (archiveHasEnv) {
+    const buf = await readArchiveEnv(archive);
+    if (!buf) throw new BackupError("백업에 config/.env가 있다고 되어 있지만 실제로 없습니다");
+    archiveEnvText = buf.toString("utf8");
+    try {
+      archiveEnv = parseEnvText(archiveEnvText);
+    } catch {
+      throw new BackupError("백업 안의 .env 형식이 올바르지 않아 복원할 수 없습니다 (내용은 표시하지 않습니다).");
+    }
+  }
+
+  const providedWorking = opts.workingDir !== undefined ? checkUserSetting("WORKING_DIR", opts.workingDir) : undefined;
+  const providedMemory = opts.memoryDir !== undefined ? checkUserSetting("LOCAL_MEMORY_DIR", opts.memoryDir) : undefined;
+  const providedState = opts.stateDir !== undefined ? checkUserSetting("STATE_DIR", opts.stateDir) : undefined;
+
+  const updates = {};
+  let envWillBeWritten = false;
+  let effectiveEnv;
+  if (archiveHasEnv) {
+    const backend = envString(archiveEnv, "AGENT_BACKEND", "claude").toLowerCase() === "local" ? "local" : "claude";
+    const hasMemoryKey = Object.prototype.hasOwnProperty.call(archiveEnv, "LOCAL_MEMORY_DIR");
+    updates.WORKING_DIR = providedWorking ?? "~/claude-workspace";
+    updates.STATE_DIR = providedState ?? ".";
+    if (providedMemory !== undefined) updates.LOCAL_MEMORY_DIR = providedMemory;
+    else if (hasMemoryKey || backend === "local") updates.LOCAL_MEMORY_DIR = "~/.operionyx/memory";
+    const backupRaw = envString(archiveEnv, "BACKUP_DIR", "");
+    if (backupRaw) {
+      const winAbs = isWindowsAbsPath(backupRaw);
+      const posixAbs = backupRaw.startsWith("/") && !/^\/[A-Za-z]:/.test(backupRaw);
+      if ((process.platform !== "win32" && winAbs) || (process.platform === "win32" && posixAbs)) updates.BACKUP_DIR = "backups";
+    }
+    effectiveEnv = parseEnvText(rewriteEnvText(archiveEnvText, updates));
+    envWillBeWritten = true;
+  } else if (existingEnvText !== null) {
+    if (providedWorking !== undefined) updates.WORKING_DIR = providedWorking;
+    if (providedMemory !== undefined) updates.LOCAL_MEMORY_DIR = providedMemory;
+    if (providedState !== undefined) updates.STATE_DIR = providedState;
+    envWillBeWritten = Object.keys(updates).length > 0;
+    effectiveEnv = envWillBeWritten ? parseEnvText(rewriteEnvText(existingEnvText, updates)) : existingEnv;
+  } else {
+    // .env도 없고 백업에도 .env가 없는 경우: 명령줄에서 준 경로(또는 기본값)로 데이터만 복원한다
+    effectiveEnv = {
+      WORKING_DIR: providedWorking ?? "~/claude-workspace",
+      STATE_DIR: providedState ?? ".",
+      LOCAL_MEMORY_DIR: providedMemory ?? "~/.operionyx/memory",
+    };
+  }
+
+  // 대상 .env에 다른 운영체제의 경로가 남아 있으면 복원하지 않는다 (엉뚱한 폴더에 풀리는 것을 막는다)
+  const eff = {
+    WORKING_DIR: envString(effectiveEnv, "WORKING_DIR", ""),
+    STATE_DIR: envString(effectiveEnv, "STATE_DIR", ""),
+    LOCAL_MEMORY_DIR: envString(effectiveEnv, "LOCAL_MEMORY_DIR", ""),
+    BACKUP_DIR: envString(effectiveEnv, "BACKUP_DIR", ""),
+  };
+  for (const [name, val] of Object.entries(eff)) {
+    if (!val) continue;
+    if (/[\r\n\0]/.test(val)) throw new BackupError(`.env의 ${name} 값에 줄바꿈이나 탭이 들어 있어 복원할 수 없습니다`);
+    if (process.platform !== "win32" && isWindowsAbsPath(val)) {
+      throw new BackupError(
+        `.env의 ${name} 값이 윈도우 경로라서 이 운영체제에서는 복원할 수 없습니다: ${val}\n` +
+          `--working-dir 와 --memory-dir, --state-dir 로 이 운영체제의 경로를 지정하세요 (예: --working-dir ~/claude-workspace).`,
+      );
+    }
+    if (process.platform === "win32" && val.startsWith("/") && !/^\/[A-Za-z]:/.test(val)) {
+      throw new BackupError(`.env의 ${name} 값이 리눅스 절대 경로라서 윈도우에서는 복원할 수 없습니다: ${val}\n--working-dir 등으로 윈도우 경로를 지정하세요.`);
+    }
+  }
+
+  const paths = resolveBotPaths(botDir, effectiveEnv);
+  const targets = { botDir, envPath, workingDir: paths.workingDir, memoryDir: paths.memoryDir, stateDir: paths.stateDir };
+
+  // 복원할 항목과 대상 경로를 미리 맞춰 보고, 이미 파일이 있는지 센다 (검사만 하고 아직 아무것도 쓰지 않는다)
+  const expectedMap = new Map(manifest.files.map((f) => [f.path, f]));
+  const planned = [];
+  for (const f of manifest.files) {
+    planned.push({ file: f, map: mapArchivePath(f.path, targets) });
+  }
+  if (envWillBeWritten && !archiveHasEnv) {
+    planned.push({ file: { path: "config/.env", type: "file", virtual: true }, map: { kind: "env", root: botDir, dest: envPath }, virtual: true });
+  }
+  const conflicts = [];
+  for (const item of planned) {
+    const { file, map } = item;
+    await ensureDirTree(map.root, path.dirname(map.dest), { create: false });
+    const st = await lstatOrNull(map.dest);
+    item.existing = st;
+    if (!st) continue;
+    if (file.type === "dir") {
+      if (st.isSymbolicLink()) throw new BackupError(`대상 경로에 심볼릭 링크가 있어 복원하지 않습니다: ${map.dest}`);
+      if (!st.isDirectory()) conflicts.push(item);
+    } else {
+      if (st.isDirectory()) throw new BackupError(`폴더가 있는 자리에는 파일을 복원할 수 없습니다: ${map.dest}`);
+      conflicts.push(item);
+    }
+  }
+  if (conflicts.length && !opts.force) {
+    const sample = conflicts.slice(0, 5).map((c) => `  ${c.file.path} → ${c.map.dest}`).join("\n");
+    const more = conflicts.length > 5 ? `\n  … 외 ${conflicts.length - 5}개` : "";
+    throw new BackupError(
+      `복원할 위치에 이미 파일이 있습니다 (${conflicts.length}개):\n${sample}${more}\n` +
+        `덮어쓰려면 --force 를 붙여 다시 실행하세요. 덮어쓰기 전 기존 파일은 backups/pre-restore-… 폴더에 보관합니다.`,
+    );
+  }
+
+  // --force로 덮어쓸 때는 기존 파일을 먼저 보관한다 (디스코드 토큰이 든 .env 포함, 내용은 출력하지 않음)
+  let preRestoreDir = null;
+  if (opts.force && conflicts.length) {
+    const stamp = stampNow();
+    let preDir = path.join(botDir, "backups", `pre-restore-${stamp}`);
+    for (let n = 2; fs.existsSync(preDir); n++) preDir = path.join(botDir, "backups", `pre-restore-${stamp}-${n}`);
+    await fsp.mkdir(preDir, { recursive: true, mode: 0o700 });
+    let saved = 0;
+    for (const item of conflicts) {
+      const st = item.existing;
+      if (!st || !st.isFile()) continue; // 링크·폴더는 따라가지도 복사하지도 않는다
+      const dst = joinInside(preDir, item.file.path);
+      await fsp.mkdir(path.dirname(dst), { recursive: true, mode: 0o700 });
+      await fsp.copyFile(item.map.dest, dst);
+      if (!IS_WIN) await fsp.chmod(dst, item.map.kind === "workspace" ? st.mode & 0o777 : 0o600);
+      saved += 1;
+    }
+    if (saved > 0) {
+      if (!IS_WIN) await fsp.chmod(preDir, 0o700).catch(() => {});
+      preRestoreDir = preDir;
+    } else {
+      await fsp.rm(preDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  let restoredEnvBuf = null;
+  let filesRestored = 0;
+  let dirsRestored = 0;
+  let contentBytes = 0;
+  for await (const entry of readTarGz(archive)) {
+    if (entry.path === "manifest.json") continue;
+    if (entry.path === "config/.env") {
+      if (archiveHasEnv && entry.type === "file") {
+        const chunks = [];
+        let size = 0;
+        for await (const c of entry.read()) {
+          size += c.length;
+          if (size > MAX_ENV_BYTES) throw new BackupError(".env 파일이 너무 큽니다");
+          chunks.push(Buffer.from(c));
+        }
+        restoredEnvBuf = Buffer.concat(chunks);
+      }
+      continue;
+    }
+    const expected = expectedMap.get(entry.path);
+    if (!expected) throw new BackupError(`백업 안에 매니페스트에 없는 항목이 있습니다: ${entry.path}`);
+    const map = mapArchivePath(entry.path, targets);
+    if (entry.type === "dir") {
+      if (expected.type !== "dir") throw new BackupError(`백업 항목 종류가 다릅니다: ${entry.path}`);
+      const dirMode = map.kind === "memory" ? 0o700 : IS_WIN ? 0o755 : ((expected.mode ?? 0o755) & 0o777) | 0o700;
+      const st = await lstatOrNull(map.dest);
+      if (st) {
+        if (st.isSymbolicLink()) throw new BackupError(`대상 경로에 심볼릭 링크가 있어 복원하지 않습니다: ${map.dest}`);
+        if (!st.isDirectory()) {
+          if (!opts.force) throw new BackupError(`복원할 위치에 이미 파일이 있습니다: ${map.dest} (덮어쓰려면 --force)`);
+          await fsp.rm(map.dest, { force: true });
+        }
+      }
+      await ensureDirTree(map.root, map.dest, { mode: dirMode, create: true });
+      if (!IS_WIN) await fsp.chmod(map.dest, dirMode).catch(() => {});
+      dirsRestored += 1;
+    } else if (entry.type === "file") {
+      if (expected.type !== "file") throw new BackupError(`백업 항목 종류가 다릅니다: ${entry.path}`);
+      const isPrivate = map.kind !== "workspace";
+      const dirMode = isPrivate ? 0o700 : 0o755;
+      const fileMode = isPrivate ? 0o600 : IS_WIN ? 0o644 : ((expected.mode ?? 0o644) & 0o777) | 0o600;
+      await writeRestoredFile(entry, map.dest, { root: map.root, dirMode, mode: fileMode, force: opts.force, expected });
+      filesRestored += 1;
+      contentBytes += expected.size;
+    } else {
+      throw new BackupError(`백업 안에 지원하지 않는 항목이 있습니다: ${entry.path}`);
+    }
+  }
+
+  let envTextToWrite = null;
+  if (archiveHasEnv) {
+    if (!restoredEnvBuf) throw new BackupError("백업 안의 .env를 읽지 못했습니다");
+    envTextToWrite = rewriteEnvText(restoredEnvBuf.toString("utf8"), updates);
+  } else if (envWillBeWritten) {
+    envTextToWrite = rewriteEnvText(existingEnvText, updates);
+  }
+  let envWritten = false;
+  if (envTextToWrite !== null) {
+    const tmp = path.join(botDir, `.env.operionyx-restore-${process.pid}-${crypto.randomBytes(4).toString("hex")}.tmp`);
+    try {
+      await fsp.writeFile(tmp, envTextToWrite, { mode: 0o600, flag: "wx" });
+      if (!IS_WIN) await fsp.chmod(tmp, 0o600);
+      await fsp.rename(tmp, envPath);
+      envWritten = true;
+      if (archiveHasEnv) {
+        filesRestored += 1;
+        contentBytes += restoredEnvBuf.length;
+      }
+    } catch (e) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      throw new BackupError(`.env를 쓰지 못했습니다: ${e.message}`);
+    }
+  }
+
+  const finalEnv = envTextToWrite !== null ? parseEnvText(envTextToWrite) : effectiveEnv;
+  const finalPaths = resolveBotPaths(botDir, finalEnv);
+  const hasEnvNow = !!(await lstatOrNull(envPath));
+  const warnings = [];
+  if (!hasEnvNow) warnings.push("설정 파일(.env)이 없습니다. npm run setup 으로 설정을 만든 뒤 봇을 켜세요.");
+  return {
+    action: "restore",
+    archive,
+    createdAt: manifest.createdAt,
+    source: manifest.source,
+    includes: manifest.includes,
+    files: filesRestored,
+    dirs: dirsRestored,
+    contentBytes,
+    envWritten,
+    envUpdatedKeys: Object.keys(updates),
+    preRestoreDir,
+    target: {
+      botDir,
+      envPath,
+      workingDir: finalPaths.workingDir,
+      memoryDir: finalPaths.memoryDir,
+      stateDir: finalPaths.stateDir,
+      backupDir: finalPaths.backupDir,
+    },
+    needsEnv: !hasEnvNow,
+    warnings,
+  };
+}
+
+/** 백업 폴더 안의 백업 파일 목록 (새 이름 순). */
+export async function listBackups(opts = {}) {
+  const botDir = path.resolve(opts.botDir || defaultBotDir());
+  const { env } = await readBotEnv(botDir, { required: false });
+  const paths = resolveBotPaths(botDir, env);
+  let names;
+  try {
+    names = await fsp.readdir(paths.backupDir);
+  } catch (e) {
+    if (e.code === "ENOENT") return { action: "list", backupDir: paths.backupDir, archives: [] };
+    throw new BackupError(`백업 폴더를 읽지 못했습니다: ${paths.backupDir} (${e.code || e.message})`);
+  }
+  const archives = [];
+  for (const name of names.filter((n) => /^operionyx-backup-.*\.tar\.gz$/i.test(n)).sort()) {
+    const p = path.join(paths.backupDir, name);
+    const st = await lstatOrNull(p);
+    if (st && st.isFile()) archives.push({ archive: p, bytes: st.size, mtime: Math.floor(st.mtimeMs / 1000) });
+  }
+  return { action: "list", backupDir: paths.backupDir, archives };
+}

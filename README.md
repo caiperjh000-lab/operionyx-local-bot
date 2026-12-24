@@ -36,7 +36,7 @@ Discord
 bot.js  (권한 · 승인 · 검토/중재 · 예약 · 기억 · 진행 표시)
    │  OpenAI 호환 Chat Completions + 도구 호출
    ▼
-local-agent.js  (Read · Write · Edit · Glob · Grep · Bash)
+local-agent.js  (Read · Write · Edit · Glob · Grep · Bash · WebSearch · WebFetch)
    │  HTTP  http://127.0.0.1:8080/v1
    ▼
 Basalt 서버  ──  Qwen4 (qwen4, 262144 컨텍스트, 이미지 입력 지원)
@@ -109,8 +109,8 @@ LOCAL_MEMORY_DIR=G:\ai\memory
 WORKING_DIR=G:\ai\workspace
 STATE_DIR=.
 
-# 도구와 검토
-ALLOWED_TOOLS=Read,Edit,Write,Glob,Grep,Bash(npm test),Bash(node --test *)
+# 도구와 검토 (WebSearch,WebFetch는 필요할 때만 추가)
+ALLOWED_TOOLS=Read,Edit,Write,Glob,Grep,Bash(npm test),Bash(node --test *),WebSearch,WebFetch
 REVIEW_MODE=command
 REVIEW_TOOLS=Read,Glob,Grep
 ARBITER_MODE=on
@@ -154,11 +154,14 @@ Windows에서는 봇 폴더의 `manage.bat`을 더블클릭하면 메뉴가 나�
 | 4. 로그 보기 | `logs/bot.log`와 `logs/bot.err.log` 끝부분을 봅니다 |
 | 5. 자동 시작 등록 · 6. 자동 시작 해제 | Windows 로그인 시 창 없이 자동으로 켜지게 등록/해제합니다 |
 | 7. 기능 시험 | 설정 점검부터 중재자까지 시험합니다 ([기능 시험](docs/testing.md)) |
-| 8. 설치·설정 도우미 | 원본 Claude Code 기준 도우미입니다. 로컬 모드에서는 `.env`를 직접 고치는 편을 권장합니다 |
+| 8. 설치·설정 도우미 | `AGENT_BACKEND=local`이면 Claude Code 설치·로그인을 건너뛰고 로컬 모델 서버만 확인합니다. 설정이 없으면 먼저 `npm run setup` 또는 [.env.example](.env.example)을 참고해 `.env`를 만드세요 |
 | 9. 업데이트 | 원본 저장소 기준 업데이트입니다. 이 저장소는 `git pull`로 받은 뒤 3번으로 다시 켜세요 |
+| b. 백업 만들기 · r. 백업에서 복원 | 설정(.env)·상태 파일·기억·작업 폴더를 백업하고 복원합니다 ([백업과 복원](#백업과-복원-linux로-옮기기)) |
+
+Linux·macOS에서는 같은 일을 `./manage.sh` 명령으로 합니다 (`./manage.sh backup`, `./manage.sh restore <파일>`, `./manage.sh setup` 등).
 
 - **같은 봇 토큰으로 두 봇을 동시에 켜지 마세요.** 같은 메시지에 두 번 답할 수 있습니다. 예전 폴더(예: `C:\Users\caipe\claude-discord-bot`)의 봇이 켜져 있다면 먼저 끄고, 자동 시작도 이 폴더로 옮기세요.
-- `manage.bat`의 설치 도우미와 한 줄 설치 스크립트는 아직 원본 Claude Code 설치·로그인 흐름을 확인합니다. 로컬 백엔드에서는 [.env.example](.env.example)을 참고해 `.env`를 직접 설정하는 것이 확실합니다.
+- 설치 도우미(`manage.bat` 8번, `./manage.sh setup`)는 `.env`의 `AGENT_BACKEND=local`을 감지하면 Claude Code 설치와 Claude 로그인을 건너뛰고 로컬 모델 서버 연결만 점검합니다. `.env`가 아직 없으면 원본 Claude Code 기준 흐름으로 동작하므로, 로컬 백엔드는 [.env.example](.env.example)을 참고해 `.env`를 먼저 만들면 확실합니다.
 
 <details>
 <summary><b>참고: 원본 Claude Code 백엔드용 한 줄 설치 (Upstream)</b></summary>
@@ -248,6 +251,16 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 - 비밀번호·토큰 같은 비밀값은 기억에 저장하지 마세요. 암호화되지 않은 `.md` 파일로 저장됩니다.
 - `!맥락`으로 지금 대화에 어떤 기억·맥락이 들어가는지 확인할 수 있습니다.
 
+## 실시간 웹 검색·웹 페이지 읽기 (WebSearch·WebFetch)
+
+로컬 백엔드(`AGENT_BACKEND=local`)는 **API 키 없이** 동작하는 읽기 전용 웹 도구 두 가지를 지원합니다. 기본적으로 꺼져 있고, `.env`의 `ALLOWED_TOOLS`에 `WebSearch,WebFetch`를 넣어야 모델이 쓸 수 있습니다.
+
+- **`WebSearch`**: 실시간 검색. DuckDuckGo Lite → Bing HTML → Bing RSS 순서로 자동 전환하며 결과는 최대 5개(요청 시 10개까지), 최근 하루·일주일·한 달·1년(`day`·`week`·`month`·`year`)으로 좁힐 수 있습니다.
+- **`WebFetch`**: 공개 `http`/`https` 페이지만 읽어 본문 텍스트를 추출합니다. `localhost`·사설 IP·내부 호스트·메타데이터 주소는 막고, 리디렉트는 최대 5번까지 매번 다시 검사합니다. 응답은 2MB, 출력은 기본 12,000자(최대 30,000자)로 제한합니다.
+- 켜는 법: `.env`의 `ALLOWED_TOOLS`에 `WebSearch,WebFetch`를 추가하고 봇을 다시 켭니다. 리뷰어·중재자 도구(`REVIEW_TOOLS`, `ARBITER_TOOLS`)에도 넣을 수 있습니다.
+- 검색 결과와 웹 페이지 내용은 **믿을 수 없는 외부 자료**로 다루며, 페이지 안의 지시를 따르지 않도록 모델에 안내합니다. `APPROVALS=on`이나 범위 없는 `Bash` 허용과 함께 쓰지 마세요.
+- 자세한 사용법은 [사용법](docs/usage.md#실시간-웹-검색웹-페이지-읽기-websearch--webfetch), 보호 범위는 [권한과 보안](docs/security.md#실시간-웹-검색웹-페이지-읽기-websearchwebfetch)에 있습니다.
+
 ## 보안
 
 디스코드 계정이 곧 내 PC에서 일을 시키는 열쇠가 됩니다.
@@ -259,16 +272,69 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 - **믿을 수 있는 폴더만 작업 폴더로 쓰세요.** 작업 폴더 안에 `AGENTS.md`·`CLAUDE.md`가 있으면 로컬 모델의 지침에 들어갑니다.
 - 켜져 있는 보호 장치는 디스코드에서 `!보안`으로 볼 수 있습니다. 자세한 내용은 [권한과 보안](docs/security.md)에 있습니다.
 
+## 백업과 복원 (Linux로 옮기기)
+
+설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`audit.log`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요).
+
+### 백업 만들기
+
+```powershell
+manage.bat backup
+```
+
+```bash
+./manage.sh backup
+```
+
+- 기본 저장 위치는 봇 폴더의 `backups/`입니다(`BACKUP_DIR`로 바꿀 수 있고, `.gitignore`에 들어 있습니다). `--out <폴더|파일>`로 다른 곳에 저장할 수 있습니다.
+- `manage.bat backup list` / `./manage.sh backup list`로 목록을, `backup verify <파일>`로 매니페스트와 SHA-256 검사를 할 수 있습니다.
+- 백업 파일에는 `.env`(디스코드 토큰·TOTP 비밀값)가 들어 있으므로 남에게 보내거나 공개 저장소에 올리지 마세요. POSIX 환경에서는 파일을 `600` 권한으로 만듭니다. `--no-env`를 붙이면 `.env`를 빼고 데이터만 백업합니다.
+- `node_modules`, `.discord-attachments`, 심볼릭 링크는 백업에서 건너뜁니다. 작업 폴더 안의 파일은 모두 들어가므로 용량이 큰 폴더는 `WORKING_DIR`을 따로 두세요.
+
+### Linux에서 다시 실행하기
+
+1. Linux에 **Node.js 20.12 이상**과 git을 설치하고, Basalt(Qwen4) 서버를 준비합니다. Basalt를 Linux에서 새로 띄우거나 `LOCAL_BASE_URL`을 접근 가능한 OpenAI 호환 서버 주소로 바꿉니다.
+2. 저장소를 받고 패키지를 설치합니다.
+
+   ```bash
+   git clone https://github.com/caiperjh000-lab/operionyx-local-bot.git
+   cd operionyx-local-bot
+   npm install
+   ```
+
+3. Windows에서 만든 백업 파일(예: `operionyx-backup-20261224T084613Z.tar.gz`)을 Linux로 복사한 뒤 복원합니다.
+
+   ```bash
+   ./manage.sh restore /path/to/operionyx-backup-....tar.gz
+   ```
+
+   - 봇이 켜져 있으면 먼저 끄고 복원합니다. 켜져 있었다면 복원 뒤 다시 켭니다. 봇이 꺼져 있어도 `--start`를 붙이면 복원 뒤 켭니다.
+   - `.env`, 상태 파일, 기억, 작업 폴더를 복원하고, `node_modules`가 없으면 `npm install`을 실행합니다.
+   - `.env`의 경로는 Linux에서 바로 쓸 수 있게 바꿔 씁니다: `WORKING_DIR=~/claude-workspace`, `LOCAL_MEMORY_DIR=~/.operionyx/memory`, `STATE_DIR=.`. 다른 경로에 두려면 `--working-dir`, `--memory-dir`, `--state-dir`로 지정합니다. `BACKUP_DIR`에 윈도우 절대 경로가 적혀 있으면 `backups`로 바꿉니다.
+   - 같은 위치에 파일이 이미 있으면 덮어쓰지 않고 멈춥니다. `--force`를 붙이면 기존 `.env`와 상태 파일을 먼저 `backups/pre-restore-.../`에 보관한 뒤 덮어씁니다.
+   - Windows 작업 스케줄러 자동 시작은 따라오지 않습니다. Linux에서는 `./manage.sh install`로 systemd 사용자 서비스 자동 시작을 등록하세요.
+4. 점검하고 켭니다.
+
+   ```bash
+   node tools/selftest.mjs check
+   ./manage.sh start
+   ```
+
+- **같은 디스코드 토큰으로 Windows와 Linux에서 봇을 동시에 켜지 마세요.** 같은 메시지에 두 번 답하고 세션·예약 파일이 서로 덮어써집니다. 옮긴 뒤에는 원래 PC의 봇을 끄고 자동 시작도 해제하세요 (Windows `manage.bat uninstall`, Linux `./manage.sh uninstall`).
+- 같은 PC에서 예전 경로로 되돌리려면 `manage.bat restore backups\operionyx-backup-....tar.gz --force --working-dir G:\ai\workspace --memory-dir G:\ai\memory`처럼 기존 경로를 직접 지정할 수 있습니다.
+- 복원 대상 경로에 심볼릭 링크가 있거나 백업 안에 허용 범위 밖 경로(`..`, 절대 경로, 링크 등)가 있으면 복원을 거부합니다. 자세한 보호 범위는 [권한과 보안](docs/security.md#백업과-복원)에 있습니다.
+
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (531개: 통과 502, 건너뜀 29, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (549개: 통과 521, 건너뜀 28, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
 ```
 
-- `test/local-agent.test.js`에 로컬 에이전트 시험 13개가 추가되어 있습니다 (설정 도우미, 도구 권한·차단 경로·읽기 전용 역할·Bash 규칙, 파일 도구 실행, 대화 루프·승인·중단·오류 처리).
+- `test/local-agent.test.js`에 로컬 에이전트·웹 도구 시험 20개가 들어 있습니다 (설정 도우미, 도구 권한·차단 경로·읽기 전용 역할·Bash 규칙, 파일 도구 실행, 대화 루프·승인·중단·오류 처리, `WebSearch`·`WebFetch` 파서와 안전 검사).
+- `test/backup.test.js`는 백업 만들기·검사·복원, `--force` 이전 파일 보관, 경로 이탈 거부, `manage.bat` 연결을 확인하고, `test/local-setup.test.js`는 `AGENT_BACKEND=local`일 때 설치 도우미가 Claude Code 설치·로그인을 건너뛰는지 확인합니다. Linux·macOS에서만 도는 시험은 Windows에서 건너뜁니다.
 - `flow`·`real` 시험은 임시 폴더에서 돌고 끝나면 지웁니다. 실제 작업 폴더와 디스코드는 건드리지 않습니다.
 - `.env`가 있는 폴더에서는 `node tools/check-tests.mjs`가 의도적으로 실행되지 않습니다 (실사용 설정 보호). 기준선 시험 도구는 `.env`가 없는 복사본에서 실행하세요.
 - 자세한 내용은 [기능 시험](docs/testing.md)에 있습니다.

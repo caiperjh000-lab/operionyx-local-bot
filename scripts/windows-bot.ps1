@@ -10,6 +10,9 @@
 #   status     켜져 있는지, 자동 시작이 등록돼 있는지 보여줍니다
 #   log        최근 로그를 보여줍니다
 #   test       기능 시험 (설정 점검, 가짜 Claude 흐름 시험, 실제 Claude 시험)
+#   backup     백업 만들기 (설정(.env)·상태·기억·작업 폴더 → backups/ 또는 BACKUP_DIR)
+#   backup verify <파일> | list   백업 검사 · 백업 목록 (tools/backup.mjs)
+#   restore <파일> [--force] [--start]   백업에서 복원 (봇을 끄고 복원, 켜져 있었다면 다시 켬)
 #   foreground 지금 창에서 켭니다 (창을 닫으면 봇도 꺼집니다)
 #   run        작업 스케줄러가 쓰는 내부 명령입니다. 직접 쓸 일은 없습니다
 #   lib        설치 도우미가 이 파일의 함수만 가져다 쓸 때 쓰는 내부 명령입니다 (아무것도 실행하지 않음)
@@ -17,8 +20,10 @@
 # 관리자 권한은 필요 없습니다. 지금 로그인한 사용자 계정으로만 돕니다.
 # 이 파일은 인터넷에서 아무것도 받지 않습니다. 받아서 설치하는 일(setup, update)은 windows-setup.ps1이 합니다.
 param(
-  [ValidateSet('menu', 'setup', 'update', 'install', 'uninstall', 'start', 'stop', 'restart', 'status', 'log', 'test', 'foreground', 'run', 'lib')]
-  [string]$Action = 'menu'
+  [ValidateSet('menu', 'setup', 'update', 'install', 'uninstall', 'start', 'stop', 'restart', 'status', 'log', 'test', 'backup', 'restore', 'foreground', 'run', 'lib')]
+  [string]$Action = 'menu',
+  [Parameter(ValueFromRemainingArguments = $true)]
+  [string[]]$ExtraArgs = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -285,6 +290,77 @@ function Invoke-Helper([string]$Mode) {
   }
 }
 
+# 함수 안에서 & $node 출력을 그대로 화면에 보내기 위해, 끝난 값은 return이 아니라 $script:ActionCode에 남긴다.
+function Invoke-BackupCommand([string[]]$BackupArgs) {
+  $script:ActionCode = 1
+  try { $node = Get-NodeExe } catch { Write-Host "[오류] $($_.Exception.Message)" -ForegroundColor Red; return }
+  $tool = Join-Path $BotDir 'tools\backup.mjs'
+  if (-not (Test-Path -LiteralPath $tool)) {
+    Write-Host '백업 도구(tools\backup.mjs)가 없습니다. manage.bat의 9번(업데이트)으로 새 버전을 받으세요.' -ForegroundColor Red
+    return
+  }
+  $list = @($tool)
+  if (@($BackupArgs).Count -eq 0) { $list += 'create' }
+  elseif (@('create', 'verify', 'list', '-h', '--help', 'help') -contains $BackupArgs[0]) { $list += $BackupArgs }
+  else { $list += 'create'; $list += $BackupArgs }
+  $list += @('--bot-dir', $BotDir)
+  Push-Location -LiteralPath $BotDir
+  try { & $node @list } finally { Pop-Location }
+  $script:ActionCode = $LASTEXITCODE
+}
+
+function Invoke-RestoreCommand([string[]]$RestoreArgs) {
+  $script:ActionCode = 1
+  try { $node = Get-NodeExe } catch { Write-Host "[오류] $($_.Exception.Message)" -ForegroundColor Red; return }
+  $tool = Join-Path $BotDir 'tools\backup.mjs'
+  if (-not (Test-Path -LiteralPath $tool)) {
+    Write-Host '백업 도구(tools\backup.mjs)가 없습니다. manage.bat의 9번(업데이트)으로 새 버전을 받으세요.' -ForegroundColor Red
+    return
+  }
+  $start = $false
+  $pass = New-Object System.Collections.Generic.List[string]
+  foreach ($a in @($RestoreArgs)) {
+    if ($a -eq '--start') { $start = $true } else { $pass.Add($a) }
+  }
+  if ($pass.Count -eq 0) {
+    Write-Host '쓰는 법: manage.bat restore <백업.tar.gz> [--force] [--working-dir 경로] [--memory-dir 경로] [--state-dir 경로] [--start]' -ForegroundColor Yellow
+    $script:ActionCode = 2
+    return
+  }
+  $list = @($tool, 'restore') + $pass.ToArray() + @('--bot-dir', $BotDir)
+  $wasRunning = (@(Get-BotProcess).Count -gt 0)
+  if ($wasRunning) {
+    Write-Host '복원하기 전에 봇을 끕니다.'
+    Stop-Bot
+  }
+  Push-Location -LiteralPath $BotDir
+  try { & $node @list } finally { Pop-Location }
+  $code = $LASTEXITCODE
+  if ($code -ne 0) {
+    if ($wasRunning) {
+      Write-Host '복원하지 못했습니다. 꺼 두었던 봇을 다시 켭니다.' -ForegroundColor Yellow
+      Start-Bot
+    }
+    $script:ActionCode = $code
+    return
+  }
+  if ($wasRunning -or $start) {
+    if ($env:CLAUDE_BOT_NO_START -eq '1') {
+      Write-Host 'CLAUDE_BOT_NO_START=1 이라 봇을 다시 켜지 않습니다 (manage.bat에서 켜기를 고르세요).'
+      $script:ActionCode = 0
+      return
+    }
+    Start-Bot
+    if (@(Get-BotProcess).Count -eq 0) {
+      Write-Host '복원은 했지만 봇을 다시 켜지 못했습니다. 위의 로그를 확인하세요.' -ForegroundColor Red
+      return
+    }
+  } else {
+    Write-Host '봇은 꺼져 있습니다. manage.bat에서 "켜기"를 고르거나 manage.bat start 로 켜세요.'
+  }
+  $script:ActionCode = 0
+}
+
 function Show-Menu {
   for (;;) {
     Write-Host ''
@@ -302,6 +378,8 @@ function Show-Menu {
     Write-Host '  7. 기능 시험 (중재자 포함)'
     Write-Host '  8. 설치·설정 도우미 (처음 설치, 설정 바꾸기)'
     Write-Host '  9. 업데이트 (새 버전 받기)'
+    Write-Host '  b. 백업 만들기 (설정·기억·작업 폴더)'
+    Write-Host '  r. 백업에서 복원 (봇을 끄고 복원)'
     Write-Host '  0. 나가기'
     $c = Read-Host '번호'
     if ($null -eq $c) { return }  # 입력이 끝났으면(창이 닫히는 중 등) 나감
@@ -315,6 +393,14 @@ function Show-Menu {
       '7' { Invoke-SelfTest }
       '8' { Invoke-Helper 'setup' }
       '9' { Invoke-Helper 'update' }
+      'b' { Invoke-BackupCommand @() }
+      'r' {
+        $p = Read-Host '백업 파일 경로'
+        if ($null -ne $p) {
+          $p = "$p".Trim().Trim('"').Trim("'")
+          if ($p) { Invoke-RestoreCommand @($p) }
+        }
+      }
       '0' { return }
       default { Write-Host '0~9 중에서 골라 주세요.' }
     }
@@ -333,6 +419,8 @@ switch ($Action) {
   'status' { Write-BotState; Show-Log 10 }
   'log' { Show-Log 50 }
   'test' { Invoke-SelfTest }
+  'backup' { Invoke-BackupCommand $ExtraArgs; exit $script:ActionCode }
+  'restore' { Invoke-RestoreCommand $ExtraArgs; exit $script:ActionCode }
   'foreground' { Invoke-Foreground }
   'run' { Invoke-Run }
 }

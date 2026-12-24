@@ -12,6 +12,9 @@
 #   ./manage.sh status      켜져 있는지, 자동 시작이 등록돼 있는지 보여줍니다
 #   ./manage.sh log         최근 로그를 보여줍니다
 #   ./manage.sh test        기능 시험 (설정 점검, 가짜 Claude 흐름 시험, 실제 Claude 시험)
+#   ./manage.sh backup      백업 만들기 (설정(.env)·상태·기억·작업 폴더 → backups/ 또는 BACKUP_DIR)
+#   ./manage.sh backup verify <파일> | list   백업 검사 · 백업 목록 (tools/backup.mjs)
+#   ./manage.sh restore <파일> [--force] [--start]   백업에서 복원 (봇을 끄고 복원, 켜져 있었다면 다시 켬)
 #   ./manage.sh foreground  지금 터미널에서 켭니다 (Ctrl+C로 끔)
 #   run                     자동 시작(systemd)이 쓰는 내부 명령입니다. 직접 쓸 일은 없습니다
 #
@@ -427,6 +430,77 @@ self_test() {
   (cd "$BOT_DIR" && "$NODE" tools/selftest.mjs "$m")
 }
 
+# ── 백업과 복원 ──────────────────────────────────────
+# 백업 도구(tools/backup.mjs)는 Node.js로 돌며 .env 내용은 화면에 찍지 않는다.
+backup_tool() {
+  NODE=$(find_node) || {
+    err 'Node.js(node)를 찾을 수 없습니다.'
+    return 1
+  }
+  if [ ! -f "$BOT_DIR/tools/backup.mjs" ]; then
+    err '백업 도구(tools/backup.mjs)가 없습니다. ./manage.sh update 로 새 버전을 받으세요.'
+    return 1
+  fi
+  (cd "$BOT_DIR" && "$NODE" tools/backup.mjs "$@")
+}
+
+backup_main() {
+  if [ "$#" = 0 ]; then
+    backup_tool create
+    return $?
+  fi
+  case "$1" in
+  create | verify | list) backup_tool "$@" ;;
+  -h | --help | help) backup_tool --help ;;
+  *) backup_tool create "$@" ;;
+  esac
+}
+
+restore_menu() {
+  local archive
+  read -r -p '백업 파일 경로: ' archive || return 0
+  archive=$(printf '%s' "$archive" | sed 's/^ *//; s/ *$//')
+  if [ -z "$archive" ]; then return 0; fi
+  restore_main "$archive"
+}
+
+# 복원: 봇이 켜져 있으면 먼저 끄고 복원한다. 켜져 있었다면(또는 --start) 복원 뒤 다시 켠다.
+restore_main() {
+  if [ "$#" = 0 ]; then
+    err '쓰는 법: ./manage.sh restore <백업.tar.gz> [--force] [--working-dir 경로] [--memory-dir 경로] [--state-dir 경로] [--start]'
+    return 2
+  fi
+  local start=0 was_running=0 a
+  for a in "$@"; do
+    if [ "$a" = "--start" ]; then start=1; fi
+  done
+  if ! command -v pgrep >/dev/null 2>&1 || ! command -v ps >/dev/null 2>&1; then
+    err '봇을 끄고 켜려면 ps와 pgrep이 필요합니다. procps 패키지를 설치하거나, 봇을 직접 끈 뒤 node tools/backup.mjs restore 로 복원하세요.'
+    return 1
+  fi
+  if is_running; then
+    was_running=1
+    say '복원하기 전에 봇을 끕니다.'
+    stop_bot || return 1
+  fi
+  if ! backup_tool restore "$@"; then
+    if [ "$was_running" = 1 ]; then
+      warn '복원하지 못했습니다. 꺼 두었던 봇을 다시 켭니다.'
+      start_bot
+    fi
+    return 1
+  fi
+  if [ "$was_running" = 1 ] || [ "$start" = 1 ]; then
+    if [ "${CLAUDE_BOT_NO_START:-}" = 1 ]; then
+      say 'CLAUDE_BOT_NO_START=1 이라 봇을 다시 켜지 않습니다 (./manage.sh start 로 켜세요).'
+      return 0
+    fi
+    start_bot || return 1
+  else
+    say '봇은 꺼져 있습니다. ./manage.sh start 로 켜세요 (자동 시작을 쓰면 ./manage.sh install).'
+  fi
+}
+
 # 설치·설정 도우미와 업데이트는 linux-setup.sh가 한다 (그 파일만 인터넷에서 받아 설치한다)
 helper() { bash "$SCRIPT_DIR/linux-setup.sh" "$@"; }
 
@@ -448,6 +522,8 @@ menu() {
     say '  7. 기능 시험 (중재자 포함)'
     say '  8. 설치·설정 도우미 (처음 설치, 설정 바꾸기)'
     say '  9. 업데이트 (새 버전 받기)'
+    say '  b. 백업 만들기 (설정·기억·작업 폴더)'
+    say '  r. 백업에서 복원 (봇을 끄고 복원)'
     say '  0. 나가기'
     read -r -p '번호: ' c || return 0 # 입력이 끝났으면(터미널이 닫히는 중 등) 나감
     case "$(printf '%s' "$c" | tr -d '[:space:]')" in
@@ -460,6 +536,8 @@ menu() {
     7) self_test ;;
     8) helper setup ;;
     9) helper update ;;
+    b | B) backup_main create ;;
+    r | R) restore_menu ;;
     0) return 0 ;;
     *) say '0~9 중에서 골라 주세요.' ;;
     esac
@@ -476,6 +554,16 @@ fi
 case "${1:-menu}" in
 setup | update)
   helper "$1"
+  exit $?
+  ;;
+backup)
+  shift
+  backup_main "$@"
+  exit $?
+  ;;
+restore)
+  shift
+  restore_main "$@"
   exit $?
   ;;
 esac
@@ -501,7 +589,7 @@ test) self_test ;;
 foreground) foreground ;;
 run) run_bot ;;
 *)
-  say '쓰는 법: ./manage.sh [setup | update | install | uninstall | start | stop | restart | status | log | test | foreground]'
+  say '쓰는 법: ./manage.sh [setup | update | install | uninstall | start | stop | restart | status | log | test | backup | restore | foreground]'
   say '아무것도 적지 않으면 메뉴가 나옵니다.'
   exit 2
   ;;

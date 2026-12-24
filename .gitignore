@@ -17,3 +17,5 @@ audit.log
 logs/
 bot.pid
 gitconfig
+# 백업 파일에는 .env(디스코드 토큰)가 들어 있다
+backups/

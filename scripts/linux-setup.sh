@@ -2,6 +2,7 @@
 # 설치·설정 도우미 (리눅스·macOS). 봇 폴더의 manage.sh로 부릅니다.
 #
 #   ./manage.sh setup    처음 설치와 설정: Node.js·Claude Code 확인(없으면 설치) → 패키지 설치 → 설정 → Claude 로그인 → 켜기
+#                        AGENT_BACKEND=local이면 Claude Code 설치·로그인을 건너뛰고 로컬 모델 서버만 확인합니다
 #                        설치한 뒤에 다시 실행하면 빠진 것만 채우고, 설정을 바꿀지 물어봅니다
 #   ./manage.sh update   새 버전 받기: git pull → 패키지 설치 → 켜져 있던 봇을 다시 켜기
 #
@@ -329,6 +330,19 @@ run_wizard() {
 }
 
 # ── 5. Claude 로그인 ─────────────────────────────────
+# .env의 AGENT_BACKEND가 local인지 본다 (내용은 화면에 찍지 않고 Node.js로 읽는다).
+# 로컬 백엔드는 Claude Code 설치와 Claude 로그인이 필요 없다.
+bot_uses_local() {
+  local node=${NODE:-}
+  if [ -z "$node" ]; then node=$(find_node 2>/dev/null) || return 1; fi
+  (cd "$BOT_DIR" && "$node" -e 'const fs=require("fs"),{parseEnv}=require("util");try{const e=parseEnv(fs.readFileSync(process.argv[1],"utf8"));process.exit(String(e.AGENT_BACKEND||"").trim().toLowerCase()==="local"?0:1)}catch{process.exit(1)}' .env) >/dev/null 2>&1
+}
+
+local_backend_step() {
+  ok '✓ 로컬 백엔드(AGENT_BACKEND=local)를 씁니다. Claude Code 설치와 로그인은 필요 없습니다.'
+  say '  로컬 모델 서버(Basalt)를 먼저 켜 두세요. 연결 상태는 아래 설치 점검에서 확인합니다.'
+}
+
 # 봇이 Claude를 실행할 때와 같은 조건으로 로그인 여부를 본다 (.env에 넣은 로그인 정보도 본다)
 claude_logged_in() { (cd "$BOT_DIR" && "$NODE" tools/selftest.mjs login) >/dev/null 2>&1; }
 
@@ -401,8 +415,13 @@ setup_main() {
 
   step 1 5 'Node.js'
   ensure_node || return 1
-  step 2 5 'Claude Code'
-  ensure_claude || return 1
+  if bot_uses_local; then
+    step 2 5 '로컬 모델 서버'
+    local_backend_step
+  else
+    step 2 5 'Claude Code'
+    ensure_claude || return 1
+  fi
   if ! have_git; then
     warn '⚠ git이 없습니다. 검토 기능과 업데이트에 필요하니 설치해 두세요 (우분투: sudo apt install git · macOS: xcode-select --install).'
   fi
@@ -410,8 +429,13 @@ setup_main() {
   ensure_packages || return 1
   step 4 5 '설정'
   run_wizard || return $?
-  step 5 5 'Claude 로그인과 봇 켜기'
-  ensure_login || true
+  if bot_uses_local; then
+    step 5 5 '로컬 모델 확인과 봇 켜기'
+    ok '✓ 로컬 백엔드에서는 Claude 로그인을 하지 않습니다. 아래 설치 점검에서 로컬 모델 서버 연결을 확인합니다.'
+  else
+    step 5 5 'Claude 로그인과 봇 켜기'
+    ensure_login || true
+  fi
 
   title '설치 점검'
   if ! (cd "$BOT_DIR" && "$NODE" tools/selftest.mjs check); then

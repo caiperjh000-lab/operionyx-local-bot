@@ -638,6 +638,29 @@
         "test/local-agent.test.js › 로컬 모드 봇: Claude 없이 켜지고 상태·설정·슬래시 명령에 로컬 모델을 보여 준다",
         "test/local-agent.test.js › 로컬 모드 봇: 잘못된 로컬 설정과 샌드박스 조합은 켜지 않고 이유를 알려 준다"
       ]
+    },
+    {
+      "task": "backup-local",
+      "tests": [
+        "test/backup.test.js › 백업 만들기·검사·목록: .env는 담기지만 화면에 찍지 않고, node_modules·첨부·링크·허용 안 된 상태 파일은 뺀다",
+        "test/backup.test.js › 복원: 새 봇 폴더에 풀고 경로를 바꿔 쓰며, --force 없이는 덮어쓰지 않고, --force는 기존 파일을 보관한다",
+        "test/backup.test.js › 복원 기본 경로: 임시 홈 폴더 아래 ~/claude-workspace, ~/.operionyx/memory, STATE_DIR=. 로 옮긴다",
+        "test/backup.test.js › 데이터만 백업(--no-env): 복원은 기존 .env를 바꾸지 않고, .env가 전혀 없으면 데이터만 풀고 경고한다",
+        "test/backup.test.js › 손상된 백업·내용이 바뀐 백업·허용 범위를 벗어난 경로는 거부하고 아무것도 쓰지 않는다",
+        "test/backup.test.js › 심볼릭 링크를 따라가서 복원하지 않는다 (POSIX)",
+        "test/backup.test.js › 관리 스크립트에 백업·복원 명령과 메뉴가 연결돼 있다",
+        "test/backup.test.js › manage.bat backup → backup list → restore가 실제로 동작한다 (윈도우)",
+        "test/local-agent.test.js › 웹 검색 파서: DuckDuckGo Lite·Bing HTML·RSS 결과와 추적 주소를 읽는다",
+        "test/local-agent.test.js › 웹 도구 입력 검사: 검색어·개수·신선도·URL·글자 수를 확인한다",
+        "test/local-agent.test.js › 웹 검색 도구: 막힌 검색엔진은 건너뛰고 Bing HTML·RSS로 넘어가며 결과를 정리한다",
+        "test/local-agent.test.js › 웹 페이지 글자 뽑기: 제목·설명·본문을 읽고 스크립트·메뉴·엔티티를 정리한다",
+        "test/local-agent.test.js › 웹 페이지 안전 검사: 사설·로컬·메타데이터 주소와 위험한 리디렉트를 막는다",
+        "test/local-agent.test.js › 웹 페이지 읽기 도구: 공개 페이지만 읽고 리디렉트를 검사하며 크기·글자 수를 제한한다",
+        "test/local-agent.test.js › 로컬 모델 실행: 웹 도구는 승인 없이 실행되고 결과가 모델에 전달된다",
+        "test/local-setup.test.js › 설치 도우미: AGENT_BACKEND=local을 감지하는 코드가 있고, 기본 Claude 흐름은 그대로 남아 있다",
+        "test/local-setup.test.js › 설치 도우미(리눅스): AGENT_BACKEND=local이면 Claude Code를 부르지 않고 로컬 모델 경로로 끝까지 간다",
+        "test/local-setup.test.js › 설치 도우미(윈도우): AGENT_BACKEND=local이면 Claude Code를 부르지 않고 로컬 모델 경로로 끝까지 간다"
+      ]
     }
   ],
   "reasons": {
@@ -707,6 +730,12 @@
         "win32"
       ],
       "why": "윈도우에는 chmod 방식의 '나만 읽기' 권한이 없다. 윈도우에서 파일 권한을 건드리지 않는다는 것은 바로 다음 시험이 확인하고, 이 시험은 자동 확인의 우분투에서 돈다."
+    },
+    "리눅스·macOS에서만 (bash 필요)": {
+      "on": [
+        "win32"
+      ],
+      "why": "리눅스·macOS용 설치 도우미(scripts/linux-setup.sh)를 실제로 돌리는 시험이라 윈도우에서는 돌 수 없다. 자동 확인의 우분투에서 돈다."
     }
   },
   "skips": {
@@ -716,7 +745,8 @@
       ],
       "리눅스·macOS에서만 (윈도우는 심볼릭 링크를 만들려면 관리자 권한이 필요)": [
         "test/hardening.test.js › 첨부 폴더가 링크로 바뀌어 있으면 따라가지 않는다 (작업 폴더 밖의 파일을 지우거나 쓰지 않음)",
-        "test/security.test.js › 심볼릭 링크로 홈 폴더를 가리키는 작업 폴더도 거부"
+        "test/security.test.js › 심볼릭 링크로 홈 폴더를 가리키는 작업 폴더도 거부",
+        "test/backup.test.js › 심볼릭 링크를 따라가서 복원하지 않는다 (POSIX)"
       ],
       "리눅스·macOS에서만 (bash와 pgrep 필요)": [
         "test/linux-bot-script.test.js › 켜기 → 상태 → 끄기: 터미널과 떨어져 뒤에서 돌고, 끌 때는 정상 종료를 부탁한다",
@@ -750,6 +780,9 @@
       ],
       "리눅스에서만 확인": [
         "test/startup.test.js › 리눅스: 봇이 보는 '무시하는 신호'가 실제와 같다 (SIGHUP을 무시하게 켠 경우)"
+      ],
+      "리눅스·macOS에서만 (bash 필요)": [
+        "test/local-setup.test.js › 설치 도우미(리눅스): AGENT_BACKEND=local이면 Claude Code를 부르지 않고 로컬 모델 경로로 끝까지 간다"
       ]
     },
     "linux": {
@@ -775,7 +808,9 @@
         "test/check-tests.test.js › 도구 실행: 기준선 파일의 경로를 대소문자만 다르게 줘도, 처음 넣는 변경으로 잘못 알고 통과시키지 않는다",
         "test/install-scripts.test.js › 업데이트(윈도우): 새 버전을 받은 뒤 도중에 실패했으면, 다시 할 때 '이미 최신'이라 하고 끝내지 않고 이어서 한다",
         "test/windows-bot-run.test.js › 봇 폴더에서 'node .\\\\bot.js'나 'node bot'으로 켠 봇도 찾고, 하나 더 켜지 않는다",
-        "test/windows-bot-run.test.js › 관리자 권한으로 켜서 명령줄이 보이지 않는 봇은, 번호와 켜진 때가 맞으면 이 봇으로 친다"
+        "test/windows-bot-run.test.js › 관리자 권한으로 켜서 명령줄이 보이지 않는 봇은, 번호와 켜진 때가 맞으면 이 봇으로 친다",
+        "test/backup.test.js › manage.bat backup → backup list → restore가 실제로 동작한다 (윈도우)",
+        "test/local-setup.test.js › 설치 도우미(윈도우): AGENT_BACKEND=local이면 Claude Code를 부르지 않고 로컬 모델 경로로 끝까지 간다"
       ]
     },
     "env": {
@@ -1053,7 +1088,9 @@
         "test/check-tests.test.js › 도구 실행: 기준선 파일의 경로를 대소문자만 다르게 줘도, 처음 넣는 변경으로 잘못 알고 통과시키지 않는다",
         "test/install-scripts.test.js › 업데이트(윈도우): 새 버전을 받은 뒤 도중에 실패했으면, 다시 할 때 '이미 최신'이라 하고 끝내지 않고 이어서 한다",
         "test/windows-bot-run.test.js › 봇 폴더에서 'node .\\\\bot.js'나 'node bot'으로 켠 봇도 찾고, 하나 더 켜지 않는다",
-        "test/windows-bot-run.test.js › 관리자 권한으로 켜서 명령줄이 보이지 않는 봇은, 번호와 켜진 때가 맞으면 이 봇으로 친다"
+        "test/windows-bot-run.test.js › 관리자 권한으로 켜서 명령줄이 보이지 않는 봇은, 번호와 켜진 때가 맞으면 이 봇으로 친다",
+        "test/backup.test.js › manage.bat backup → backup list → restore가 실제로 동작한다 (윈도우)",
+        "test/local-setup.test.js › 설치 도우미(윈도우): AGENT_BACKEND=local이면 Claude Code를 부르지 않고 로컬 모델 경로로 끝까지 간다"
       ],
       "리눅스에서만 확인": [
         "test/startup.test.js › 리눅스: 봇이 보는 '무시하는 신호'가 실제와 같다 (SIGHUP을 무시하게 켠 경우)"

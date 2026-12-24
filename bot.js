@@ -2049,6 +2049,7 @@ async function runOnceLocal(cid, prompt, opts, ctx) {
   const isSummary = role === "summary";
   const isReadOnly = ["review", "arbiter", "verify", "summary"].includes(role);
   const useMemory = memory && !isSummary;
+  const activeTools = isSummary ? { names: [] } : resolveTools({ tools, disallowed, canAsk, permissionMode });
 
   const { memoryIndex, memoryFiles } = localMemoryContext(useMemory);
   const systemPrompt = buildLocalSystemPrompt({
@@ -2060,6 +2061,7 @@ async function runOnceLocal(cid, prompt, opts, ctx) {
     memoryIndex,
     memoryFiles,
     projectInstructions: localProjectInstructions(),
+    enabledTools: activeTools.names,
     timezone: TIMEZONE,
   });
   const prior = resume && Array.isArray(sess.local?.messages) ? sess.local.messages : [];

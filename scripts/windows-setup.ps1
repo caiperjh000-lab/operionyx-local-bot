@@ -3,6 +3,7 @@
 #   install  봇 내려받기: Git 확인 → 봇을 내 폴더에 받기(이미 있으면 새 버전으로) → 이어서 아래 setup을 실행
 #            (한 줄 설치가 이 파일만 먼저 받아서 실행합니다. 직접 쓸 일은 없습니다)
 #   setup    처음 설치와 설정: Git·Node.js·Claude Code 확인(없으면 설치) → 패키지 설치 → 설정 → Claude 로그인 → 켜기
+#            AGENT_BACKEND=local이면 Claude Code 설치·로그인을 건너뛰고 로컬 모델 서버만 확인합니다
 #            설치한 뒤에 다시 실행하면 빠진 것만 채우고, 설정을 바꿀지 물어봅니다
 #   update   새 버전 받기: git pull → 패키지 설치 → 켜져 있던 봇을 다시 켜기
 #
@@ -324,6 +325,25 @@ function Step-Wizard {
   $script:Wizard = 'stop'
 }
 
+# .env의 AGENT_BACKEND가 local인지 본다 (내용은 화면에 찍지 않고 Node.js로 읽는다).
+# 로컬 백엔드는 Claude Code 설치와 Claude 로그인이 필요 없다.
+function Test-LocalBackend {
+  $node = $script:Node
+  if (-not $node) { $node = Find-Node }
+  if (-not $node) { return $false }
+  $envFile = Join-Path $BotDir '.env'
+  if (-not (Test-Path -LiteralPath $envFile)) { return $false }
+  # 작은따옴표만 쓴다: PowerShell 5.1이 외부 프로그램에 인자를 넘길 때 큰따옴표를 지우기 때문
+  $js = 'const fs=require(''fs''),{parseEnv}=require(''util'');try{const e=parseEnv(fs.readFileSync(process.argv[1],''utf8''));process.exit(String(e.AGENT_BACKEND||'''').trim().toLowerCase()===''local''?0:1)}catch{process.exit(1)}'
+  Push-Location -LiteralPath $BotDir
+  try {
+    & $node -e $js $envFile | Out-Null
+    return ($LASTEXITCODE -eq 0)
+  } finally {
+    Pop-Location
+  }
+}
+
 # 봇이 Claude를 실행할 때와 같은 조건으로 로그인 여부를 본다 (.env에 넣은 로그인 정보도 본다)
 function Test-ClaudeLogin {
   # 봇은 켠 폴더의 .env를 먼저 읽는다. 다른 폴더에서 이 도우미를 불러도 봇 폴더의 설정으로 보게 한다
@@ -418,9 +438,15 @@ function Invoke-Setup {
   Write-Step 2 6 'Node.js'
   Step-Node
   if (-not $script:Node) { return }
-  Write-Step 3 6 'Claude Code'
-  Step-Claude
-  if (-not $script:Claude) { return }
+  if (Test-LocalBackend) {
+    Write-Step 3 6 '로컬 모델 서버'
+    Write-Ok '✓ 로컬 백엔드(AGENT_BACKEND=local)를 씁니다. Claude Code 설치와 로그인은 필요 없습니다.'
+    Write-Host '  로컬 모델 서버(Basalt)를 먼저 켜 두세요. 연결 상태는 아래 설치 점검에서 확인합니다.'
+  } else {
+    Write-Step 3 6 'Claude Code'
+    Step-Claude
+    if (-not $script:Claude) { return }
+  }
   Write-Step 4 6 '봇에 필요한 패키지'
   Step-Packages
   if (-not $script:PackagesOk) { return }
@@ -431,8 +457,13 @@ function Invoke-Setup {
     return
   }
   if ($script:Wizard -ne 'ok') { return }
-  Write-Step 6 6 'Claude 로그인과 봇 켜기'
-  Step-Login
+  if (Test-LocalBackend) {
+    Write-Step 6 6 '로컬 모델 확인과 봇 켜기'
+    Write-Ok '✓ 로컬 백엔드에서는 Claude 로그인을 하지 않습니다. 아래 설치 점검에서 로컬 모델 서버 연결을 확인합니다.'
+  } else {
+    Write-Step 6 6 'Claude 로그인과 봇 켜기'
+    Step-Login
+  }
 
   Write-Host ''
   Write-Host '설치 점검' -ForegroundColor Cyan

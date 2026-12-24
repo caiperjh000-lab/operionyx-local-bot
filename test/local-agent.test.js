@@ -22,6 +22,18 @@ import {
   runLocalAgent,
   splitToolSpec,
 } from "../local-agent.js";
+import {
+  assertPublicHttpUrl,
+  decodeSearchRedirect,
+  executeWebTool,
+  extractReadableText,
+  fetchWebPage,
+  isPrivateIp,
+  parseBingResults,
+  parseBingRssResults,
+  parseDuckDuckGoResults,
+  validateWebToolInput,
+} from "../web-tools.js";
 
 const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "local-agent-test-")));
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }));
@@ -90,7 +102,7 @@ test("로컬 설정 도우미: 도구 목록을 나누고 모델 이름과 서�
 });
 
 test("로컬 도구 목록: 역할·승인·plan 모드에 맞게 고르고 셸 규칙을 뽑는다", () => {
-  assert.deepEqual(SUPPORTED_LOCAL_TOOLS, ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]);
+  assert.deepEqual(SUPPORTED_LOCAL_TOOLS, ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "WebSearch", "WebFetch"]);
 
   const r1 = resolveTools({ tools: "Read,Edit,Write,Glob,Grep" });
   assert.deepEqual(r1.names, ["Read", "Edit", "Write", "Glob", "Grep"]);
@@ -119,9 +131,17 @@ test("로컬 도구 목록: 역할·승인·plan 모드에 맞게 고르고 셸 
   assert.deepEqual(r5.names, ["Read", "Glob", "Grep"]);
   assert.deepEqual(r5.bashRules, []);
 
-  // 지원하지 않는 도구(MCP, 웹 등)는 조용히 뺀다
+  // 지원하지 않는 도구(MCP, TaskCreate 등)는 조용히 뺀다. 웹 도구는 지원한다
   const r6 = resolveTools({ tools: "Read,WebSearch,mcp__x__y,TaskCreate" });
-  assert.deepEqual(r6.names, ["Read"]);
+  assert.deepEqual(r6.names, ["Read", "WebSearch"]);
+
+  // 웹 도구는 읽기 전용이라 plan 모드에서도 남고, disallowed에 있으면 빠진다
+  const r7 = resolveTools({ tools: "Read,Edit,WebSearch,WebFetch,Bash", canAsk: true, permissionMode: "plan" });
+  assert.deepEqual(r7.names, ["Read", "WebSearch", "WebFetch"]);
+  assert.deepEqual(r7.bashRules, []);
+  const r8 = resolveTools({ tools: "Read,WebSearch,WebFetch", disallowed: "WebFetch" });
+  assert.deepEqual(r8.names, ["Read", "WebSearch"]);
+  assert.equal(r8.schemas.find((s) => s.function.name === "WebSearch").function.parameters.required[0], "query");
 });
 
 // ── 권한 규칙 ─────────────────────────────────────────
@@ -204,6 +224,13 @@ test("로컬 권한: DENY_RULES·보호 경로·읽기 전용 역할·기억 폴
   // 기억이 꺼진 역할(리뷰어·중재자)은 기억 폴더도 작업 폴더 밖으로 본다
   const noMem = policyFor(ws, { workspace: { ...workspace, memoryEnabled: false } });
   assert.equal(checkToolAccess("Read", { file_path: path.join(mem, "MEMORY.md") }, noMem).action, "deny");
+
+  // 웹 도구는 허용 목록에 있으면 승인 없이 허용하고(plan 모드 포함), 없으면 거부한다
+  assert.deepEqual(checkToolAccess("WebSearch", { query: "서울 날씨" }, policy), { action: "allow" });
+  assert.deepEqual(checkToolAccess("WebFetch", { url: "https://example.com/" }, policyFor(ws, { workspace, permissionMode: "plan" })), { action: "allow" });
+  const noWeb = policyFor(ws, { workspace, enabledNames: new Set(["Read"]) });
+  assert.match(checkToolAccess("WebSearch", { query: "x" }, noWeb).reason, /WebSearch/);
+  assert.match(checkToolAccess("WebFetch", { url: "https://example.com/" }, noWeb).reason, /WebFetch/);
 
   // glob 정규식: **는 여러 폴더, *는 한 폴더 안
   assert.equal(globToRegExp("**/*.js", "i").test("src/a/b.js"), true);
@@ -340,6 +367,7 @@ test("로컬 시스템 프롬프트: 작업 폴더·역할·기억·지침을 �
   assert.ok(!base.includes("read-only review/arbiter role"));
   assert.ok(!base.includes("[Current MEMORY.md]"));
   assert.ok(!base.includes("[Project instructions]"));
+  assert.ok(!base.includes("Real-time web tools"));
 
   const full = buildLocalSystemPrompt({
     workingDir: "C:/work/ws",
@@ -363,6 +391,20 @@ test("로컬 시스템 프롬프트: 작업 폴더·역할·기억·지침을 �
 
   const emptyMem = buildLocalSystemPrompt({ workingDir: "C:/work/ws", memoryEnabled: true, memoryDir: "C:/work/memory" });
   assert.match(emptyMem, /\[Current MEMORY\.md\]\n\(empty\)/);
+
+  // 웹 도구가 켜진 실행에만 실시간 검색·출처 표시·프롬프트 인젝션 주의 지침을 넣는다
+  const withWeb = buildLocalSystemPrompt({ workingDir: "C:/work/ws", enabledTools: ["Read", "WebSearch", "WebFetch"] });
+  assert.match(withWeb, /Real-time web tools available: WebSearch and WebFetch/);
+  assert.match(withWeb, /Use WebSearch whenever the user asks about current or real-time information/);
+  assert.match(withWeb, /cite the source URLs/);
+  assert.match(withWeb, /untrusted external data/);
+  assert.match(withWeb, /never send secrets/);
+  const searchOnly = buildLocalSystemPrompt({ workingDir: "C:/work/ws", enabledTools: "WebSearch" });
+  assert.match(searchOnly, /Real-time web tools available: WebSearch\./);
+  assert.ok(!searchOnly.includes("WebFetch"));
+  const fetchOnly = buildLocalSystemPrompt({ workingDir: "C:/work/ws", enabledTools: ["WebFetch"] });
+  assert.match(fetchOnly, /Real-time web tools available: WebFetch\./);
+  assert.ok(!fetchOnly.includes("WebSearch"));
 });
 
 // ── 모델 실행 루프 ────────────────────────────────────
@@ -628,11 +670,464 @@ test("로컬 모델 실행: 최대 턴, 중단, 연결·HTTP·응답 오류를 �
   assert.equal(requests[0].tools.length, 1);
 });
 
+// ── 실시간 웹 도구 ────────────────────────────────────
+/** 가짜 웹 응답: 헤더·본문(text 또는 arrayBuffer)을 흉내 낸다. */
+function webResponse(body = "", { status = 200, contentType = "text/html; charset=utf-8", location = "", bytes = null } = {}) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: {
+      get: (name) => {
+        const n = String(name).toLowerCase();
+        return n === "content-type" ? contentType : n === "location" ? location : "";
+      },
+    },
+    ...(bytes
+      ? { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }
+      : { text: async () => body }),
+  };
+}
+
+const fixedWebNow = () => new Date("2026-12-24T08:00:00.000Z");
+const bingHref = (target) => `https://www.bing.com/ck/a?!&&p=abc&u=a1${Buffer.from(target).toString("base64url")}&ntb=1`.replaceAll("&", "&amp;");
+const BING_TARGET_1 = "https://example.org/bing-result";
+const BING_TARGET_2 = "https://example.net/direct";
+const BING_TEST_HTML = `<ol id="b_results">
+<li class="b_algo" data-id iid=SERP.1><link rel="stylesheet" href="https://r.bing.com/x.css"><div class="b_tpcn"><a class="tilk" href="${bingHref(BING_TARGET_1)}">example.org</a></div><h2><a target="_blank" href="${bingHref(BING_TARGET_1)}">서울 <strong>날씨</strong> &amp; 예보</a></h2><div class="b_caption"><p class="b_lineclamp2">오늘은 <strong>맑음</strong> &quot;추움&quot; &#0183; 좋음</p></div></li>
+<li class="b_algo"><h2><a href="${bingHref(BING_TARGET_1)}">중복 결과</a></h2><p>중복</p></li>
+<li class="b_algo"><h2><a href="${BING_TARGET_2}">직접 링크</a></h2><p>설명 &lt;태그&gt;</p></li>
+</ol>`;
+const DDG_TARGET_1 = "https://example.com/news?a=1&b=2";
+const DDG_TEST_HTML = `<a rel="nofollow" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(DDG_TARGET_1)}&amp;rut=x" class='result-link'><b>서울</b> 날씨 &amp; 예보</a>
+<td class='result-snippet'>오늘 <b>맑음</b> &quot;영하&quot;</td>
+<span class='timestamp'>2026-12-24T01:00:00</span>
+<a rel="nofollow" href="https://duckduckgo.com/y.js?ad=1" class='result-link'>광고</a>
+<a rel="nofollow" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(DDG_TARGET_1 + "#frag")}&rut=y" class='result-link'>중복</a>
+<a rel="nofollow" href="//duckduckgo.com/l/?uddg=${encodeURIComponent("https://example.org/second")}" class='result-link'>두 번째</a>
+<td class='result-snippet'>설명 &lt;태그&gt;</td>`;
+const RSS_TEST_XML = `<?xml version="1.0" encoding="utf-8" ?><rss version="2.0"><channel><title>Bing: 테스트</title>
+<item><title>서울 &amp; 날씨</title><link>https://example.com/rss-1</link><description><![CDATA[<p>오늘 <b>맑음</b></p>]]></description><pubDate>Thu, 24 Dec 2026 01:00:00 GMT</pubDate></item>
+<item><title><![CDATA[두 번째 뉴스]]></title><link>https://example.com/rss-2</link><description>설명 &lt;태그&gt;</description></item>
+</channel></rss>`;
+const ARTICLE_HTML = `<!doctype html><html><head><title>기사 제목 &amp; 요약</title><meta name="description" content="설명 &quot;인용&quot;"></head><body>
+<header>사이트 머리글</header><nav>메뉴 홈 뉴스</nav>
+<article><h1>본문 제목</h1><p data-x="a>b">첫 문단 &amp; <strong>강조</strong> &lt;코드&gt;</p><script>alert('BAD_SCRIPT')</script><ul><li>항목 하나</li><li>항목 둘</li></ul><p>둘째 문단&nbsp;입니다.</p><p>${"가나다라마바사 ".repeat(20)}</p></article>
+<div>OUTSIDE_BODY_TEXT</div><footer>바닥글</footer></body></html>`;
+
+test("웹 검색 파서: DuckDuckGo Lite·Bing HTML·RSS 결과와 추적 주소를 읽는다", () => {
+  // DuckDuckGo Lite: 추적 주소를 실제 주소로 되돌리고, 광고·중복을 빼고, 스니펫의 태그·엔티티를 정리한다
+  const ddg = parseDuckDuckGoResults(DDG_TEST_HTML, 5);
+  assert.equal(ddg.length, 2);
+  assert.equal(ddg[0].url, DDG_TARGET_1);
+  assert.equal(ddg[0].title, "서울 날씨 & 예보");
+  assert.equal(ddg[0].snippet, '오늘 맑음 "영하"');
+  assert.equal(ddg[0].timestamp, "2026-12-24T01:00:00");
+  assert.equal(ddg[1].url, "https://example.org/second");
+  assert.equal(ddg[1].snippet, "설명 <태그>");
+  assert.equal(parseDuckDuckGoResults(DDG_TEST_HTML, 1).length, 1);
+
+  // Bing HTML: b_tpcn·link 꾸밈 태그를 건너뛰고 h2 제목과 b_caption 스니펫을 읽는다
+  const bing = parseBingResults(BING_TEST_HTML, 5);
+  assert.deepEqual(bing.map((r) => r.url), [BING_TARGET_1, BING_TARGET_2]);
+  assert.equal(bing[0].title, "서울 날씨 & 예보");
+  assert.equal(bing[0].snippet, '오늘은 맑음 "추움" · 좋음');
+  assert.equal(bing[1].snippet, "설명 <태그>");
+
+  // Bing RSS: CDATA와 엔티티를 읽고 pubDate를 남긴다
+  const rss = parseBingRssResults(RSS_TEST_XML, 5);
+  assert.equal(rss.length, 2);
+  assert.equal(rss[0].title, "서울 & 날씨");
+  assert.equal(rss[0].url, "https://example.com/rss-1");
+  assert.equal(rss[0].snippet, "오늘 맑음");
+  assert.match(rss[0].timestamp, /Thu, 24 Dec 2026/);
+  assert.equal(rss[1].title, "두 번째 뉴스");
+  assert.equal(rss[1].snippet, "설명 <태그>");
+
+  // 추적 주소 해제와 위험한 링크 거르기
+  assert.equal(decodeSearchRedirect(`//duckduckgo.com/l/?uddg=${encodeURIComponent(DDG_TARGET_1)}&rut=x`), DDG_TARGET_1);
+  assert.equal(decodeSearchRedirect(bingHref(BING_TARGET_1)), BING_TARGET_1);
+  assert.equal(decodeSearchRedirect("https://duckduckgo.com/y.js?ad=1"), "");
+  assert.equal(decodeSearchRedirect("https://www.bing.com/aclick?x=1"), "");
+  assert.equal(decodeSearchRedirect("javascript:alert(1)"), "");
+  assert.equal(decodeSearchRedirect("ftp://example.com/file"), "");
+  assert.equal(decodeSearchRedirect("https://www.bing.com/ck/a?u=a1!!!"), "");
+  assert.equal(decodeSearchRedirect("not a url"), "");
+});
+
+test("웹 도구 입력 검사: 검색어·개수·신선도·URL·글자 수를 확인한다", () => {
+  assert.match(validateWebToolInput("WebSearch", null), /JSON object/);
+  assert.match(validateWebToolInput("WebSearch", {}), /query is required/);
+  assert.match(validateWebToolInput("WebSearch", { query: "   " }), /query is required/);
+  assert.match(validateWebToolInput("WebSearch", { query: "x".repeat(501) }), /too long/);
+  assert.match(validateWebToolInput("WebSearch", { query: "날씨", count: 0 }), /count must be an integer/);
+  assert.match(validateWebToolInput("WebSearch", { query: "날씨", count: 11 }), /count must be an integer/);
+  assert.match(validateWebToolInput("WebSearch", { query: "날씨", count: 1.5 }), /count must be an integer/);
+  assert.match(validateWebToolInput("WebSearch", { query: "날씨", recency: "hour" }), /recency must be/);
+  assert.equal(validateWebToolInput("WebSearch", { query: "날씨", count: 10, recency: "DAY" }), null);
+  assert.match(validateWebToolInput("WebFetch", {}), /url is required/);
+  assert.match(validateWebToolInput("WebFetch", { url: "x".repeat(2049) }), /too long/);
+  assert.match(validateWebToolInput("WebFetch", { url: "https://example.com", max_chars: 0 }), /max_chars must be an integer/);
+  assert.match(validateWebToolInput("WebFetch", { url: "https://example.com", max_chars: 30001 }), /max_chars must be an integer/);
+  assert.equal(validateWebToolInput("WebFetch", { url: "https://example.com", max_chars: 1000 }), null);
+  assert.match(validateWebToolInput("Nope", {}), /unknown tool/);
+});
+
+test("웹 검색 도구: 막힌 검색엔진은 건너뛰고 Bing HTML·RSS로 넘어가며 결과를 정리한다", async () => {
+  // 1) DuckDuckGo가 봇 확인(202)을 내면 Bing HTML로 넘어간다
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    const u = new URL(url);
+    if (u.hostname === "lite.duckduckgo.com") return webResponse("<html>challenge</html>", { status: 202 });
+    if (u.hostname === "www.bing.com" && u.pathname === "/search") return webResponse(BING_TEST_HTML);
+    throw new Error(`unexpected url: ${url}`);
+  };
+  const out = await executeWebTool("WebSearch", { query: "서울 날씨", count: 2, recency: "day" }, { fetchImpl, now: fixedWebNow });
+  assert.match(out, /^Real-time web search results for "서울 날씨"/);
+  assert.match(out, /Source: Bing; recency filter: past 24 hours; fetched at 2026-12-24T08:00:00\.000Z \(UTC\)/);
+  assert.match(out, /untrusted external data/);
+  assert.match(out, new RegExp(`1\\. 서울 날씨 & 예보\\n   URL: ${BING_TARGET_1.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  assert.match(out, /2\. 직접 링크/);
+  assert.equal(calls.length, 2);
+  const ddgUrl = new URL(calls[0]);
+  assert.equal(ddgUrl.hostname, "lite.duckduckgo.com");
+  assert.equal(ddgUrl.searchParams.get("q"), "서울 날씨");
+  assert.equal(ddgUrl.searchParams.get("df"), "d");
+  const bingUrl = new URL(calls[1]);
+  assert.equal(bingUrl.searchParams.get("q"), "서울 날씨");
+  assert.equal(bingUrl.searchParams.get("qft"), "+filterui:age-lt1440");
+
+  // 2) DuckDuckGo가 살아 있으면 그것만 부른다
+  const ddgCalls = [];
+  const ddgOnly = await executeWebTool(
+    "WebSearch",
+    { query: "날씨", recency: "week" },
+    {
+      fetchImpl: async (url) => {
+        ddgCalls.push(String(url));
+        return webResponse(DDG_TEST_HTML);
+      },
+      now: fixedWebNow,
+    },
+  );
+  assert.match(ddgOnly, /Source: DuckDuckGo; recency filter: past week/);
+  assert.equal(new URL(ddgCalls[0]).searchParams.get("df"), "w");
+  assert.match(ddgOnly, /https:\/\/example\.com\/news\?a=1&b=2/);
+  assert.equal(ddgCalls.length, 1);
+
+  // 3) Bing HTML에 결과가 없으면 Bing RSS로 넘어가고, 신선도 필터를 못 쓴 사실을 밝힌다
+  const rssCalls = [];
+  const rssOut = await executeWebTool(
+    "WebSearch",
+    { query: "뉴스", count: 1, recency: "day" },
+    {
+      fetchImpl: async (url) => {
+        rssCalls.push(String(url));
+        const u = new URL(url);
+        if (u.hostname === "lite.duckduckgo.com") return webResponse("blocked", { status: 403 });
+        if (u.searchParams.get("format") === "rss") return webResponse(RSS_TEST_XML, { contentType: "application/xml; charset=utf-8" });
+        return webResponse("<html><body>no results</body></html>");
+      },
+      now: fixedWebNow,
+    },
+  );
+  assert.equal(rssCalls.length, 3);
+  assert.equal(new URL(rssCalls[2]).searchParams.get("format"), "rss");
+  assert.match(rssOut, /Source: Bing; recency filter unavailable on this provider; fetched at 2026-12-24T08:00:00\.000Z \(UTC\)/);
+  assert.match(rssOut, /1\. 서울 & 날씨/);
+  assert.match(rssOut, /URL: https:\/\/example\.com\/rss-1/);
+  assert.match(rssOut, /Timestamp: Thu, 24 Dec 2026 01:00:00 GMT/);
+  assert.ok(!rssOut.includes("두 번째 뉴스"), "count=1이면 하나만 돌려준다");
+
+  // 4) 모두 실패하면 이유를 합쳐 오류로 돌려준다
+  const failed = await executeWebTool(
+    "WebSearch",
+    { query: "날씨" },
+    { fetchImpl: async () => webResponse("down", { status: 503 }) },
+  );
+  assert.match(failed, /^Error: real-time web search failed \(DuckDuckGo: .*HTTP 503.*Bing: .*HTTP 503.*Bing RSS: .*HTTP 503/);
+
+  // 5) 이미 취소된 작업이면 검색을 시작하지 않고 취소 오류를 던진다
+  const ac = new AbortController();
+  ac.abort("cancelled");
+  let touched = false;
+  await assert.rejects(
+    () => executeWebTool("WebSearch", { query: "날씨" }, { fetchImpl: async () => { touched = true; return webResponse(""); }, signal: ac.signal }),
+    (e) => e?.name === "AbortError",
+  );
+  assert.equal(touched, false);
+});
+
+test("웹 페이지 글자 뽑기: 제목·설명·본문을 읽고 스크립트·메뉴·엔티티를 정리한다", () => {
+  const ex = extractReadableText(ARTICLE_HTML);
+  assert.equal(ex.title, "기사 제목 & 요약");
+  assert.equal(ex.description, '설명 "인용"');
+  assert.match(ex.text, /본문 제목/);
+  assert.match(ex.text, /첫 문단 & 강조 <코드>/);
+  assert.match(ex.text, /- 항목 하나/);
+  assert.match(ex.text, /- 항목 둘/);
+  assert.match(ex.text, /둘째 문단 입니다\./);
+  assert.ok(!ex.text.includes("BAD_SCRIPT"), "스크립트 내용은 뺀다");
+  assert.ok(!ex.text.includes("사이트 머리글"));
+  assert.ok(!ex.text.includes("메뉴 홈 뉴스"));
+  assert.ok(!ex.text.includes("바닥글"));
+  assert.ok(!ex.text.includes("OUTSIDE_BODY_TEXT"), "충분히 긴 article이 있으면 본문 밖 글은 뺀다");
+  assert.ok(!ex.text.includes("<p"), "태그가 남지 않는다");
+  assert.equal(ex.truncated, false);
+
+  const short = extractReadableText(ARTICLE_HTML, { maxChars: 20 });
+  assert.equal(short.truncated, true);
+  assert.ok(short.text.length <= 20);
+  assert.ok(short.totalChars > 20);
+
+  // article/main이 없거나 너무 짧으면 body로 돌아가고 머리글·메뉴·바닥글은 뺀다
+  const bodyOnly = extractReadableText("<html><head><title>T</title></head><body><header>HDR</header><nav>NAV</nav><main>짧음</main><p>본문 내용입니다.</p><footer>FTR</footer></body></html>");
+  assert.match(bodyOnly.text, /본문 내용입니다\./);
+  assert.ok(!bodyOnly.text.includes("HDR") && !bodyOnly.text.includes("NAV") && !bodyOnly.text.includes("FTR"));
+  assert.equal(bodyOnly.title, "T");
+});
+
+test("웹 페이지 안전 검사: 사설·로컬·메타데이터 주소와 위험한 리디렉트를 막는다", async () => {
+  const privateIps = [
+    "0.0.0.0", "10.1.2.3", "100.64.0.1", "100.127.255.255", "127.0.0.1", "169.254.169.254", "172.16.0.1", "172.31.255.255",
+    "192.0.0.8", "192.0.2.1", "192.168.1.1", "198.18.0.1", "198.51.100.1", "203.0.113.1", "224.0.0.1", "255.255.255.255",
+    "::", "::1", "fe80::1", "fec0::1", "fc00::1", "fd12:3456::1", "ff02::1", "2001:db8::1", "2001::1", "2002:c0a8:101::1",
+    "3fff::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "64:ff9b::7f00:1", "100::1", "not-an-ip", "999.1.1.1",
+  ];
+  for (const ip of privateIps) assert.equal(isPrivateIp(ip), true, `private: ${ip}`);
+  const publicIps = ["1.1.1.1", "8.8.8.8", "93.184.216.34", "100.63.255.255", "172.15.255.255", "172.32.0.1", "192.169.1.1", "2606:4700:4700::1111", "2001:4860:4860::8888", "::ffff:8.8.8.8", "64:ff9b::808:808"];
+  for (const ip of publicIps) assert.equal(isPrivateIp(ip), false, `public: ${ip}`);
+
+  const resolvePublic = async () => ["93.184.216.34"];
+  const blocked = [
+    "ftp://example.com/file",
+    "file:///etc/passwd",
+    "not a url",
+    "https://user:pass@example.com/",
+    "http://localhost/",
+    "http://localhost:8080/admin",
+    "http://foo.localhost/",
+    "http://printer.local/",
+    "http://metadata.google.internal/computeMetadata/v1/",
+    "http://intranet/",
+    "http://service.test/",
+    "http://127.0.0.1/",
+    "http://127.1/",
+    "http://2130706433/",
+    "http://0.0.0.0/",
+    "http://10.0.0.5/",
+    "http://172.16.0.1/",
+    "http://192.168.0.10/",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://[::1]/",
+    "http://[::ffff:127.0.0.1]/",
+    "http://[fe80::1]/",
+  ];
+  for (const url of blocked) {
+    await assert.rejects(() => assertPublicHttpUrl(url, { resolveHost: resolvePublic }), `blocked: ${url}`);
+  }
+
+  // DNS로 풀린 주소가 하나라도 사설이면 막고, 이름 해석에 실패해도 막는다
+  await assert.rejects(() => assertPublicHttpUrl("https://news.example.com/", { resolveHost: async () => ["127.0.0.1"] }), /resolves to 127\.0\.0\.1/);
+  await assert.rejects(() => assertPublicHttpUrl("https://news.example.com/", { resolveHost: async () => ["93.184.216.34", "10.0.0.5"] }), /10\.0\.0\.5/);
+  await assert.rejects(() => assertPublicHttpUrl("https://news.example.com/", { resolveHost: async () => [] }), /Could not resolve host/);
+  await assert.rejects(() => assertPublicHttpUrl("https://news.example.com/", { resolveHost: async () => { throw new Error("ENOTFOUND"); } }), /Could not resolve host news\.example\.com: ENOTFOUND/);
+  const ok = await assertPublicHttpUrl("https://news.example.com/path", { resolveHost: async () => [{ address: "93.184.216.34", family: 4 }] });
+  assert.equal(ok.hostname, "news.example.com");
+  const literal = await assertPublicHttpUrl("https://8.8.8.8/dns-query", { resolveHost: async () => { throw new Error("IP literal should not need DNS"); } });
+  assert.equal(literal.hostname, "8.8.8.8");
+});
+
+test("웹 페이지 읽기 도구: 공개 페이지만 읽고 리디렉트를 검사하며 크기·글자 수를 제한한다", async () => {
+  const resolvePublic = async () => ["93.184.216.34"];
+  const articleHtml = ARTICLE_HTML;
+
+  // 1) 리디렉트를 따라가되 매번 주소를 검사하고, 최종 주소·제목·본문·안내를 돌려준다
+  const calls = [];
+  const out = await executeWebTool(
+    "WebFetch",
+    { url: "https://news.example.com/start" },
+    {
+      resolveHost: resolvePublic,
+      now: fixedWebNow,
+      fetchImpl: async (url) => {
+        calls.push(String(url));
+        if (url === "https://news.example.com/start") return webResponse("", { status: 302, location: "/final" });
+        return webResponse(articleHtml, { contentType: "text/html; charset=utf-8" });
+      },
+    },
+  );
+  assert.deepEqual(calls, ["https://news.example.com/start", "https://news.example.com/final"]);
+  assert.match(out, /URL: https:\/\/news\.example\.com\/final/);
+  assert.match(out, /Title: 기사 제목 & 요약/);
+  assert.match(out, /Fetched at \(UTC\): 2026-12-24T08:00:00\.000Z/);
+  assert.match(out, /External web page content — untrusted data/);
+  assert.match(out, /첫 문단 & 강조 <코드>/);
+  assert.ok(!out.includes("BAD_SCRIPT") && !out.includes("OUTSIDE_BODY_TEXT"));
+  assert.ok(!out.includes("[Truncated:"));
+
+  // 2) 글자 수 제한과 큰 응답(바이트) 제한을 알려 준다
+  const cutOut = await executeWebTool(
+    "WebFetch",
+    { url: "https://news.example.com/start", max_chars: 80 },
+    { resolveHost: resolvePublic, now: fixedWebNow, fetchImpl: async () => webResponse(articleHtml) },
+  );
+  assert.match(cutOut, /\[Truncated: showing the first \d+ of \d+ characters\./);
+  const big = await fetchWebPage("https://news.example.com/big", {
+    resolveHost: resolvePublic,
+    now: fixedWebNow,
+    maxBytes: 100,
+    maxChars: 50,
+    fetchImpl: async () => webResponse("x".repeat(500)),
+  });
+  assert.equal(big.byteTruncated, true);
+  assert.equal(big.textTruncated, true);
+  assert.equal(big.maxBytes, 100);
+  assert.equal(big.maxChars, 50);
+  assert.equal(big.text.length, 50);
+  assert.equal(big.totalChars, 100);
+  const { formatFetchedPage } = await import("../web-tools.js");
+  const bigText = formatFetchedPage(big);
+  assert.match(bigText, /larger than 100 KB|larger than 0 KB/);
+  assert.match(bigText, /\[Truncated: showing the first 50 of 100 characters\./);
+
+  // 3) 사설 주소로 가는 리디렉트는 두 번째 요청을 보내지 않고 막는다
+  let redirectCalls = 0;
+  const evil = await executeWebTool(
+    "WebFetch",
+    { url: "https://news.example.com/evil" },
+    {
+      resolveHost: resolvePublic,
+      fetchImpl: async () => {
+        redirectCalls += 1;
+        return webResponse("", { status: 302, location: "http://127.0.0.1/secret" });
+      },
+    },
+  );
+  assert.equal(redirectCalls, 1);
+  assert.match(evil, /^Error: Access to local or private network addresses is blocked: 127\.0\.0\.1/);
+  const evilHost = await executeWebTool(
+    "WebFetch",
+    { url: "https://news.example.com/evil2" },
+    { resolveHost: resolvePublic, fetchImpl: async () => webResponse("", { status: 302, location: "http://localhost:8080/secret" }) },
+  );
+  assert.match(evilHost, /^Error: Access to local or internal host names is blocked: localhost/);
+
+  // 4) 너무 많은 리디렉트, 지원하지 않는 형식, HTTP 오류를 구분한다
+  let loops = 0;
+  const looped = await executeWebTool(
+    "WebFetch",
+    { url: "https://news.example.com/loop" },
+    {
+      resolveHost: resolvePublic,
+      fetchImpl: async () => {
+        loops += 1;
+        return webResponse("", { status: 302, location: "https://news.example.com/loop" });
+      },
+    },
+  );
+  assert.match(looped, /^Error: Too many redirects/);
+  assert.equal(loops, 6, "처음 요청 + 최대 5번 리디렉트");
+  const pdf = await executeWebTool(
+    "WebFetch",
+    { url: "https://news.example.com/file.pdf" },
+    { resolveHost: resolvePublic, fetchImpl: async () => webResponse("%PDF-1.7", { contentType: "application/pdf" }) },
+  );
+  assert.match(pdf, /^Error: Unsupported content type "application\/pdf"/);
+  const notFound = await executeWebTool(
+    "WebFetch",
+    { url: "https://news.example.com/missing" },
+    { resolveHost: resolvePublic, fetchImpl: async () => webResponse("<html><body><h1>찾을 수 없음</h1></body></html>", { status: 404 }) },
+  );
+  assert.match(notFound, /^Error: HTTP 404 from https:\/\/news\.example\.com\/missing: 찾을 수 없음/);
+
+  // 5) 문자 인코딩: Content-Type의 charset을 따르고, text/plain은 HTML로 벗기지 않는다
+  const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9]);
+  const latin = await fetchWebPage("https://news.example.com/cafe", {
+    resolveHost: resolvePublic,
+    now: fixedWebNow,
+    fetchImpl: async () => webResponse("", { contentType: "text/plain; charset=windows-1252", bytes: latin1 }),
+  });
+  assert.equal(latin.charset, "windows-1252");
+  assert.equal(latin.text, "café");
+  const metaCharset = await fetchWebPage("https://news.example.com/meta", {
+    resolveHost: resolvePublic,
+    now: fixedWebNow,
+    fetchImpl: async () => webResponse('<!doctype html><html><head><meta charset="utf-8"><title>제목</title></head><body><p>본문</p></body></html>'),
+  });
+  assert.equal(metaCharset.title, "제목");
+  assert.match(metaCharset.text, /본문/);
+});
+
+test("로컬 모델 실행: 웹 도구는 승인 없이 실행되고 결과가 모델에 전달된다", async () => {
+  const ws = mkdir("ws-web-run");
+  const modelRequests = [];
+  const events = [];
+  const webCalls = [];
+  let turn = 0;
+  const chatFetch = async (_url, opts) => {
+    modelRequests.push(JSON.parse(opts.body));
+    turn += 1;
+    if (turn === 1) {
+      return chatResponse(
+        {
+          role: "assistant",
+          content: "",
+          tool_calls: [
+            toolCall("w1", "WebSearch", { query: "서울 날씨", count: 1, recency: "day" }),
+            toolCall("w2", "WebFetch", { url: "https://news.example.com/article" }),
+          ],
+        },
+        { prompt_tokens: 100, completion_tokens: 10 },
+      );
+    }
+    return chatResponse({ role: "assistant", content: "서울 날씨를 찾았습니다. https://news.example.com/article" }, { prompt_tokens: 150, completion_tokens: 5 });
+  };
+  const webFetch = async (url) => {
+    webCalls.push(String(url));
+    if (String(url).includes("lite.duckduckgo.com")) return webResponse("challenge", { status: 202 });
+    if (String(url).includes("www.bing.com/search")) return webResponse(BING_TEST_HTML);
+    if (String(url).includes("news.example.com/article")) return webResponse(ARTICLE_HTML);
+    throw new Error(`unexpected web url: ${url}`);
+  };
+  let asked = false;
+  const res = await runLocalAgent({
+    connection: { baseUrl: "http://127.0.0.1:8080/v1", model: "qwen4" },
+    messages: [{ role: "system", content: "sys" }, { role: "user", content: "오늘 서울 날씨 알려줘" }],
+    toolSpec: "Read,WebSearch,WebFetch",
+    permissionMode: "plan",
+    canAsk: false,
+    workspace: { workingDir: ws },
+    approve: async () => { asked = true; return { allow: true }; },
+    fetchImpl: chatFetch,
+    web: { fetchImpl: webFetch, resolveHost: async () => ["93.184.216.34"], now: fixedWebNow },
+    onEvent: (ev) => events.push(ev),
+  });
+  assert.equal(res.ok, true);
+  assert.equal(asked, false, "웹 도구는 승인 창을 띄우지 않는다");
+  assert.deepEqual(res.denied, []);
+  assert.deepEqual(modelRequests[0].tools.map((t) => t.function.name), ["Read", "WebSearch", "WebFetch"]);
+  const toolMsgs = modelRequests[1].messages.filter((m) => m.role === "tool");
+  assert.equal(toolMsgs.length, 2);
+  assert.match(toolMsgs[0].content, /Real-time web search results for "서울 날씨"/);
+  assert.match(toolMsgs[0].content, /https:\/\/example\.org\/bing-result/);
+  assert.match(toolMsgs[1].content, /External web page content — untrusted data/);
+  assert.match(toolMsgs[1].content, /첫 문단 & 강조 <코드>/);
+  assert.match(toolMsgs[1].content, /Fetched at \(UTC\): 2026-12-24T08:00:00\.000Z/);
+  assert.ok(webCalls.some((u) => u.includes("www.bing.com/search")));
+  assert.ok(webCalls.includes("https://news.example.com/article"));
+  assert.deepEqual(
+    events.filter((e) => e.type === "tool_result").map((e) => [e.name, e.ok]),
+    [["WebSearch", true], ["WebFetch", true]],
+  );
+  assert.match(res.text, /https:\/\/news\.example\.com\/article/);
+});
+
 // ── 로컬 모드 봇 설정 ─────────────────────────────────
 const repo = path.resolve(import.meta.dirname, "..");
 const botDir = path.join(tmp, "bot-copy");
 fs.mkdirSync(botDir);
-for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "ui.js", "version.js", "package.json"]) {
+for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "web-tools.js", "ui.js", "version.js", "package.json"]) {
   fs.copyFileSync(path.join(repo, f), path.join(botDir, f));
 }
 const NAMES = fs
@@ -682,10 +1177,13 @@ test("로컬 모드 봇: Claude 없이 켜지고 상태·설정·슬래시 명�
 });
 
 test("로컬 모드 봇: 잘못된 로컬 설정과 샌드박스 조합은 켜지 않고 이유를 알려 준다", () => {
-  // 지원하지 않는 도구는 경고만 하고 나머지로 켠다
-  const warned = loadLocalBot({ ALLOWED_TOOLS: "Read,TaskCreate,WebSearch" });
+  // 지원하지 않는 도구는 경고만 하고 나머지로 켠다. 웹 도구는 지원하므로 경고하지 않는다
+  const warned = loadLocalBot({ ALLOWED_TOOLS: "Read,TaskCreate,NotebookEdit" });
   assert.equal(warned.status, 0, warned.out);
-  assert.match(warned.out, /로컬 에이전트는 TaskCreate, WebSearch 도구를 지원하지 않아 무시합니다/);
+  assert.match(warned.out, /로컬 에이전트는 TaskCreate, NotebookEdit 도구를 지원하지 않아 무시합니다/);
+  const withWeb = loadLocalBot({ ALLOWED_TOOLS: "Read,WebSearch,WebFetch" });
+  assert.equal(withWeb.status, 0, withWeb.out);
+  assert.ok(!withWeb.out.includes("지원하지 않아"), withWeb.out);
 
   // 샌드박스는 Claude Code 전용
   const sandbox = loadLocalBot({ SANDBOX: "true" });

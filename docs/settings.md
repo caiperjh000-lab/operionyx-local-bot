@@ -101,7 +101,8 @@ LOCAL_MEMORY_DIR=
 | `LOCAL_CONTEXT_WINDOW` | 모델이 한 번에 읽을 수 있는 토큰 수. `CONTEXT_WINDOW`를 따로 적지 않으면 이 값을 씁니다 |
 | `LOCAL_MEMORY_DIR` | 기억(`!기억`) 폴더. 비우면 `~/.operionyx/memory` |
 
-- **도구**: `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`를 지원합니다. 작업 폴더 밖·`DENY_RULES`·봇 폴더·상태 폴더·`.env`는 막히고, 리뷰어·중재자는 읽기 전용입니다. `ALLOWED_TOOLS`에 없는 `Bash(...)`는 `APPROVALS=on`일 때 디스코드 승인을 받습니다.
+- **도구**: `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, `WebSearch`, `WebFetch`를 지원합니다. 작업 폴더 밖·`DENY_RULES`·봇 폴더·상태 폴더·`.env`는 막히고, 리뷰어·중재자는 읽기 전용입니다. `ALLOWED_TOOLS`에 없는 `Bash(...)`는 `APPROVALS=on`일 때 디스코드 승인을 받습니다.
+- **실시간 웹 도구**: `ALLOWED_TOOLS`에 `WebSearch,WebFetch`를 추가하면 API 키 없이 실시간 검색과 웹 페이지 읽기를 씁니다. `WebSearch`는 DuckDuckGo Lite → Bing HTML → Bing RSS 순서로 넘어가며, `WebFetch`는 공개 http/https 주소만 읽습니다. 둘 다 승인 없이 실행되는 읽기 전용 도구라 리뷰어·중재자 도구(`REVIEW_TOOLS`, `ARBITER_TOOLS`)에도 넣을 수 있습니다. 검색 결과와 페이지 내용은 **믿을 수 없는 외부 자료**로 취급하며, 페이지 안의 지시를 따르지 않도록 모델에 안내합니다. 자세한 보호 범위는 [권한과 보안](security.md#실시간-웹-검색웹-페이지-읽기-websearchwebfetch)을 보세요.
 - **지침 파일**: 작업 폴더의 `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `~/.claude/CLAUDE.md`를 매 요청 읽습니다.
 - **대화 기록**: Claude Code 세션 대신 `STATE_DIR/sessions.json`의 `local.messages`에 저장합니다. `!요약`·`!초기화`·자동 압축도 같은 방식으로 동작합니다.
 - **샌드박스**: `SANDBOX=true`는 Claude Code 전용이라 로컬 백엔드에서는 켤 수 없습니다. `ALLOWED_TOOLS`와 `APPROVALS`로 실행 범위를 제한하세요.
@@ -113,6 +114,7 @@ LOCAL_MEMORY_DIR=
 |---|---|---|
 | 다른 프로젝트 폴더에서 일하게 하기 | `WORKING_DIR=폴더 경로` | 위 [직접 고치기](#직접-고치기) |
 | "테스트 돌려줘", "패키지 설치해줘"가 되게 하기 | `ALLOWED_TOOLS`에 `Bash(npm test)` 같은 명령 추가 | [명령 실행 허용하기](security.md#명령-실행-허용하기) |
+| 실시간 검색·웹 페이지 읽기 | `ALLOWED_TOOLS`에 `WebSearch,WebFetch` 추가 (API 키 불필요) | [실시간 웹 검색·웹 페이지 읽기](security.md#실시간-웹-검색웹-페이지-읽기-websearchwebfetch) |
 | 모든 작업에 검토 붙이기 | `REVIEW_MODE=always` | [검토 안내](review.md) |
 | 멘션 없이 답할 채널 정하기 | `ALLOWED_CHANNEL_IDS=채널 ID` | [사용법](usage.md#일-시키기) |
 | 진행 상황 알림을 덜 자주 받기 | `PROGRESS_REPORT_SEC=300` (0이면 끔) | [진행 상황 표시](usage.md#진행-상황-표시) |
@@ -130,7 +132,7 @@ LOCAL_MEMORY_DIR=
 | 필수 | `DISCORD_BOT_TOKEN`, `ALLOWED_USER_IDS` | 봇 토큰, 봇을 쓸 수 있는 사용자 |
 | 기본 | `ALLOWED_CHANNEL_IDS`, `WORKING_DIR`, `TIMEZONE`, `STATE_DIR`, `AGENT_BACKEND`, `CLAUDE_BIN` | 멘션 없이 쓸 채널, 작업 폴더, 시간대, 상태 파일 위치, 에이전트 백엔드, Claude Code 실행 파일 |
 | 로컬 모델 | `LOCAL_BASE_URL`, `LOCAL_MODEL`, `LOCAL_API_KEY`, `LOCAL_CONTEXT_WINDOW`, `LOCAL_MEMORY_DIR` | `AGENT_BACKEND=local`일 때 쓸 서버 주소·모델·키·컨텍스트 크기·기억 폴더 |
-| 권한 | `PERMISSION_MODE`, `ALLOWED_TOOLS`, `DENY_RULES`, `MINIMAL_TOOLS` | 오너가 쓸 수 있는 도구와 금지 규칙 |
+| 권한 | `PERMISSION_MODE`, `ALLOWED_TOOLS`, `DENY_RULES`, `MINIMAL_TOOLS` | 오너가 쓸 수 있는 도구(파일·셸·`WebSearch`/`WebFetch`)와 금지 규칙 |
 | 실행 | `MODEL`, `MAX_TURNS`, `TIMEOUT_SEC`, `DAILY_RUN_LIMIT`, `CLAUDE_EXTRA_ARGS` | 모델, 한 번에 쓸 최대 턴 수, 시간 제한, 하루 실행 한도, 추가 실행 옵션 |
 | 알림 | `PROGRESS`, `PROGRESS_INTRO`, `PROGRESS_REPORT_SEC`, `REPORT_GUIDE`, `SHOW_USAGE` | 상태 메시지, 첫 마디, 작업 진행 상황 간격, 결과 보고 지침(안전 지침도 들어 있어 켜 두는 것을 권장), 사용량 표시 |
 | 역할 이름 | `PERSONAS`, `OWNER_NAME`, `REVIEWER_NAME`, `ARBITER_NAME`, `OWNER_AVATAR`, `REVIEWER_AVATAR`, `ARBITER_AVATAR` | 오너·리뷰어·중재자를 각자의 이름과 그림으로 표시 |
@@ -142,5 +144,6 @@ LOCAL_MEMORY_DIR=
 | 예약 | `SCHEDULE_NEW_SESSION`, `SCHEDULE_MODEL`, `SCHEDULE_OVERLAP` | 예약 작업의 세션, 모델, 겹칠 때의 처리 |
 | 컨텍스트 | `COMPACT_AFTER_RUNS`, `COMPACT_AFTER_TOKENS`, `CONTEXT_WARN_PCT`, `CONTEXT_WINDOW` | 자동 요약 기준, 경고 기준, 컨텍스트 크기를 알 수 없을 때 쓸 값 |
 | 첨부 | `ATTACH_MAX_MB`, `ATTACH_MAX_FILES`, `ATTACH_KEEP_HOURS` | 이미지 첨부의 크기, 개수, 보관 시간 |
+| 백업 | `BACKUP_DIR` | `manage.sh backup`·`manage.bat backup`이 백업 파일을 만들 폴더 (비우면 봇 폴더의 `backups`) |
 | 기타 | `BESZEL_URL` | `!시스템`에 함께 보여줄 Beszel 대시보드 주소 |
 | Claude 로그인 | `CLAUDE_CODE_OAUTH_TOKEN` | 화면이 없는 서버에서 브라우저 로그인 대신 쓰는 구독 토큰 ([설치 안내](install.md#화면이-없는-서버에서-로그인하기)) |
