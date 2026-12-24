@@ -1,0 +1,146 @@
+# 설정
+
+봇의 모든 설정은 봇 폴더의 **`.env` 파일** 하나에 들어 있습니다. 처음 설치할 때 설정 도우미가 만들어 주고, 나중에 언제든 바꿀 수 있습니다. **설정을 바꾼 뒤에는 봇을 다시 켜야 적용됩니다.**
+
+- [설정을 바꾸는 방법](#설정을-바꾸는-방법)
+- [설정 도우미가 묻는 것](#설정-도우미가-묻는-것)
+- [직접 고치기](#직접-고치기)
+- [로컬 모델(Basalt + Qwen4)로 돌리기 (AGENT_BACKEND=local)](#로컬-모델basalt--qwen4로-돌리기-agent_backendlocal)
+- [자주 바꾸는 설정](#자주-바꾸는-설정)
+- [설정 한눈에 보기](#설정-한눈에-보기)
+
+## 설정을 바꾸는 방법
+
+| 하고 싶은 일 | Windows | Linux · macOS |
+|---|---|---|
+| 물음에 답하며 바꾸기 (추천) | `manage.bat` 더블클릭 → **8. 설치·설정 도우미** → "설정을 바꿀까요?"에 `y` | `./manage.sh setup` → "설정을 바꿀까요?"에 `y` |
+| 지금 설정을 설명과 함께 보기 (아무것도 바꾸지 않음) | 봇 폴더에서 `npm run setup -- --show` | 같음 |
+| 파일을 직접 고치기 | 봇 폴더의 `.env`를 메모장으로 열기 | 편집기로 `.env` 열기 |
+| 바꾼 설정 적용하기 | `manage.bat` → **3. 다시 켜기** | `./manage.sh restart` |
+
+- 설치·설정 도우미로 바꾸면 끝에 "지금 다시 켤까요?"라고 물어보므로 따로 다시 켤 필요가 없습니다.
+- 설정 도우미만 따로 실행하려면 봇 폴더에서 `npm run setup`을 치면 됩니다. 이때는 봇을 직접 다시 켜야 합니다.
+- 지금 적용된 주요 설정은 디스코드에서 `!상태`로도 볼 수 있습니다.
+
+## 설정 도우미가 묻는 것
+
+처음 설치할 때는 **꼭 필요한 네 가지만** 묻습니다. 나머지는 기본값으로 둡니다.
+
+```
+[1/4] 봇 토큰
+  디스코드 개발자 포털 → 내 앱 → Bot → Reset Token에서 복사한 값이에요.
+  토큰:
+  ✓ 토큰을 받았어요 (72자).
+  디스코드에 토큰을 확인하고 있어요...
+  ✓ 토큰이 맞아요. 봇 이름: my-bot
+[2/4] 봇을 쓸 사람
+  사용자 ID: 123456789012345678
+[3/4] 작업 폴더
+  작업 폴더 [C:\Users\me\claude-workspace]:
+[4/4] 인증 앱 코드 잠금 (강력 권장)
+  지금 켤까요? [Y/n]
+...
+저장할까요? [Y/n]
+```
+
+| 물음 | 무엇인가 |
+|---|---|
+| 봇 토큰 | 디스코드가 내 봇에게 준 비밀번호. 넣으면 디스코드에 물어봐서 **맞는 토큰인지, Message Content Intent가 켜져 있는지** 바로 알려줍니다 |
+| 봇을 쓸 사람 | 내 디스코드 사용자 ID. 여기 적힌 사람만 봇에게 일을 시킬 수 있습니다 |
+| 작업 폴더 | Claude가 파일을 읽고 고치는 폴더. 엔터만 누르면 홈 폴더의 `claude-workspace`를 쓰고, 없으면 만들어 줍니다 |
+| 인증 앱 코드 잠금 | 휴대폰 인증 앱의 6자리 코드가 있어야 봇을 쓸 수 있게 하는 잠금 ([권한과 보안](security.md)) |
+
+이미 설정이 있는 상태에서 다시 실행하면 **모든 항목**을 지금 값과 함께 묻습니다. 위 네 가지에 더해 멘션 없이 답할 채널, 작업 진행 상황 알림 간격, 검토 방식, 역할별 이름, 채팅 승인, 다른 기기 관리를 묻습니다. 바꾸고 싶은 항목만 고치고 나머지는 엔터만 누르면 됩니다.
+
+- **토큰을 붙여넣을 때**
+  - 붙여넣어도 화면에 아무것도 안 보이는 게 정상입니다. 대신 "토큰을 받았어요 (72자)"처럼 길이를 알려줍니다.
+  - **한 번만** 붙여넣고 엔터를 누르세요. 두 번 붙여넣으면 토큰이 이어 붙어 틀린 값이 됩니다.
+  - 붙여넣기는 `Ctrl+V`입니다. 옛날 PowerShell 창(파란 창)이나 명령 프롬프트에서 `Ctrl+V`가 안 되면 **마우스 오른쪽 클릭**이 붙여넣기입니다.
+- 항목마다 **무엇인지, 어디서 구하는지, 켜면 어떤 위험이 있는지**를 먼저 설명하고 묻습니다.
+- 엔터만 누르면 `[ ]` 안의 값을 그대로 씁니다. 잘못 넣으면 이유를 알려주고 다시 묻습니다.
+- 마지막에 요약을 보여주고 저장할지 묻습니다. 그 전에 그만두면(`Ctrl+C`) 아무것도 바뀌지 않습니다.
+- 봇이 아직 어느 서버에도 들어가 있지 않으면, 저장한 뒤에 **봇을 내 서버에 초대하는 주소**를 알려줍니다.
+- 작업 폴더가 git 저장소가 아니면 저장소로 만들어 줍니다 (파일이 이미 들어 있는 폴더면 먼저 물어봅니다). 검토 기능이 바뀐 곳을 git으로 알아보기 때문입니다.
+- 토큰과 잠금 비밀값은 화면에 끝 4자리만 보여주고, 이 PC의 `.env`에만 저장합니다. 이전 `.env`는 `.env.bak`으로 남깁니다 (토큰이 들어 있으니 필요 없으면 지우세요).
+
+처음부터 모든 항목을 묻게 하려면 `npm run setup -- --full`, 다시 실행할 때도 네 가지만 묻게 하려면 `npm run setup -- --quick`을 씁니다.
+
+## 직접 고치기
+
+`.env`를 편집기로 열어 고쳐도 됩니다. 아래 두 값만 있으면 봇이 켜지고, 나머지는 기본값으로 둬도 됩니다. 모든 항목의 설명과 기본값은 [.env.example](../.env.example)에 있습니다.
+
+```ini
+DISCORD_BOT_TOKEN=디스코드 봇 토큰
+ALLOWED_USER_IDS=내 디스코드 사용자 ID
+```
+
+- `WORKING_DIR`: 에이전트가 작업할 폴더. 기본값은 홈 폴더의 `claude-workspace`입니다. 다른 프로젝트 폴더를 쓰려면 그 경로로 바꾸세요. **git 저장소여야** 검토 기능이 제대로 동작합니다.
+- 봇 폴더와 작업 폴더는 서로 다른 폴더로 두세요.
+- `.env`는 어느 폴더에서 켜든 봇 폴더의 것을 읽습니다. (켠 폴더에 `.env`가 따로 있으면 그것을 먼저 씁니다. 봇 코드 하나로 봇을 여러 개 돌릴 때 쓰는 방법입니다.)
+- `.env`에 윈도우 경로를 직접 적을 때는 따옴표 없이 적거나 작은따옴표로 감싸세요 (`WORKING_DIR='C:\Users\me\new-app'`). 큰따옴표로 감싸면 `\n` 같은 글자가 줄바꿈으로 바뀌어 경로가 깨집니다. `npm run setup`으로 넣으면 알아서 맞게 적습니다.
+
+## 로컬 모델(Basalt + Qwen4)로 돌리기 (AGENT_BACKEND=local)
+
+기본값인 Claude Code CLI 대신, **OpenAI 호환 `/v1/chat/completions` 서버**를 직접 호출해서 봇을 돌립니다. Claude 구독이나 CLI 설치가 필요 없습니다.
+
+```ini
+AGENT_BACKEND=local
+LOCAL_BASE_URL=http://127.0.0.1:8080/v1
+LOCAL_MODEL=qwen4
+LOCAL_API_KEY=
+LOCAL_CONTEXT_WINDOW=262144
+LOCAL_MEMORY_DIR=
+```
+
+| 설정 | 하는 일 |
+|---|---|
+| `AGENT_BACKEND` | `claude`(기본, Claude Code CLI) 또는 `local`(로컬 모델 서버) |
+| `LOCAL_BASE_URL` | 서버 주소. `/v1`까지 포함. Basalt 기본값은 `http://127.0.0.1:8080/v1` |
+| `LOCAL_MODEL` | 모델 이름. 로컬 백엔드에서는 모든 역할(오너·리뷰어·중재자·예약·요약)이 이 모델을 씁니다 |
+| `LOCAL_API_KEY` | 서버가 API 키를 요구할 때만. Basalt 기본 설정은 비어 있음 |
+| `LOCAL_CONTEXT_WINDOW` | 모델이 한 번에 읽을 수 있는 토큰 수. `CONTEXT_WINDOW`를 따로 적지 않으면 이 값을 씁니다 |
+| `LOCAL_MEMORY_DIR` | 기억(`!기억`) 폴더. 비우면 `~/.operionyx/memory` |
+
+- **도구**: `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`를 지원합니다. 작업 폴더 밖·`DENY_RULES`·봇 폴더·상태 폴더·`.env`는 막히고, 리뷰어·중재자는 읽기 전용입니다. `ALLOWED_TOOLS`에 없는 `Bash(...)`는 `APPROVALS=on`일 때 디스코드 승인을 받습니다.
+- **지침 파일**: 작업 폴더의 `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `~/.claude/CLAUDE.md`를 매 요청 읽습니다.
+- **대화 기록**: Claude Code 세션 대신 `STATE_DIR/sessions.json`의 `local.messages`에 저장합니다. `!요약`·`!초기화`·자동 압축도 같은 방식으로 동작합니다.
+- **샌드박스**: `SANDBOX=true`는 Claude Code 전용이라 로컬 백엔드에서는 켤 수 없습니다. `ALLOWED_TOOLS`와 `APPROVALS`로 실행 범위를 제한하세요.
+- **확인**: `npm run selftest`가 `LOCAL_BASE_URL/v1/models`에 연결해 서버 상태와 모델 이름을 확인합니다.
+
+## 자주 바꾸는 설정
+
+| 하고 싶은 일 | 바꿀 설정 | 더 알아보기 |
+|---|---|---|
+| 다른 프로젝트 폴더에서 일하게 하기 | `WORKING_DIR=폴더 경로` | 위 [직접 고치기](#직접-고치기) |
+| "테스트 돌려줘", "패키지 설치해줘"가 되게 하기 | `ALLOWED_TOOLS`에 `Bash(npm test)` 같은 명령 추가 | [명령 실행 허용하기](security.md#명령-실행-허용하기) |
+| 모든 작업에 검토 붙이기 | `REVIEW_MODE=always` | [검토 안내](review.md) |
+| 멘션 없이 답할 채널 정하기 | `ALLOWED_CHANNEL_IDS=채널 ID` | [사용법](usage.md#일-시키기) |
+| 진행 상황 알림을 덜 자주 받기 | `PROGRESS_REPORT_SEC=300` (0이면 끔) | [진행 상황 표시](usage.md#진행-상황-표시) |
+| 쓰는 모델 바꾸기 | `MODEL=sonnet` 등 (로컬 백엔드는 `LOCAL_MODEL`) | [사용량 아끼기](usage.md#사용량-아끼기) |
+| Claude 없이 로컬 모델로 돌리기 | `AGENT_BACKEND=local`, `LOCAL_BASE_URL`, `LOCAL_MODEL` | [로컬 모델로 돌리기](#로컬-모델basalt--qwen4로-돌리기-agent_backendlocal) |
+| 오너·리뷰어·중재자를 각자의 이름으로 보이기 | `PERSONAS=on` | [역할별 이름](review.md#역할별-이름으로-보이기-선택) |
+| 하루 실행 횟수 제한하기 | `DAILY_RUN_LIMIT=50` | [사용량 아끼기](usage.md#사용량-아끼기) |
+
+## 설정 한눈에 보기
+
+처음에는 맨 위 두 개만 채우면 됩니다.
+
+| 묶음 | 설정 | 하는 일 |
+|---|---|---|
+| 필수 | `DISCORD_BOT_TOKEN`, `ALLOWED_USER_IDS` | 봇 토큰, 봇을 쓸 수 있는 사용자 |
+| 기본 | `ALLOWED_CHANNEL_IDS`, `WORKING_DIR`, `TIMEZONE`, `STATE_DIR`, `AGENT_BACKEND`, `CLAUDE_BIN` | 멘션 없이 쓸 채널, 작업 폴더, 시간대, 상태 파일 위치, 에이전트 백엔드, Claude Code 실행 파일 |
+| 로컬 모델 | `LOCAL_BASE_URL`, `LOCAL_MODEL`, `LOCAL_API_KEY`, `LOCAL_CONTEXT_WINDOW`, `LOCAL_MEMORY_DIR` | `AGENT_BACKEND=local`일 때 쓸 서버 주소·모델·키·컨텍스트 크기·기억 폴더 |
+| 권한 | `PERMISSION_MODE`, `ALLOWED_TOOLS`, `DENY_RULES`, `MINIMAL_TOOLS` | 오너가 쓸 수 있는 도구와 금지 규칙 |
+| 실행 | `MODEL`, `MAX_TURNS`, `TIMEOUT_SEC`, `DAILY_RUN_LIMIT`, `CLAUDE_EXTRA_ARGS` | 모델, 한 번에 쓸 최대 턴 수, 시간 제한, 하루 실행 한도, 추가 실행 옵션 |
+| 알림 | `PROGRESS`, `PROGRESS_INTRO`, `PROGRESS_REPORT_SEC`, `REPORT_GUIDE`, `SHOW_USAGE` | 상태 메시지, 첫 마디, 작업 진행 상황 간격, 결과 보고 지침(안전 지침도 들어 있어 켜 두는 것을 권장), 사용량 표시 |
+| 역할 이름 | `PERSONAS`, `OWNER_NAME`, `REVIEWER_NAME`, `ARBITER_NAME`, `OWNER_AVATAR`, `REVIEWER_AVATAR`, `ARBITER_AVATAR` | 오너·리뷰어·중재자를 각자의 이름과 그림으로 표시 |
+| 채팅 승인 | `APPROVALS`, `APPROVAL_TIMEOUT_SEC` | 허용 목록에 없는 명령을 버튼으로 허용·거부 |
+| 다른 기기 | `REMOTE` | 등록한 기기에 ssh로 접속해 작업 (코드 잠금과 채팅 승인이 필요) |
+| 보안 | `TOTP_SECRET`, `UNLOCK_HOURS`, `APPROVAL_TOTP`, `REDACT_SECRETS`, `SANDBOX`, `SANDBOX_ALLOWED_DOMAINS`, `SANDBOX_DENY_READ`, `ALLOW_RISKY_WORKING_DIR` | 인증 앱 코드 잠금, 비밀값 가리기, 샌드박스, 작업 폴더 위치 검사 |
+| 검토 | `REVIEW_MODE`, `REVIEW_ROUNDS`, `REVIEW_TOOLS`, `REVIEW_MODEL`, `REVIEW_MAX_TURNS`, `REVIEW_SKIP_IF_NO_CHANGES`, `REVIEW_DIFF_MAX_CHARS`, `REPORT_MAX_CHARS` | 검토를 언제 붙일지, 안전 상한, 리뷰어의 도구·모델·턴 수, 넘겨줄 내용의 길이 |
+| 중재 | `ARBITER_MODE`, `ARBITER_WHEN`, `ARBITER_MODEL`, `ARBITER_TOOLS`, `ARBITER_MAX_TURNS`, `VERIFY_FINAL_FIX`, `FINAL_FIX_ROUNDS`, `NOTE_TTL_HOURS` | 중재자 사용 여부와 조건, 최종 수정 확인과 상한, 오너에게 전할 메모의 보관 시간 |
+| 예약 | `SCHEDULE_NEW_SESSION`, `SCHEDULE_MODEL`, `SCHEDULE_OVERLAP` | 예약 작업의 세션, 모델, 겹칠 때의 처리 |
+| 컨텍스트 | `COMPACT_AFTER_RUNS`, `COMPACT_AFTER_TOKENS`, `CONTEXT_WARN_PCT`, `CONTEXT_WINDOW` | 자동 요약 기준, 경고 기준, 컨텍스트 크기를 알 수 없을 때 쓸 값 |
+| 첨부 | `ATTACH_MAX_MB`, `ATTACH_MAX_FILES`, `ATTACH_KEEP_HOURS` | 이미지 첨부의 크기, 개수, 보관 시간 |
+| 기타 | `BESZEL_URL` | `!시스템`에 함께 보여줄 Beszel 대시보드 주소 |
+| Claude 로그인 | `CLAUDE_CODE_OAUTH_TOKEN` | 화면이 없는 서버에서 브라우저 로그인 대신 쓰는 구독 토큰 ([설치 안내](install.md#화면이-없는-서버에서-로그인하기)) |

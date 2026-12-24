@@ -1,0 +1,66 @@
+{
+  "about": "결과 줄에 금액(total_cost_usd)이 없음",
+  "runs": [
+    {
+      "events": [
+        {
+          "type": "system",
+          "subtype": "init",
+          "cwd": "<WORK>",
+          "session_id": "s5",
+          "model": "claude-haiku-5-5",
+          "permissionMode": "default",
+          "apiKeySource": "none",
+          "tools": [
+            "Read",
+            "Write"
+          ],
+          "mcp_servers": [],
+          "slash_commands": [],
+          "agents": [],
+          "skills": [],
+          "plugins": [],
+          "uuid": "<ID-1>"
+        },
+        {
+          "type": "result",
+          "subtype": "success",
+          "is_error": false,
+          "duration_ms": 1200,
+          "duration_api_ms": 1100,
+          "num_turns": 1,
+          "result": "금액 칸 없음",
+          "session_id": "s5",
+          "usage": {
+            "input_tokens": 10,
+            "cache_creation_input_tokens": 50,
+            "cache_read_input_tokens": 100,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 50,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "output_tokens": 5,
+            "service_tier": "standard",
+            "server_tool_use": {
+              "web_search_requests": 0
+            }
+          },
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 10,
+              "outputTokens": 5,
+              "cacheReadInputTokens": 100,
+              "cacheCreationInputTokens": 50,
+              "webSearchRequests": 0,
+              "costUSD": 0.001,
+              "contextWindow": 200000
+            }
+          },
+          "permission_denials": [],
+          "uuid": "<ID-3>"
+        }
+      ],
+      "expect": "금액 칸 없음"
+    }
+  ]
+}

@@ -1,0 +1,537 @@
+{
+  "about": [
+    "Claude에게 넘어가는 환경변수의 이름, 표준 입력, 화면(카드), 실패 문구를 찍어 둔 기준 파일. main의 2b9c570(PR #6~#10까지 합쳐진 봇) 동작에서 만들었다. 처음 기준은 6576fda였다.",
+    "test/behavior-golden.test.js가 지금의 동작을 이 파일과 한 글자씩 비교한다. 기능 스위치를 켜지 않았는데 달라지면 실패한다.",
+    "카드는 { 카드: 디스코드에 보내는 꼴, 버튼, 글: 카드를 쓸 수 없는 곳에 올리는 글 }로 적는다. 환경변수는 이름만 적고 값은 적지 않는다.",
+    "자리 표시: <WORK> 작업 폴더 · <경과> 걸린 시간. '.env 있음' 경우는 운영체제마다 일부러 다른 줄이 있어 운영체제별로 따로 둔다.",
+    "있던 경우는 고치거나 지우지 않는다 (tools/check-fixtures.mjs가 확인한다). 승인된 변경은 test/fixtures/allowed-changes.json에 이유와 함께 적는다. 새 경우는 덧붙일 수 있다.",
+    "다시 찍기: node tools/argv-case.mjs --record behavior --write (다른 운영체제에서만 도는 경우는 있던 값을 그대로 둔다)."
+  ],
+  "cases": {
+    "환경변수 이름/오너 실행": {
+      "given": ["ALLOWED_TOOLS", "ALLOWED_USER_IDS", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_BIN", "CLAUDE_CODE_OAUTH_TOKEN", "DISCORD_BOT_TOKEN", "FAKE_SCRIPT", "FAKE_STATE", "GIT_CEILING_DIRECTORIES", "HOME", "OPX_GOLDEN_UNKNOWN_NAME", "PATH", "STATE_DIR", "SystemRoot", "TEMP", "TIMEZONE", "TMP", "TMPDIR", "TOTP_SECRET", "USERPROFILE", "WORKING_DIR"],
+      "kept": ["ALLOWED_TOOLS", "ALLOWED_USER_IDS", "CLAUDE_BIN", "CLAUDE_CODE_OAUTH_TOKEN", "FAKE_SCRIPT", "FAKE_STATE", "GIT_CEILING_DIRECTORIES", "HOME", "OPX_GOLDEN_UNKNOWN_NAME", "PATH", "STATE_DIR", "SystemRoot", "TEMP", "TIMEZONE", "TMP", "TMPDIR", "USERPROFILE", "WORKING_DIR"],
+      "dropped": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DISCORD_BOT_TOKEN", "TOTP_SECRET"],
+      "extra": []
+    },
+    "표준 입력/결과만 받는 방식": {
+      "stdin": { "bytes": 325, "sha256": "cf4eb0afc1d88fc6dab2f4817b3fade887de74c37b9d454b28c441303fbb99f2" },
+      "needle": { "argv": false, "env": [], "stdin": true }
+    },
+    "표준 입력/진행 표시 방식": {
+      "stdin": { "bytes": 390, "sha256": "883493b67983e3a48eeec178795ee10dc66640dc202cbf5b7a78f8b80f7996f8" },
+      "needle": { "argv": false, "env": [], "stdin": true }
+    },
+    "화면/!도움말": {
+      "카드": {
+        "color": 5213943,
+        "title": "📖 명령어",
+        "description": "그냥 메시지를 보내면 Claude가 일을 해요. 입력창에 `/`를 치면 아래 명령어를 목록에서 고를 수 있어요.",
+        "footer": { "text": "영어 명령어(!help, !review, !schedule 등)도 그대로 돼요." },
+        "fields": [
+          {
+            "name": "🛠️ 일 맡기기",
+            "value": "`!검토 할 일` 오너가 작업 → 리뷰어가 검토 → (의견이 갈리면) 중재자가 판정\n`!중단` 하던 작업 멈추기 (작업 중 카드의 [중단] 버튼과 같아요)\n이미지를 첨부하면 Claude가 열어 봐요",
+            "inline": false
+          },
+          {
+            "name": "⏰ 예약",
+            "value": "`!예약 [매일|평일|주말|월,수,금] HH:MM 할 일` 예약하기\n`!예약 목록` · `!예약 삭제 번호`",
+            "inline": false
+          },
+          {
+            "name": "💬 대화",
+            "value": "`!맥락` 대화 길이 · `!요약 [남길 내용]` 요약하고 새로 이어가기\n`!초기화` 대화 처음부터 · `!초기화 전체` 중재 내용까지 지우기\n`!기억` 대화가 바뀌어도 기억하는 것 보기 · `!기억 수정 번호 내용` · `!기억 삭제 번호`",
+            "inline": false
+          },
+          {
+            "name": "📋 확인",
+            "value": "`!상태` 설정과 작업 상태 · `!사용량` Claude 사용량\n`!시스템` PC 상태 · `!보안` 보안 점검 · `!도움말` 이 목록",
+            "inline": false
+          },
+          {
+            "name": "⚙️ 작업하는 동안",
+            "value": "지금 하는 일을 상태 카드로 보여주고, 끝나면 지워요 · 길어지면 2분마다 진행 상황을 올려요",
+            "inline": false
+          }
+        ]
+      },
+      "버튼": [],
+      "글": "**📖 명령어**\n그냥 메시지를 보내면 Claude가 일을 해요. 입력창에 `/`를 치면 아래 명령어를 목록에서 고를 수 있어요.\n**🛠️ 일 맡기기**\n`!검토 할 일` 오너가 작업 → 리뷰어가 검토 → (의견이 갈리면) 중재자가 판정\n`!중단` 하던 작업 멈추기 (작업 중 카드의 [중단] 버튼과 같아요)\n이미지를 첨부하면 Claude가 열어 봐요\n**⏰ 예약**\n`!예약 [매일|평일|주말|월,수,금] HH:MM 할 일` 예약하기\n`!예약 목록` · `!예약 삭제 번호`\n**💬 대화**\n`!맥락` 대화 길이 · `!요약 [남길 내용]` 요약하고 새로 이어가기\n`!초기화` 대화 처음부터 · `!초기화 전체` 중재 내용까지 지우기\n`!기억` 대화가 바뀌어도 기억하는 것 보기 · `!기억 수정 번호 내용` · `!기억 삭제 번호`\n**📋 확인**\n`!상태` 설정과 작업 상태 · `!사용량` Claude 사용량\n`!시스템` PC 상태 · `!보안` 보안 점검 · `!도움말` 이 목록\n**⚙️ 작업하는 동안** 지금 하는 일을 상태 카드로 보여주고, 끝나면 지워요 · 길어지면 2분마다 진행 상황을 올려요\n-# 영어 명령어(!help, !review, !schedule 등)도 그대로 돼요."
+    },
+    "화면/!상태": {
+      "카드": {
+        "color": 5213943,
+        "title": "📋 현재 상태",
+        "footer": { "text": "오너만 파일을 고칠 수 있고, 리뷰어·중재자는 읽기만 해요" },
+        "fields": [
+          { "name": "작업", "value": "⚪ 쉬는 중", "inline": true },
+          { "name": "예약", "value": "0개 · 겹치면 건너뜀", "inline": true },
+          { "name": "대화", "value": "없음 (다음 요청이 새 대화로 시작)", "inline": false },
+          { "name": "작업 폴더", "value": "`<WORK>`", "inline": false },
+          { "name": "허용 도구", "value": "`Read,Edit,Write,Glob,Grep`", "inline": false },
+          { "name": "모델", "value": "오너 `기본` · 리뷰어 `sonnet` · 중재자 `기본`", "inline": false },
+          {
+            "name": "검토",
+            "value": "검토 모드: `!검토`를 붙였을 때만 · 중재자 켬\n중재 조건: 진전 없음 · 반박 되풀이 · 되돌아감 · 안전 상한\n안전 상한: 수정 5회 · 최종 수정 3회 (진전이 있는 동안에는 계속 이어가요)",
+            "inline": false
+          },
+          { "name": "알림", "value": "진행 상황 표시 켬 (진행 상황 알림 120초마다)\n역할별 이름 표시 끔\n채팅 승인 끔", "inline": false },
+          { "name": "보안", "value": "코드 잠금 끔 · 비밀값 가리기 켬 · 샌드박스 끔", "inline": false }
+        ]
+      },
+      "버튼": [],
+      "글": "**📋 현재 상태**\n**작업** ⚪ 쉬는 중\n**예약** 0개 · 겹치면 건너뜀\n**대화** 없음 (다음 요청이 새 대화로 시작)\n**작업 폴더** `<WORK>`\n**허용 도구** `Read,Edit,Write,Glob,Grep`\n**모델** 오너 `기본` · 리뷰어 `sonnet` · 중재자 `기본`\n**검토**\n검토 모드: `!검토`를 붙였을 때만 · 중재자 켬\n중재 조건: 진전 없음 · 반박 되풀이 · 되돌아감 · 안전 상한\n안전 상한: 수정 5회 · 최종 수정 3회 (진전이 있는 동안에는 계속 이어가요)\n**알림**\n진행 상황 표시 켬 (진행 상황 알림 120초마다)\n역할별 이름 표시 끔\n채팅 승인 끔\n**보안** 코드 잠금 끔 · 비밀값 가리기 켬 · 샌드박스 끔\n-# 오너만 파일을 고칠 수 있고, 리뷰어·중재자는 읽기만 해요"
+    },
+    "화면/!보안": {
+      "카드": {
+        "color": 15774258,
+        "title": "🛡️ 보안 점검",
+        "description": "⚠️ 인증 앱 코드 잠금: 꺼짐. 디스코드 계정이 도용되면 그 사람이 봇을 쓸 수 있어요. `npm run setup`으로 켜세요.\n✅ 비밀값 가리기: 켜짐\n✅ 채팅 승인: 꺼짐 (허용 목록에 없는 명령은 거부)\n✅ 셸 명령: 쓸 수 없음\n➖ 샌드박스: 꺼짐 (셸 명령을 허용하지 않아 필요 없음)\n➖ .env 파일: 없음 (환경 변수로 설정한 경우)\n✅ 원격 기기 관리: 꺼짐\n✅ 허용된 사용자: 1명",
+        "footer": { "text": "확인할 항목 1개 · 이 점검은 봇 설정만 봅니다. PC의 악성코드나 디스코드 계정 자체의 보안은 확인하지 못해요." },
+        "fields": [{ "name": "최근 24시간", "value": "수상한 시도 없음", "inline": false }]
+      },
+      "버튼": [],
+      "글": "**🛡️ 보안 점검**\n⚠️ 인증 앱 코드 잠금: 꺼짐. 디스코드 계정이 도용되면 그 사람이 봇을 쓸 수 있어요. `npm run setup`으로 켜세요.\n✅ 비밀값 가리기: 켜짐\n✅ 채팅 승인: 꺼짐 (허용 목록에 없는 명령은 거부)\n✅ 셸 명령: 쓸 수 없음\n➖ 샌드박스: 꺼짐 (셸 명령을 허용하지 않아 필요 없음)\n➖ .env 파일: 없음 (환경 변수로 설정한 경우)\n✅ 원격 기기 관리: 꺼짐\n✅ 허용된 사용자: 1명\n**최근 24시간** 수상한 시도 없음\n-# 확인할 항목 1개 · 이 점검은 봇 설정만 봅니다. PC의 악성코드나 디스코드 계정 자체의 보안은 확인하지 못해요."
+    },
+    "화면/!예약 목록 (없음)": "예약된 작업이 없어요.",
+    "화면/!예약 (추가)": ["✅ 예약했어요: `#1` 평일 09:00 — 테스트를 돌리고 실패한 것만 알려 줘 (Asia/Seoul)", "✅ 예약했어요: `#2` 월,수,금 18:30 — 저장소 상태 확인 (Asia/Seoul)"],
+    "화면/!예약 목록 (둘)": {
+      "카드": {
+        "color": 5213943,
+        "title": "⏰ 예약 목록 (2개)",
+        "description": "`#1` 평일 09:00 — 테스트를 돌리고 실패한 것만 알려 줘\n`#2` 월,수,금 18:30 — 저장소 상태 확인",
+        "footer": { "text": "지우려면 !예약 삭제 번호 · 시간대 Asia/Seoul" }
+      },
+      "버튼": [],
+      "글": "**⏰ 예약 목록 (2개)**\n`#1` 평일 09:00 — 테스트를 돌리고 실패한 것만 알려 줘\n`#2` 월,수,금 18:30 — 저장소 상태 확인\n-# 지우려면 !예약 삭제 번호 · 시간대 Asia/Seoul"
+    },
+    "화면/진행 카드 (오너)": {
+      "도구 한 줄": {
+        "Read": "읽기: notes.txt",
+        "Grep": "검색: TODO|FIXME",
+        "Edit": "수정: app.js",
+        "Write": "작성: /etc/hosts",
+        "Bash": "실행: npm test -- --watch=false",
+        "WebSearch": "웹 검색: node test runner",
+        "mcp__files__list_*": "mcp__files__list_*",
+        "Glob": "파일 찾기: **/*.js",
+        "MultiEdit": "수정: lib.js",
+        "NotebookEdit": "수정: analysis.ipynb",
+        "WebFetch": "웹 열기: https://example.com/docs"
+      },
+      "카드": [
+        {
+          "카드": {
+            "color": 5213943,
+            "title": "⚙️ 작업 중",
+            "description": "▸ 읽기: `notes.txt`",
+            "footer": { "text": "1단계 · <경과>" }
+          },
+          "버튼": [
+            {
+              "type": 1,
+              "components": [{ "type": 2, "style": 4, "label": "중단", "custom_id": "bot:stop", "emoji": { "name": "🛑" } }]
+            }
+          ],
+          "글": "⚙️ **작업 중** · 1단계 · <경과>\n-# 읽기: notes.txt"
+        },
+        {
+          "카드": {
+            "color": 5213943,
+            "title": "⚙️ 작업 중",
+            "description": "✓ 읽기: `notes.txt`\n▸ 검색: `TODO|FIXME`",
+            "footer": { "text": "2단계 · <경과>" }
+          },
+          "버튼": [
+            {
+              "type": 1,
+              "components": [{ "type": 2, "style": 4, "label": "중단", "custom_id": "bot:stop", "emoji": { "name": "🛑" } }]
+            }
+          ],
+          "글": "⚙️ **작업 중** · 2단계 · <경과>\n-# 읽기: notes.txt\n-# 검색: TODO|FIXME"
+        },
+        {
+          "카드": {
+            "color": 5213943,
+            "title": "⚙️ 작업 중",
+            "description": "✓ 읽기: `notes.txt`\n✓ 검색: `TODO|FIXME`\n▸ 수정: `app.js`",
+            "footer": { "text": "3단계 · <경과>" }
+          },
+          "버튼": [
+            {
+              "type": 1,
+              "components": [{ "type": 2, "style": 4, "label": "중단", "custom_id": "bot:stop", "emoji": { "name": "🛑" } }]
+            }
+          ],
+          "글": "⚙️ **작업 중** · 3단계 · <경과>\n-# 읽기: notes.txt\n-# 검색: TODO|FIXME\n-# 수정: app.js"
+        },
+        {
+          "카드": {
+            "color": 5213943,
+            "title": "⚙️ 작업 중",
+            "description": "✓ 읽기: `notes.txt`\n✓ 검색: `TODO|FIXME`\n✓ 수정: `app.js`\n▸ 작성: `/etc/hosts`",
+            "footer": { "text": "4단계 · <경과>" }
+          },
+          "버튼": [
+            {
+              "type": 1,
+              "components": [{ "type": 2, "style": 4, "label": "중단", "custom_id": "bot:stop", "emoji": { "name": "🛑" } }]
+            }
+          ],
+          "글": "⚙️ **작업 중** · 4단계 · <경과>\n-# 읽기: notes.txt\n-# 검색: TODO|FIXME\n-# 수정: app.js\n-# 작성: /etc/hosts"
+        },
+        {
+          "카드": {
+            "color": 5213943,
+            "title": "⚙️ 작업 중",
+            "description": "✓ 읽기: `notes.txt`\n✓ 검색: `TODO|FIXME`\n✓ 수정: `app.js`\n✓ 작성: `/etc/hosts`\n▸ 실행: `npm test -- --watch=false`",
+            "footer": { "text": "5단계 · <경과>" }
+          },
+          "버튼": [
+            {
+              "type": 1,
+              "components": [{ "type": 2, "style": 4, "label": "중단", "custom_id": "bot:stop", "emoji": { "name": "🛑" } }]
+            }
+          ],
+          "글": "⚙️ **작업 중** · 5단계 · <경과>\n-# 읽기: notes.txt\n-# 검색: TODO|FIXME\n-# 수정: app.js\n-# 작성: /etc/hosts\n-# 실행: npm test -- --watch=false"
+        },
+        {
+          "카드": {
+            "color": 5213943,
+            "title": "⚙️ 작업 중",
+            "description": "✓ 검색: `TODO|FIXME`\n✓ 수정: `app.js`\n✓ 작성: `/etc/hosts`\n✓ 실행: `npm test -- --watch=false`\n▸ 웹 검색: `node test runner`",
+            "footer": { "text": "6단계 · <경과>" }
+          },
+          "버튼": [
+            {
+              "type": 1,
+              "components": [{ "type": 2, "style": 4, "label": "중단", "custom_id": "bot:stop", "emoji": { "name": "🛑" } }]
+            }
+          ],
+          "글": "⚙️ **작업 중** · 6단계 · <경과>\n-# 검색: TODO|FIXME\n-# 수정: app.js\n-# 작성: /etc/hosts\n-# 실행: npm test -- --watch=false\n-# 웹 검색: node test runner"
+        },
+        {
+          "카드": {
+            "color": 5213943,
+            "title": "⚙️ 작업 중",
+            "description": "✓ 수정: `app.js`\n✓ 작성: `/etc/hosts`\n✓ 실행: `npm test -- --watch=false`\n✓ 웹 검색: `node test runner`\n▸ mcp\\_\\_files\\_\\_list\\_\\*",
+            "footer": { "text": "7단계 · <경과>" }
+          },
+          "버튼": [
+            {
+              "type": 1,
+              "components": [{ "type": 2, "style": 4, "label": "중단", "custom_id": "bot:stop", "emoji": { "name": "🛑" } }]
+            }
+          ],
+          "글": "⚙️ **작업 중** · 7단계 · <경과>\n-# 수정: app.js\n-# 작성: /etc/hosts\n-# 실행: npm test -- --watch=false\n-# 웹 검색: node test runner\n-# mcp__files__list_*"
+        }
+      ],
+      "알림": ["📣 **작업 진행 상황** · <경과> 경과 · 2단계\n> 설명 문서부터 읽어 보겠습니다.\n-# 최근 한 일: 읽기: notes.txt · 검색: TODO|FIXME", "📣 **작업 진행 상황** · <경과> 경과 · 2단계\n-# 지난 보고 뒤로 새 단계 없이 같은 작업을 계속하고 있어요. 너무 오래 걸리면 상태 카드의 [중단] 버튼이나 `!중단`으로 멈출 수 있어요."]
+    },
+    "화면/진행 카드 (리뷰어)": {
+      "카드": [
+        {
+          "카드": {
+            "color": 10181046,
+            "title": "🔍 리뷰어 검토 중",
+            "description": "▸ 읽기: `notes.txt`",
+            "footer": { "text": "1단계 · <경과>" }
+          },
+          "버튼": [
+            {
+              "type": 1,
+              "components": [{ "type": 2, "style": 4, "label": "중단", "custom_id": "bot:stop", "emoji": { "name": "🛑" } }]
+            }
+          ],
+          "글": "⚙️ **리뷰어 검토 중** · 1단계 · <경과>\n-# 읽기: notes.txt"
+        },
+        {
+          "카드": {
+            "color": 10181046,
+            "title": "🔍 리뷰어 검토 중",
+            "description": "✓ 읽기: `notes.txt`\n▸ 검색: `TODO|FIXME`",
+            "footer": { "text": "2단계 · <경과>" }
+          },
+          "버튼": [
+            {
+              "type": 1,
+              "components": [{ "type": 2, "style": 4, "label": "중단", "custom_id": "bot:stop", "emoji": { "name": "🛑" } }]
+            }
+          ],
+          "글": "⚙️ **리뷰어 검토 중** · 2단계 · <경과>\n-# 읽기: notes.txt\n-# 검색: TODO|FIXME"
+        }
+      ],
+      "알림": ["📣 **작업 진행 상황** (리뷰어) · <경과> 경과 · 0단계\n-# 아직 도구를 쓰지 않고 생각하는 중이에요."]
+    },
+    "화면/진행 카드 (중재자)": {
+      "카드": [
+        {
+          "카드": {
+            "color": 15105570,
+            "title": "⚖️ 중재자 확인 중",
+            "description": "▸ 읽기: `notes.txt`",
+            "footer": { "text": "1단계 · <경과>" }
+          },
+          "버튼": [
+            {
+              "type": 1,
+              "components": [{ "type": 2, "style": 4, "label": "중단", "custom_id": "bot:stop", "emoji": { "name": "🛑" } }]
+            }
+          ],
+          "글": "⚙️ **중재자 확인 중** · 1단계 · <경과>\n-# 읽기: notes.txt"
+        },
+        {
+          "카드": {
+            "color": 15105570,
+            "title": "⚖️ 중재자 확인 중",
+            "description": "✓ 읽기: `notes.txt`\n▸ 검색: `TODO|FIXME`",
+            "footer": { "text": "2단계 · <경과>" }
+          },
+          "버튼": [
+            {
+              "type": 1,
+              "components": [{ "type": 2, "style": 4, "label": "중단", "custom_id": "bot:stop", "emoji": { "name": "🛑" } }]
+            }
+          ],
+          "글": "⚙️ **중재자 확인 중** · 2단계 · <경과>\n-# 읽기: notes.txt\n-# 검색: TODO|FIXME"
+        }
+      ],
+      "알림": ["📣 **작업 진행 상황** (중재자) · <경과> 경과 · 1단계\n-# 최근 한 일: 읽기: notes.txt"]
+    },
+    "화면/승인 요청": {
+      "셸 명령 (설명 있음 · 기본 대기 시간)": "🔐 **승인 요청** · Bash\n```\nnpm install --save-dev eslint\n```\n설명: 린트 도구를 설치합니다\n-# 허용하면 이 PC에서 위 내용이 그대로 실행돼요. 잘 모르는 명령이면 거부하세요. 5분 안에 누르지 않으면 거부돼요.",
+      "셸 명령 (45초)": "🔐 **승인 요청** · Bash\n```\ngit push origin main\n```\n-# 허용하면 이 PC에서 위 내용이 그대로 실행돼요. 잘 모르는 명령이면 거부하세요. 45초 안에 누르지 않으면 거부돼요.",
+      "셸 명령 (90초)": "🔐 **승인 요청** · Bash\n```\nnpm test\n```\n-# 허용하면 이 PC에서 위 내용이 그대로 실행돼요. 잘 모르는 명령이면 거부하세요. 2분 안에 누르지 않으면 거부돼요.",
+      "파일 도구": "🔐 **승인 요청** · Write\n```\n{\n \"file_path\": \"notes.txt\",\n \"content\": \"첫 줄\\n둘째 줄\"\n}\n```\n-# 허용하면 이 PC에서 위 내용이 그대로 실행돼요. 잘 모르는 명령이면 거부하세요. 5분 안에 누르지 않으면 거부돼요.",
+      "코드 울타리가 든 명령": "🔐 **승인 요청** · Bash\n```\necho ` ` `끝` ` `\n```\n-# 허용하면 이 PC에서 위 내용이 그대로 실행돼요. 잘 모르는 명령이면 거부하세요. 5분 안에 누르지 않으면 거부돼요.",
+      "너무 긴 요청": null
+    },
+    "화면/검토 결과": {
+      "결과": {
+        "approved": {
+          "카드": {
+            "color": 3908957,
+            "title": "✅ 작업 완료",
+            "description": "리뷰어가 승인했어요.",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "✅ **작업 완료** · 리뷰어가 승인했어요."
+        },
+        "accepted": {
+          "카드": {
+            "color": 3908957,
+            "title": "✅ 작업 완료",
+            "description": "중재자가 오너의 작업을 그대로 확정했어요. (리뷰어의 남은 지적은 받아들이지 않음)",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "✅ **작업 완료** · 중재자가 오너의 작업을 그대로 확정했어요. (리뷰어의 남은 지적은 받아들이지 않음)"
+        },
+        "fixed": {
+          "카드": {
+            "color": 3908957,
+            "title": "✅ 작업 완료",
+            "description": "중재 판정대로 고쳐진 것을 확인했어요.",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "✅ **작업 완료** · 중재 판정대로 고쳐진 것을 확인했어요."
+        },
+        "escalated": {
+          "카드": {
+            "color": 15774258,
+            "title": "🙋 작업 미완료 · 결정이 필요해요",
+            "description": "중재자가 결론을 내리지 않고 사람의 결정에 맡겼어요. 위 쟁점을 보고 어떻게 할지 알려 주세요.",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "🙋 **작업 미완료 · 결정이 필요해요** · 중재자가 결론을 내리지 않고 사람의 결정에 맡겼어요. 위 쟁점을 보고 어떻게 할지 알려 주세요."
+        },
+        "no_ruling": {
+          "카드": {
+            "color": 15774258,
+            "title": "⚠️ 작업 미완료",
+            "description": "중재자가 판정을 내리지 못했어요. 리뷰어의 지적이 해결되지 않은 채로 남아 있어요. 직접 확인해 주세요.",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "⚠️ **작업 미완료** · 중재자가 판정을 내리지 못했어요. 리뷰어의 지적이 해결되지 않은 채로 남아 있어요. 직접 확인해 주세요."
+        },
+        "no_arbiter": {
+          "카드": {
+            "color": 15774258,
+            "title": "⚠️ 작업 미완료",
+            "description": "리뷰어의 지적이 해결되지 않은 채로 멈췄어요. 직접 확인해 주세요.",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "⚠️ **작업 미완료** · 리뷰어의 지적이 해결되지 않은 채로 멈췄어요. 직접 확인해 주세요."
+        },
+        "not_fixed": {
+          "카드": {
+            "color": 15774258,
+            "title": "⚠️ 작업 미완료",
+            "description": "중재자가 고치라고 한 항목이 아직 다 반영되지 않았어요.",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "⚠️ **작업 미완료** · 중재자가 고치라고 한 항목이 아직 다 반영되지 않았어요."
+        },
+        "fix_failed": {
+          "카드": {
+            "color": 15548997,
+            "title": "⚠️ 작업 미완료",
+            "description": "중재 판정에 따른 수정이 실패했어요. 직접 확인해 주세요.",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "⚠️ **작업 미완료** · 중재 판정에 따른 수정이 실패했어요. 직접 확인해 주세요."
+        },
+        "unverified": {
+          "카드": {
+            "color": 15774258,
+            "title": "⚠️ 완료 여부 확인 안 됨",
+            "description": "중재 판정대로 고쳤다고 하지만, 확인을 끝내지 못했어요. 직접 확인해 주세요.",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "⚠️ **완료 여부 확인 안 됨** · 중재 판정대로 고쳤다고 하지만, 확인을 끝내지 못했어요. 직접 확인해 주세요."
+        },
+        "unchecked": {
+          "카드": {
+            "color": 15774258,
+            "title": "⚠️ 완료 여부 확인 안 됨",
+            "description": "중재 판정에 따라 고쳤지만 확인은 하지 않았어요 (VERIFY_FINAL_FIX=false). 직접 확인해 주세요.",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "⚠️ **완료 여부 확인 안 됨** · 중재 판정에 따라 고쳤지만 확인은 하지 않았어요 (VERIFY_FINAL_FIX=false). 직접 확인해 주세요."
+        },
+        "owner_failed": {
+          "카드": {
+            "color": 15548997,
+            "title": "⚠️ 작업 미완료",
+            "description": "오너의 작업이 실패해서 중단했어요.",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "⚠️ **작업 미완료** · 오너의 작업이 실패해서 중단했어요."
+        },
+        "review_failed": {
+          "카드": {
+            "color": 15774258,
+            "title": "⚠️ 완료 여부 확인 안 됨",
+            "description": "리뷰어가 검토를 끝내지 못했어요. 오너의 작업은 검토받지 않은 상태예요. 직접 확인해 주세요.",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "⚠️ **완료 여부 확인 안 됨** · 리뷰어가 검토를 끝내지 못했어요. 오너의 작업은 검토받지 않은 상태예요. 직접 확인해 주세요."
+        },
+        "cancelled": {
+          "카드": {
+            "color": 9343639,
+            "title": "🛑 작업 중단",
+            "description": "요청에 따라 멈췄어요. 그때까지 바뀐 파일은 그대로 남아 있어요.",
+            "footer": { "text": "검토 2회 · 수정 1회 · 걸린 시간 1분 5초" }
+          },
+          "버튼": [],
+          "글": "🛑 **작업 중단** · 요청에 따라 멈췄어요. 그때까지 바뀐 파일은 그대로 남아 있어요."
+        }
+      },
+      "횟수와 시간이 없을 때": {
+        "카드": { "color": 3908957, "title": "✅ 작업 완료", "description": "리뷰어가 승인했어요." },
+        "버튼": [],
+        "글": "✅ **작업 완료** · 리뷰어가 승인했어요."
+      },
+      "모르는 결과 코드": { "카드": null, "글": "" }
+    },
+    "화면/!보안 (.env 있음 · 윈도우)": {
+      "카드": {
+        "color": 15774258,
+        "title": "🛡️ 보안 점검",
+        "description": "⚠️ 인증 앱 코드 잠금: 꺼짐. 디스코드 계정이 도용되면 그 사람이 봇을 쓸 수 있어요. `npm run setup`으로 켜세요.\n✅ 비밀값 가리기: 켜짐\n✅ 채팅 승인: 꺼짐 (허용 목록에 없는 명령은 거부)\n✅ 셸 명령: 쓸 수 없음\n➖ 샌드박스: 꺼짐 (셸 명령을 허용하지 않아 필요 없음)\n➖ .env 파일 권한: 윈도우에서는 확인하지 않음. 이 PC의 계정을 다른 사람과 같이 쓰지 마세요.\n✅ 원격 기기 관리: 꺼짐\n✅ 허용된 사용자: 1명",
+        "footer": { "text": "확인할 항목 1개 · 이 점검은 봇 설정만 봅니다. PC의 악성코드나 디스코드 계정 자체의 보안은 확인하지 못해요." },
+        "fields": [{ "name": "최근 24시간", "value": "수상한 시도 없음", "inline": false }]
+      },
+      "버튼": [],
+      "글": "**🛡️ 보안 점검**\n⚠️ 인증 앱 코드 잠금: 꺼짐. 디스코드 계정이 도용되면 그 사람이 봇을 쓸 수 있어요. `npm run setup`으로 켜세요.\n✅ 비밀값 가리기: 켜짐\n✅ 채팅 승인: 꺼짐 (허용 목록에 없는 명령은 거부)\n✅ 셸 명령: 쓸 수 없음\n➖ 샌드박스: 꺼짐 (셸 명령을 허용하지 않아 필요 없음)\n➖ .env 파일 권한: 윈도우에서는 확인하지 않음. 이 PC의 계정을 다른 사람과 같이 쓰지 마세요.\n✅ 원격 기기 관리: 꺼짐\n✅ 허용된 사용자: 1명\n**최근 24시간** 수상한 시도 없음\n-# 확인할 항목 1개 · 이 점검은 봇 설정만 봅니다. PC의 악성코드나 디스코드 계정 자체의 보안은 확인하지 못해요."
+    },
+    "화면/!보안 (.env 있음 · 리눅스·macOS)": {
+      "카드": {
+        "color": 15774258,
+        "title": "🛡️ 보안 점검",
+        "description": "⚠️ 인증 앱 코드 잠금: 꺼짐. 디스코드 계정이 도용되면 그 사람이 봇을 쓸 수 있어요. `npm run setup`으로 켜세요.\n✅ 비밀값 가리기: 켜짐\n✅ 채팅 승인: 꺼짐 (허용 목록에 없는 명령은 거부)\n✅ 셸 명령: 쓸 수 없음\n➖ 샌드박스: 꺼짐 (셸 명령을 허용하지 않아 필요 없음)\n✅ .env 파일 권한: 나만 읽을 수 있음\n✅ 원격 기기 관리: 꺼짐\n✅ 허용된 사용자: 1명",
+        "footer": { "text": "확인할 항목 1개 · 이 점검은 봇 설정만 봅니다. PC의 악성코드나 디스코드 계정 자체의 보안은 확인하지 못해요." },
+        "fields": [{ "name": "최근 24시간", "value": "수상한 시도 없음", "inline": false }]
+      },
+      "버튼": [],
+      "글": "**🛡️ 보안 점검**\n⚠️ 인증 앱 코드 잠금: 꺼짐. 디스코드 계정이 도용되면 그 사람이 봇을 쓸 수 있어요. `npm run setup`으로 켜세요.\n✅ 비밀값 가리기: 켜짐\n✅ 채팅 승인: 꺼짐 (허용 목록에 없는 명령은 거부)\n✅ 셸 명령: 쓸 수 없음\n➖ 샌드박스: 꺼짐 (셸 명령을 허용하지 않아 필요 없음)\n✅ .env 파일 권한: 나만 읽을 수 있음\n✅ 원격 기기 관리: 꺼짐\n✅ 허용된 사용자: 1명\n**최근 24시간** 수상한 시도 없음\n-# 확인할 항목 1개 · 이 점검은 봇 설정만 봅니다. PC의 악성코드나 디스코드 계정 자체의 보안은 확인하지 못해요."
+    },
+    "실패 문구/시간 초과": { "답": ["⏱️ 1초 시간 초과로 중단했어요. 이어서 하려면 '계속해줘'라고 보내세요."] },
+    "실패 문구/하루 한도": { "답": ["🚫 오늘 실행 한도(1회)에 도달했어요."] },
+    "실패 문구/중단": { "하던 작업의 답": ["🛑 중단됨"], "중단 명령의 답": ["🛑 작업을 중단했어요."], "하던 작업이 없을 때": ["실행 중인 작업이 없어요."] },
+    "실패 문구/최대 턴": { "답": ["절반까지 했습니다.\n최대 턴 수(30)에 도달해서 멈췄어요. 이어서 하려면 '계속해줘'라고 보내세요.\n-# 입력 0 (캐시 0) · 출력 0 · 1턴"] },
+    "실패 문구/결과 없음": { "답": ["(결과 없음)\n-# 입력 0 (캐시 0) · 출력 0 · 1턴"] },
+    "실패 문구/실행 실패": { "답": ["❌ 실행 실패 (code 3)\n```가짜 오류: 로그인이 필요합니다```"] },
+    "실패 문구/오류로 끝난 결과": { "답": ["⚠️ 사용 한도에 도달했습니다.\n-# 입력 0 (캐시 0) · 출력 0 · 1턴"] },
+    "환경변수 이름/검토 흐름의 모든 역할": {
+      "given": ["ALLOWED_USER_IDS", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_BIN", "CLAUDE_CODE_OAUTH_TOKEN", "DISCORD_BOT_TOKEN", "FAKE_SCRIPT", "FAKE_STATE", "GIT_CEILING_DIRECTORIES", "HOME", "OPX_GOLDEN_UNKNOWN_NAME", "PATH", "STATE_DIR", "SystemRoot", "TEMP", "TMP", "TMPDIR", "TOTP_SECRET", "USERPROFILE", "WORKING_DIR"],
+      "calls": [
+        {
+          "role": "오너",
+          "dropped": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DISCORD_BOT_TOKEN", "TOTP_SECRET"],
+          "extra": []
+        },
+        {
+          "role": "리뷰어",
+          "dropped": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DISCORD_BOT_TOKEN", "TOTP_SECRET"],
+          "extra": ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]
+        },
+        {
+          "role": "오너",
+          "dropped": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DISCORD_BOT_TOKEN", "TOTP_SECRET"],
+          "extra": []
+        },
+        {
+          "role": "리뷰어",
+          "dropped": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DISCORD_BOT_TOKEN", "TOTP_SECRET"],
+          "extra": ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]
+        },
+        {
+          "role": "중재자",
+          "dropped": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DISCORD_BOT_TOKEN", "TOTP_SECRET"],
+          "extra": ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]
+        },
+        {
+          "role": "오너",
+          "dropped": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DISCORD_BOT_TOKEN", "TOTP_SECRET"],
+          "extra": []
+        },
+        {
+          "role": "최종 수정 확인",
+          "dropped": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DISCORD_BOT_TOKEN", "TOTP_SECRET"],
+          "extra": ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]
+        }
+      ]
+    },
+    "환경변수 이름/예약과 요약": {
+      "given": ["ALLOWED_USER_IDS", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_BIN", "CLAUDE_CODE_OAUTH_TOKEN", "DISCORD_BOT_TOKEN", "FAKE_SCRIPT", "FAKE_STATE", "GIT_CEILING_DIRECTORIES", "HOME", "OPX_GOLDEN_UNKNOWN_NAME", "PATH", "STATE_DIR", "SystemRoot", "TEMP", "TMP", "TMPDIR", "TOTP_SECRET", "USERPROFILE", "WORKING_DIR"],
+      "calls": [
+        {
+          "role": "예약",
+          "dropped": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DISCORD_BOT_TOKEN", "TOTP_SECRET"],
+          "extra": []
+        },
+        {
+          "role": "요약",
+          "dropped": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DISCORD_BOT_TOKEN", "TOTP_SECRET"],
+          "extra": []
+        }
+      ]
+    },
+    "표준 입력 닫힘/진행 표시 방식": { "결과 전에 더 받은 바이트": 0, "결과 전에 닫힘": false, "결과 뒤에 더 받은 바이트": 0, "결과 뒤에 닫힘": true },
+    "표준 입력 닫힘/채팅 승인 방식": { "결과 전에 더 받은 바이트": 0, "결과 전에 닫힘": false, "결과 뒤에 더 받은 바이트": 0, "결과 뒤에 닫힘": true }
+  }
+}

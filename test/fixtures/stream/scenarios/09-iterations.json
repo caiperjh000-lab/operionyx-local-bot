@@ -1,0 +1,88 @@
+{
+  "about": "결과 줄의 usage에 호출별 값(iterations)이 있음 (문맥 크기를 여기서 구한다). 실제 출력은 원소 1개(마지막 호출)지만, 봇이 마지막 원소를 쓰는지 시험하려고 일부러 2개로 만든 합성 자료",
+  "runs": [
+    {
+      "events": [
+        {
+          "type": "system",
+          "subtype": "init",
+          "cwd": "<WORK>",
+          "session_id": "s9",
+          "model": "claude-haiku-5-5",
+          "permissionMode": "default",
+          "apiKeySource": "none",
+          "tools": [
+            "Read",
+            "Write"
+          ],
+          "mcp_servers": [],
+          "slash_commands": [],
+          "agents": [],
+          "skills": [],
+          "plugins": [],
+          "uuid": "<ID-1>"
+        },
+        {
+          "type": "result",
+          "subtype": "success",
+          "is_error": false,
+          "duration_ms": 1200,
+          "duration_api_ms": 1100,
+          "num_turns": 2,
+          "result": "호출별 값",
+          "session_id": "s9",
+          "total_cost_usd": 0.001,
+          "usage": {
+            "input_tokens": 30,
+            "cache_creation_input_tokens": 60,
+            "cache_read_input_tokens": 300,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 60,
+              "ephemeral_1h_input_tokens": 0
+            },
+            "output_tokens": 10,
+            "service_tier": "standard",
+            "iterations": [
+              {
+                "input_tokens": 10,
+                "cache_creation_input_tokens": 60,
+                "cache_read_input_tokens": 100,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 60,
+                  "ephemeral_1h_input_tokens": 0
+                },
+                "output_tokens": 4,
+                "type": "message"
+              },
+              {
+                "input_tokens": 20,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 200,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 0,
+                  "ephemeral_1h_input_tokens": 0
+                },
+                "output_tokens": 6,
+                "type": "message"
+              }
+            ]
+          },
+          "modelUsage": {
+            "claude-haiku-5-5": {
+              "inputTokens": 10,
+              "outputTokens": 5,
+              "cacheReadInputTokens": 100,
+              "cacheCreationInputTokens": 50,
+              "webSearchRequests": 0,
+              "costUSD": 0.001,
+              "contextWindow": 200000
+            }
+          },
+          "permission_denials": [],
+          "uuid": "<ID-3>"
+        }
+      ],
+      "expect": "호출별 값"
+    }
+  ]
+}

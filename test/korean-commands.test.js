@@ -1,0 +1,130 @@
+// 한국어 느낌표 명령어와 슬래시(/) 명령어: 디스코드 없이 확인
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bot-ko-"));
+fs.mkdirSync(path.join(tmp, "ws"));
+Object.assign(process.env, {
+  DISCORD_BOT_TOKEN: "test-token",
+  ALLOWED_USER_IDS: "1",
+  CLAUDE_BIN: process.execPath,
+  STATE_DIR: path.join(tmp, "state"),
+  WORKING_DIR: path.join(tmp, "ws"),
+  REMOTE: "false",
+});
+delete process.env.TOTP_SECRET;
+const bot = await import("../bot.js");
+
+test("한국어 느낌표 명령을 영어 명령으로 바꾼다", () => {
+  const n = bot.normalizeCommand;
+  assert.equal(n("!도움말"), "!help");
+  assert.equal(n("!검토 로그인 고쳐줘"), "!review 로그인 고쳐줘");
+  assert.equal(n("!검토"), "!review");
+  assert.equal(n("!상태"), "!status");
+  assert.equal(n("!중단"), "!cancel");
+  assert.equal(n("!취소"), "!cancel");
+  assert.equal(n("!사용량"), "!usage");
+  assert.equal(n("!맥락"), "!context");
+  assert.equal(n("!요약 결정사항은 남겨"), "!compact 결정사항은 남겨");
+  assert.equal(n("!초기화"), "!reset");
+  assert.equal(n("!초기화 전체"), "!reset all");
+  assert.equal(n("!예약 평일 09:00 !검토 점검해"), "!schedule 평일 09:00 !검토 점검해");
+  assert.equal(n("!예약 목록"), "!schedule list");
+  assert.equal(n("!예약 삭제 3"), "!schedule del 3");
+  assert.equal(n("!시스템"), "!system");
+  assert.equal(n("!보안"), "!security");
+  assert.equal(n("!잠금해제 123456"), "!unlock 123456");
+  assert.equal(n("!잠금"), "!lock");
+  assert.equal(n("!기기"), "!hosts");
+  assert.equal(n("!기기 추가 서버 me@1.2.3.4"), "!host add 서버 me@1.2.3.4");
+  assert.equal(n("!기기 삭제 서버"), "!host del 서버");
+});
+
+test("해당 없는 글은 그대로 둔다", () => {
+  const n = bot.normalizeCommand;
+  assert.equal(n("검토해줘"), "검토해줘");
+  assert.equal(n("!review 그대로"), "!review 그대로");
+  assert.equal(n("!검토해줘"), "!검토해줘", "명령 뒤에 띄어쓰기가 없으면 다른 단어");
+  assert.equal(n("!constructor"), "!constructor", "객체 기본 속성 이름에 걸리지 않음");
+  assert.equal(n("오늘 !상태 어때"), "오늘 !상태 어때", "글 중간의 명령은 바꾸지 않음");
+});
+
+test("한국어 명령이 실제로 동작한다", async () => {
+  const send = async (text) => {
+    const out = [];
+    await bot.handleMessage({
+      text, channelId: "ko-1", authorId: "1", attachments: [],
+      reply: async (t) => void out.push(String(t)), send: async (t) => void out.push(String(t)), typing: () => () => {},
+    });
+    return out.join("\n");
+  };
+  const help = await send("!도움말");
+  for (const k of ["!검토", "!예약", "!상태", "!중단", "!초기화", "/"]) assert.ok(help.includes(k), `도움말에 ${k}`);
+  assert.match(await send("!상태"), /작업 폴더/);
+  assert.equal(await send("!예약 목록"), "예약된 작업이 없어요.");
+  assert.match(await send("!중단"), /실행 중인 작업이 없어요/);
+});
+
+// 디스코드의 슬래시 명령 규칙: https://discord.com/developers/docs/interactions/application-commands
+const NAME = /^[-_'\p{L}\p{N}\p{sc=Deva}\p{sc=Thai}]{1,32}$/u;
+function checkOptions(opts, where) {
+  assert.ok(opts.length <= 25, `${where}: 선택 항목 25개 이하`);
+  assert.equal(new Set(opts.map((o) => o.name)).size, opts.length, `${where}: 이름이 겹치지 않음`);
+  let optionalSeen = false;
+  for (const o of opts) {
+    assert.match(o.name, NAME, `${where}/${o.name}: 이름 모양`);
+    assert.equal(o.name, o.name.toLowerCase(), `${where}/${o.name}: 소문자`);
+    assert.ok(o.description.length >= 1 && o.description.length <= 100, `${where}/${o.name}: 설명 1~100자`);
+    if (o.type === 1) checkOptions(o.options || [], `${where}/${o.name}`);
+    else {
+      if (o.required) assert.equal(optionalSeen, false, `${where}/${o.name}: 필수 항목은 선택 항목보다 앞에`);
+      else optionalSeen = true;
+    }
+    for (const c of o.choices || []) assert.ok(c.name.length <= 100 && String(c.value).length >= 1, `${where}/${o.name}: 선택지`);
+  }
+}
+
+test("슬래시 명령어는 디스코드 규칙에 맞는 한국어 이름과 설명을 가진다", () => {
+  for (const flags of [{ totp: false, remote: false }, { totp: true, remote: true }]) {
+    const cmds = bot.slashCommands(flags);
+    assert.ok(cmds.length <= 100);
+    assert.equal(new Set(cmds.map((c) => c.name)).size, cmds.length, "명령 이름이 겹치지 않음");
+    for (const c of cmds) {
+      assert.match(c.name, NAME, c.name);
+      assert.match(c.name, /[가-힣]/, `${c.name}: 한국어 이름`);
+      assert.ok(c.description.length >= 1 && c.description.length <= 100, `${c.name}: 설명 1~100자`);
+      assert.match(c.description, /[가-힣]/, `${c.name}: 한국어 설명`);
+      checkOptions(c.options || [], c.name);
+    }
+  }
+  const names = (f) => bot.slashCommands(f).map((c) => c.name);
+  assert.ok(!names({ totp: false }).includes("잠금해제"), "코드 잠금을 안 쓰면 잠금 명령은 숨김");
+  assert.ok(names({ totp: true }).includes("잠금해제"));
+  assert.ok(!names({ remote: false }).includes("기기"));
+});
+
+test("고른 슬래시 명령을 같은 뜻의 명령으로 바꾼다", () => {
+  const t = (name, values = {}, sub = null) => bot.slashToText(name, (k) => values[k] ?? "", sub);
+  assert.equal(t("도움말"), "!help");
+  assert.equal(t("작업", { 내용: " 파일 정리해줘 " }), "파일 정리해줘");
+  assert.equal(t("검토", { 내용: "로그인 고쳐줘" }), "!review 로그인 고쳐줘");
+  assert.equal(t("초기화"), "!reset");
+  assert.equal(t("초기화", { 범위: "all" }), "!reset all");
+  assert.equal(t("요약"), "!compact");
+  assert.equal(t("요약", { 남길내용: "결정사항" }), "!compact 결정사항");
+  assert.equal(t("예약", { 언제: "평일 09:00", 작업: "점검해" }, "추가"), "!schedule 평일 09:00 점검해");
+  assert.equal(t("예약", {}, "목록"), "!schedule list");
+  assert.equal(t("예약", { 번호: 2 }, "삭제"), "!schedule del 2");
+  assert.equal(t("잠금해제", { 코드: "123456" }), "!unlock 123456");
+  assert.equal(t("없는명령"), null);
+  // 등록하는 모든 명령이 처리된다
+  for (const c of bot.slashCommands({ totp: true, remote: true })) {
+    const subs = (c.options || []).filter((o) => o.type === 1).map((o) => o.name);
+    for (const s of subs.length ? subs : [null]) {
+      assert.notEqual(t(c.name, { 내용: "x", 언제: "매일 09:00", 작업: "x", 번호: 1, 코드: "1" }, s), null, `${c.name} ${s ?? ""}`);
+    }
+  }
+});

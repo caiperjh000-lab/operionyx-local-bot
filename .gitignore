@@ -1,0 +1,19 @@
+.env
+# 설정을 바꿀 때 남는 백업(.env.bak 등)에도 토큰이 들어 있다
+.env.*
+!.env.example
+node_modules/
+# 이 저장소는 잠금 파일을 두지 않는다 (npm install이 만들어도 올리지 않음)
+package-lock.json
+sessions.json
+schedules.json
+hosts.json
+lock.json
+audit.log.1
+usage.json
+audit.log
+*.tmp
+*.broken-*
+logs/
+bot.pid
+gitconfig

@@ -1,0 +1,52 @@
+# 깃허브가 빌려주는 macOS 가상 머신에서 자동 시험을 돌려 본다. 참고용이라 자동으로 돌지 않고, 필요할 때 손으로 돌린다
+# (Actions 탭 → macOS 참고 확인 → Run workflow).
+# 윈도우·우분투 확인(windows-check.yml)과 떼어 놓은 이유: 깃허브가 macOS 가상 머신을 배정하지 못하면(수요가 많을 때) 그 작업이
+# 실패로 표시되는데, continue-on-error로도 막을 수 없어 PR과 main의 확인 전체가 빨간불이 되었다.
+# 여기서 실패해도 그 자체로는 병합을 막지 않는다. 결과는 사람이 보고 판단한다.
+# 실제 macOS 기기에서 확인한 것은 아니다. 설치 확인과 관리 도구 확인은 여기서 하지 않는다.
+name: macOS 참고 확인
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: macos-latest · Node 24
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          # 이 저장소에는 package-lock.json이 없으므로 받아 둔 패키지를 다시 쓰는 기능(캐시)은 끈다
+          package-manager-cache: false
+      - name: 의존 패키지 설치
+        run: npm install --no-audit --no-fund
+      # 결과표와 기준선 확인 (macOS의 건너뜀 목록은 test/baseline.json의 skips.darwin)
+      - name: 시험 (결과표와 기준선 확인)
+        run: node tools/check-tests.mjs
+      - name: 설정 도우미가 켜지는지 (설정 보기)
+        if: always()
+        run: npm run setup -- --show
+      - name: 봇이 실제로 켜지는 데까지 가는지 (가짜 토큰이라 디스코드가 거부해야 정상)
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/smoke/ws"
+          set +e
+          # Claude Code가 없으므로, 실행 파일 자리에 node를 넣어 둔다 (접속 단계까지만 보므로 실행되지는 않는다)
+          out=$(DISCORD_BOT_TOKEN=aaaaaaaaaaaaaaaaaaaaaaaa.bbbbbb.cccccccccccccccccccccccccccc ALLOWED_USER_IDS=123456789012345678 \
+            CLAUDE_BIN="$(node -p process.execPath)" \
+            WORKING_DIR="$RUNNER_TEMP/smoke/ws" STATE_DIR="$RUNNER_TEMP/smoke/state" node bot.js 2>&1)
+          code=$?
+          set -e
+          echo "$out"
+          echo "끝난 값: $code"
+          [ "$code" = 1 ]
+          echo "$out" | grep -q "시작 실패: 디스코드가 봇 토큰을 거부했습니다"

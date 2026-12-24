@@ -1,0 +1,59 @@
+{
+  "about": "결과 줄 없이 끝남",
+  "runs": [
+    {
+      "events": [
+        {
+          "type": "system",
+          "subtype": "init",
+          "cwd": "<WORK>",
+          "session_id": "s7",
+          "model": "claude-haiku-5-5",
+          "permissionMode": "default",
+          "apiKeySource": "none",
+          "tools": [
+            "Read",
+            "Write"
+          ],
+          "mcp_servers": [],
+          "slash_commands": [],
+          "agents": [],
+          "skills": [],
+          "plugins": [],
+          "uuid": "<ID-1>"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "id": "<MSG-1>",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-haiku-5-5",
+            "content": [
+              {
+                "type": "text",
+                "text": "하다가 멈춤"
+              }
+            ],
+            "stop_reason": null,
+            "usage": {
+              "input_tokens": 10,
+              "cache_creation_input_tokens": 50,
+              "cache_read_input_tokens": 100,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 50,
+                "ephemeral_1h_input_tokens": 0
+              },
+              "output_tokens": 5,
+              "service_tier": "standard"
+            }
+          },
+          "parent_tool_use_id": null,
+          "session_id": "s7",
+          "uuid": "<ID-2>"
+        }
+      ],
+      "expect": "no-result"
+    }
+  ]
+}
