@@ -30,7 +30,7 @@ let bot = null;
 if (!skip) {
   fs.mkdirSync(lib, { recursive: true });
   fs.mkdirSync(path.join(tmp, "ws"));
-  for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "web-tools.js", "ui.js", "version.js"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));
+  for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "web-tools.js", "server-admin.js", "ui.js", "version.js"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));
   fs.writeFileSync(path.join(botDir, "package.json"), '{ "type": "module" }\n');
   fs.writeFileSync(path.join(lib, "package.json"), '{ "name": "discord.js", "type": "module", "exports": "./index.js" }\n');
   fs.copyFileSync(path.join(repo, "tools", "fake-discord.mjs"), path.join(lib, "index.js"));

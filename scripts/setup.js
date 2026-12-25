@@ -202,6 +202,9 @@ export async function prepareWorkingDir(dir, io, { git = runGit } = {}) {
 export const ITEMS = [
   ["필수", "DISCORD_BOT_TOKEN", "봇 토큰. 디스코드 개발자 포털에서 복사한 값", { secret: true }],
   ["필수", "ALLOWED_USER_IDS", "봇을 쓸 수 있는 사람의 디스코드 사용자 ID (쉼표로 여러 명)"],
+  ["기본", "GUEST_CHAT", "다른 사용자도 도구 없는 기본 대화만 하게 함 (AGENT_BACKEND=local 전용)"],
+  ["기본", "GUEST_CHANNEL_IDS", "멘션 없이 게스트가 대화할 채널 ID. 비우면 멘션과 DM만"],
+  ["기본", "GUEST_DAILY_LIMIT", "게스트 한 명이 하루에 대화할 수 있는 횟수 (0 = 무제한)"],
   ["기본", "WORKING_DIR", "Claude가 작업할 폴더. 봇 폴더와 달라야 하고, 홈 폴더 전체는 안 됨"],
   ["기본", "ALLOWED_CHANNEL_IDS", "멘션 없이 써도 되는 채널 ID. 비우면 DM과 멘션만 받음"],
   ["기본", "MODEL", "쓸 모델 (opus, sonnet, haiku 등). 비우면 Claude Code 기본값"],

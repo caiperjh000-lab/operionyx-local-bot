@@ -661,6 +661,19 @@
         "test/local-setup.test.js › 설치 도우미(리눅스): AGENT_BACKEND=local이면 Claude Code를 부르지 않고 로컬 모델 경로로 끝까지 간다",
         "test/local-setup.test.js › 설치 도우미(윈도우): AGENT_BACKEND=local이면 Claude Code를 부르지 않고 로컬 모델 경로로 끝까지 간다"
       ]
+    },
+    {
+      "task": "server-admin",
+      "tests": [
+        "test/server-admin.test.js › parseDurationMs: 타임아웃 시간 표현과 범위",
+        "test/server-admin.test.js › !서버: 정보와 멤버·채널·역할 목록, 서버 밖에서는 안내",
+        "test/server-admin.test.js › !공지: 지정 채널·현재 채널로 보내고, 긴 글은 나눠 보내며 멘션 알림을 막는다",
+        "test/server-admin.test.js › !채널잠금·!슬로우: 권한 확인 후 채널 권한과 슬로우모드를 바꾼다",
+        "test/server-admin.test.js › !역할: 부여·회수·목록, @everyone·관리 역할·봇 역할 순서를 확인한다",
+        "test/server-admin.test.js › !타임아웃·!킥·!밴: 사유와 권한을 확인하고, 자기 자신·서버 소유자·봇은 막는다",
+        "test/server-admin.test.js › 봇 handleMessage: 소유자는 서버 관리 명령을 쓰고, 게스트는 기본 대화만 한다",
+        "test/server-admin.test.js › 게스트 기본 대화: 도구 없이 로컬 모델과 대화하고, 기록을 섞지 않으며, 소유자 명령은 막는다"
+      ]
     }
   ],
   "reasons": {

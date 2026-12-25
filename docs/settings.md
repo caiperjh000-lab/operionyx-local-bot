@@ -106,6 +106,7 @@ LOCAL_MEMORY_DIR=
 - **지침 파일**: 작업 폴더의 `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `~/.claude/CLAUDE.md`를 매 요청 읽습니다.
 - **대화 기록**: Claude Code 세션 대신 `STATE_DIR/sessions.json`의 `local.messages`에 저장합니다. `!요약`·`!초기화`·자동 압축도 같은 방식으로 동작합니다.
 - **샌드박스**: `SANDBOX=true`는 Claude Code 전용이라 로컬 백엔드에서는 켤 수 없습니다. `ALLOWED_TOOLS`와 `APPROVALS`로 실행 범위를 제한하세요.
+- **다른 사용자 기본 대화(게스트)**: `GUEST_CHAT=true`이면 `ALLOWED_USER_IDS`에 없는 사용자도 도구·파일·기억·서버 관리 없이 로컬 모델과 기본 대화만 할 수 있습니다(멘션·DM·`/작업`, `GUEST_CHANNEL_IDS` 채널). `GUEST_DAILY_LIMIT`(기본 30, 0=무제한)으로 하루 횟수를 제한합니다. `AGENT_BACKEND=local`에서만 켤 수 있습니다. 자세한 내용은 [다른 사용자와 기본 대화](usage.md#다른-사용자와-기본-대화-게스트)를 보세요.
 - **확인**: `npm run selftest`가 `LOCAL_BASE_URL/v1/models`에 연결해 서버 상태와 모델 이름을 확인합니다.
 
 ## 자주 바꾸는 설정
@@ -117,6 +118,7 @@ LOCAL_MEMORY_DIR=
 | 실시간 검색·웹 페이지 읽기 | `ALLOWED_TOOLS`에 `WebSearch,WebFetch` 추가 (API 키 불필요) | [실시간 웹 검색·웹 페이지 읽기](security.md#실시간-웹-검색웹-페이지-읽기-websearchwebfetch) |
 | 모든 작업에 검토 붙이기 | `REVIEW_MODE=always` | [검토 안내](review.md) |
 | 멘션 없이 답할 채널 정하기 | `ALLOWED_CHANNEL_IDS=채널 ID` | [사용법](usage.md#일-시키기) |
+| 다른 사용자와 기본 대화 열기 | `GUEST_CHAT=true`, `GUEST_CHANNEL_IDS`, `GUEST_DAILY_LIMIT` | [다른 사용자와 기본 대화](usage.md#다른-사용자와-기본-대화-게스트) |
 | 진행 상황 알림을 덜 자주 받기 | `PROGRESS_REPORT_SEC=300` (0이면 끔) | [진행 상황 표시](usage.md#진행-상황-표시) |
 | 쓰는 모델 바꾸기 | `MODEL=sonnet` 등 (로컬 백엔드는 `LOCAL_MODEL`) | [사용량 아끼기](usage.md#사용량-아끼기) |
 | Claude 없이 로컬 모델로 돌리기 | `AGENT_BACKEND=local`, `LOCAL_BASE_URL`, `LOCAL_MODEL` | [로컬 모델로 돌리기](#로컬-모델basalt--qwen4로-돌리기-agent_backendlocal) |
@@ -130,7 +132,7 @@ LOCAL_MEMORY_DIR=
 | 묶음 | 설정 | 하는 일 |
 |---|---|---|
 | 필수 | `DISCORD_BOT_TOKEN`, `ALLOWED_USER_IDS` | 봇 토큰, 봇을 쓸 수 있는 사용자 |
-| 기본 | `ALLOWED_CHANNEL_IDS`, `WORKING_DIR`, `TIMEZONE`, `STATE_DIR`, `AGENT_BACKEND`, `CLAUDE_BIN` | 멘션 없이 쓸 채널, 작업 폴더, 시간대, 상태 파일 위치, 에이전트 백엔드, Claude Code 실행 파일 |
+| 기본 | `ALLOWED_CHANNEL_IDS`, `GUEST_CHAT`, `GUEST_CHANNEL_IDS`, `GUEST_DAILY_LIMIT`, `WORKING_DIR`, `TIMEZONE`, `STATE_DIR`, `AGENT_BACKEND`, `CLAUDE_BIN` | 멘션 없이 쓸 채널, 다른 사용자 기본 대화(도구 없음, 로컬 백엔드 전용)와 채널·하루 한도, 작업 폴더, 시간대, 상태 파일 위치, 에이전트 백엔드, Claude Code 실행 파일 |
 | 로컬 모델 | `LOCAL_BASE_URL`, `LOCAL_MODEL`, `LOCAL_API_KEY`, `LOCAL_CONTEXT_WINDOW`, `LOCAL_MEMORY_DIR` | `AGENT_BACKEND=local`일 때 쓸 서버 주소·모델·키·컨텍스트 크기·기억 폴더 |
 | 권한 | `PERMISSION_MODE`, `ALLOWED_TOOLS`, `DENY_RULES`, `MINIMAL_TOOLS` | 오너가 쓸 수 있는 도구(파일·셸·`WebSearch`/`WebFetch`)와 금지 규칙 |
 | 실행 | `MODEL`, `MAX_TURNS`, `TIMEOUT_SEC`, `DAILY_RUN_LIMIT`, `CLAUDE_EXTRA_ARGS` | 모델, 한 번에 쓸 최대 턴 수, 시간 제한, 하루 실행 한도, 추가 실행 옵션 |
