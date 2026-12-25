@@ -546,6 +546,29 @@ test("자동 모더레이션 실행: 메시지 삭제·타임아웃·안내와 �
     assert.deepEqual(deleted, []);
     assert.equal(timeouts.length, 0);
   }
+  // 소유자(ownerIds)는 '메시지 관리' 권한이 있어도 예외가 아니다: 삭제하고 타임아웃을 시도한다
+  {
+    const { message, deleted, timeouts } = makeMessage({ content: "https://discord.gg/abc", permissions: PERM.MANAGE_MESSAGES });
+    const { cfg } = makeCfg({ ownerIds: new Set(["u2"]) });
+    assert.equal(await enforceAutoMod(message, cfg), true);
+    assert.deepEqual(deleted, ["message"]);
+    assert.equal(timeouts.length, 1, "소유자도 타임아웃 시도");
+    assert.equal(timeouts[0].ms, 600_000);
+  }
+  // 서버 소유자라 디스코드가 타임아웃을 거부하면 삭제는 하고, 안내에 타임아웃 실패를 밝힌다
+  {
+    const { message, deleted, sent, timeouts } = makeMessage({ content: "https://discord.gg/abc", permissions: PERM.MANAGE_MESSAGES });
+    message.member.timeout = async () => {
+      throw Object.assign(new Error("Cannot timeout the guild owner"), { code: 50013 });
+    };
+    const { cfg, warns } = makeCfg({ ownerIds: new Set(["u2"]) });
+    assert.equal(await enforceAutoMod(message, cfg), true);
+    assert.deepEqual(deleted, ["message"]);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].content, /타임아웃은 적용되지 않았어요\(서버 소유자이거나 봇 역할이 낮음\)/);
+    assert.ok(warns.some((w) => w.includes("타임아웃하지 못했습니다")));
+    assert.equal(timeouts.length, 0);
+  }
   // 로그 채널을 정하면 그곳으로만 보내고, 타임아웃 0이면 삭제만
   {
     const { message, deleted, timeouts, sent } = makeMessage({ content: "금지어" });

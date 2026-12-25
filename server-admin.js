@@ -566,8 +566,13 @@ export function renderWelcome(template, { userId = "", userName = "", guildName 
 export async function enforceAutoMod(message, cfg = {}) {
   if (!cfg.enabled || !message?.guild || !message?.author) return false;
   const guild = message.guild;
+  const ownerIds = cfg.ownerIds instanceof Set ? cfg.ownerIds : new Set(cfg.ownerIds || []);
+  const authorIsOwner = ownerIds.has(String(message.author.id ?? ""));
+  // 소유자(ownerIds)는 예외가 아니다: 걸리면 똑같이 삭제·타임아웃을 시도한다.
+  // 다만 다른 관리자('메시지 관리' 권한)는 계속 예외다.
+  const exemptStaff = !authorIsOwner;
   const cached = message.member ?? null;
-  if (cached && hasPermission(cached, PERM.MANAGE_MESSAGES, guild)) return false;
+  if (cached && exemptStaff && hasPermission(cached, PERM.MANAGE_MESSAGES, guild)) return false;
   const content = String(message.content ?? "");
   let hit = detectAutoMod(content, cfg);
   if (!hit && cfg.spam) {
@@ -584,7 +589,7 @@ export async function enforceAutoMod(message, cfg = {}) {
       member = null;
     }
   }
-  if (member && hasPermission(member, PERM.MANAGE_MESSAGES, guild)) return false;
+  if (member && exemptStaff && hasPermission(member, PERM.MANAGE_MESSAGES, guild)) return false;
 
   const who = `<@${message.author.id}>`;
   try {
@@ -593,18 +598,25 @@ export async function enforceAutoMod(message, cfg = {}) {
     cfg.log?.warn?.(`자동 모더레이션: 메시지를 지우지 못했습니다 (channel=${message.channelId ?? message.channel?.id ?? "?"}): ${e?.message || e}`);
   }
   let timedOut = false;
+  let timeoutFailed = false;
   if (cfg.timeoutMin > 0 && member && typeof member.timeout === "function") {
     try {
       await member.timeout(cfg.timeoutMin * 60_000, `자동 모더레이션: ${hit.reason}`);
       timedOut = true;
     } catch (e) {
+      timeoutFailed = true;
       cfg.log?.warn?.(`자동 모더레이션: 타임아웃하지 못했습니다 (user=${message.author.id}): ${e?.message || e}`);
     }
   }
   cfg.log?.info?.(
     `자동 모더레이션: guild=${guild.id ?? "?"} channel=${message.channelId ?? message.channel?.id ?? "?"} user=${message.author.id} kind=${hit.kind} reason=${hit.reason} timeout=${timedOut ? `${cfg.timeoutMin}분` : "없음"}`,
   );
-  const notice = `🛡️ 자동 모더레이션: ${who} 님의 메시지를 삭제했어요 (${hit.reason})${timedOut ? ` · ${cfg.timeoutMin}분 타임아웃` : ""}`;
+  const timeoutNote = timedOut
+    ? ` · ${cfg.timeoutMin}분 타임아웃`
+    : timeoutFailed
+      ? " · 타임아웃은 적용되지 않았어요(서버 소유자이거나 봇 역할이 낮음)"
+      : "";
+  const notice = `🛡️ 자동 모더레이션: ${who} 님의 메시지를 삭제했어요 (${hit.reason})${timeoutNote}`;
   try {
     if (cfg.logChannelId && typeof cfg.sendLog === "function") {
       await cfg.sendLog(notice);

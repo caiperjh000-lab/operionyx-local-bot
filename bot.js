@@ -5007,6 +5007,8 @@ async function start() {
             allowedLinks: AUTOMOD_ALLOWED_LINKS,
             blockedDomains: AUTOMOD_BLOCKED_DOMAINS,
             blockIpLinks: AUTOMOD_BLOCK_IP_LINKS,
+            // 소유자(ALLOWED_USER_IDS)도 자동 모더레이션 예외가 아니다
+            ownerIds: ALLOWED_USER_IDS,
             spam: autoModSpam,
             spamLabel: `도배 (${AUTOMOD_SPAM_WINDOW_SEC}초 안에 ${AUTOMOD_SPAM_COUNT}개)`,
             timeoutMin: AUTOMOD_TIMEOUT_MIN,
