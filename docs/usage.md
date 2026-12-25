@@ -74,7 +74,7 @@ src/app.js의 로그인 함수에 입력 검증 추가해줘
 
 ## 서버 관리 (소유자 전용)
 
-소유자는 디스코드 서버를 관리할 수 있습니다. 명령마다 **소유자 여부**와 **디스코드 권한**을 확인하고, 모든 작업을 `audit.log`에 남깁니다.
+`SERVER_ADMIN_USER_IDS`에 적은 사람(비우면 `ALLOWED_USER_IDS`)만 디스코드 서버를 관리할 수 있습니다. 명령마다 **지정된 관리자 여부**와 **디스코드 권한**을 확인하고, 모든 작업을 `audit.log`에 남깁니다. 자동 모더레이션 규칙은 봇 PC의 `.env` 파일로만 바꿀 수 있습니다.
 
 | 명령 | 하는 일 | 필요한 권한 |
 |---|---|---|
@@ -106,7 +106,8 @@ AUTOMOD_TIMEOUT_MIN=10
 AUTOMOD_LOG_CHANNEL_ID=
 ```
 
-- **자동 모더레이션**: 서버 채널의 모든 메시지에서 `AUTOMOD_WORDS`(부분 일치), 디스코드 초대 링크(`AUTOMOD_BLOCK_INVITES`), 허용 도메인 밖 링크(`AUTOMOD_BLOCK_LINKS`+`AUTOMOD_ALLOWED_LINKS`), 같은 사람·채널의 도배(`AUTOMOD_SPAM_COUNT`/`AUTOMOD_SPAM_WINDOW_SEC`)를 찾습니다.
+- **자동 모더레이션**: 서버 채널의 모든 메시지에서 `AUTOMOD_WORDS`(부분 일치), 디스코드 초대 링크(`AUTOMOD_BLOCK_INVITES`), 차단 도메인(`AUTOMOD_BLOCKED_DOMAINS`, 하위 도메인·http 없는 도메인 포함), IP 주소 링크(`AUTOMOD_BLOCK_IP_LINKS`), 허용 도메인 밖 링크(`AUTOMOD_BLOCK_LINKS`+`AUTOMOD_ALLOWED_LINKS`), 같은 사람·채널의 도배(`AUTOMOD_SPAM_COUNT`/`AUTOMOD_SPAM_WINDOW_SEC`)를 찾습니다.
+- `AUTOMOD_BLOCKED_DOMAINS`에는 성인·도박·악성 다운로드(크랙·웨어즈)처럼 알려진 위험 도메인을 쉼표로 적습니다. 목록에 없더라도 새로 생기는 피싱·악성 사이트는 계속 바뀌므로, 서버에서 링크를 거의 안 쓴다면 `AUTOMOD_BLOCK_LINKS=true`와 `AUTOMOD_ALLOWED_LINKS`로 허용 도메인만 남기는 편이 더 확실합니다.
 - 금지어는 대소문자를 가리지 않고, 띄어쓰기·점·밑줄·기호(`시 발`, `f.u.c.k`, `f*ck`)와 흔한 숫자 바꿔치기(`b1tch`)를 정규화한 뒤 비교합니다. 부분 일치이므로 평범한 단어에 들어가는 짧은 금지어는 피해서 넣는 것이 좋습니다.
 - 걸리면 메시지를 삭제하고, `AUTOMOD_TIMEOUT_MIN`이 1 이상이면 그 멤버를 타임아웃합니다. `AUTOMOD_LOG_CHANNEL_ID`가 있으면 그 채널에, 없으면 걸린 채널에 8초 동안 안내를 보여 줍니다 (`AUTOMOD_NOTICE=false`면 안내 없이 로그만).
 - 소유자(`ALLOWED_USER_IDS`), 봇·웹훅, `메시지 관리` 권한이 있는 멤버는 건너뜁니다. 봇에 **메시지 관리**와 (타임아웃 시) **멤버 타임아웃** 권한이 필요합니다.

@@ -455,6 +455,24 @@ function autoModCompact(s) {
     .replace(/7/g, "t");
 }
 
+function normalizeBlockedDomain(raw) {
+  return String(raw ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
+    .split("/")[0]
+    .split("@").pop()
+    .replace(/^www\./, "")
+    .replace(/\.$/, "")
+    .split(":")[0];
+}
+
+function isIpHost(host) {
+  const h = String(host ?? "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return true;
+  return h.includes(":");
+}
+
 export function detectAutoMod(text, cfg = {}) {
   const content = String(text ?? "");
   if (!content.trim()) return null;
@@ -472,9 +490,32 @@ export function detectAutoMod(text, cfg = {}) {
       return { kind: "invite", reason: "디스코드 초대 링크" };
     }
   }
+  const blockedDomains = (cfg.blockedDomains || []).map(normalizeBlockedDomain).filter(Boolean);
+  const hostBlocked = (host) => {
+    const h = String(host ?? "").toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+    if (!h) return false;
+    return blockedDomains.some((d) => h === d || h.endsWith(`.${d}`));
+  };
+  const urls = content.match(/https?:\/\/[^\s<>"')]+/gi) || [];
+  for (const raw of urls) {
+    let u;
+    try {
+      u = new URL(raw);
+    } catch {
+      continue;
+    }
+    if (blockedDomains.length && hostBlocked(u.hostname)) return { kind: "blocked-link", reason: "차단된 위험 사이트 링크" };
+    if (cfg.blockIpLinks && isIpHost(u.hostname)) return { kind: "blocked-link", reason: "IP 주소 링크" };
+  }
+  if (blockedDomains.length) {
+    // http:// 없이 도메인만 적은 링크도 검사한다 (이메일 주소는 제외).
+    for (const m of content.matchAll(/(?:^|[^a-z0-9@._-])((?:[a-z0-9-]+\.)+[a-z]{2,})(?![a-z0-9._-])/gi)) {
+      if (hostBlocked(m[1])) return { kind: "blocked-link", reason: "차단된 위험 사이트 링크" };
+    }
+  }
   if (cfg.blockLinks) {
-    const allowed = (cfg.allowedLinks || []).map((x) => String(x ?? "").trim().toLowerCase()).filter(Boolean);
-    for (const raw of content.match(/https?:\/\/[^\s]+/gi) || []) {
+    const allowed = (cfg.allowedLinks || []).map((x) => String(x ?? "").trim().toLowerCase().replace(/^www\./, "")).filter(Boolean);
+    for (const raw of urls) {
       let host = "";
       try {
         host = new URL(raw).hostname.toLowerCase();
@@ -590,6 +631,7 @@ export async function handleServerAdmin(text, ctx = {}) {
   if (!m) return null;
   const cmd = m[1];
   const args = (m[2] ?? "").trim();
+  if (ctx.allowed === false) return "⛔ 서버 관리 명령은 지정된 관리자만 쓸 수 있어요.";
   const guild = ctx.guild;
   if (!guild) return "서버 관리 명령은 서버 채널에서만 쓸 수 있어요.";
   if (!ctx.member) return "권한을 확인할 수 없어요. 서버에서 다시 시도해 주세요.";

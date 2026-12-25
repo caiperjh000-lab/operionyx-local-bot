@@ -112,7 +112,7 @@ ALLOWED_TOOLS=Read,Edit,Write,Glob,Grep,Bash(npm test),Bash(node --test *),WebSe
 
 ## 서버 관리 (소유자 전용)
 
-`!서버`·`!공지`·`!채널잠금`·`!슬로우`·`!역할`·`!타임아웃`·`!킥`·`!밴`과 `/서버관리` 명령은 **소유자(`ALLOWED_USER_IDS`)만** 쓸 수 있습니다.
+`!서버`·`!공지`·`!채널잠금`·`!슬로우`·`!역할`·`!타임아웃`·`!킥`·`!밴`과 `/서버관리` 명령은 **`SERVER_ADMIN_USER_IDS`에 적은 사람만** 쓸 수 있습니다(비우면 `ALLOWED_USER_IDS`). `ALLOWED_USER_IDS`에 다른 사람을 추가해도 `SERVER_ADMIN_USER_IDS`에 없으면 서버 관리 명령은 거부됩니다. 자동 모더레이션 규칙(금지어·차단 도메인·타임아웃)은 봇 PC의 `.env` 파일로만 바꿀 수 있고, 디스코드 명령·게스트·AI 도구로는 바꿀 수 없습니다.
 
 - 명령마다 디스코드 권한을 다시 확인합니다: 공지=메시지 관리, 채널 잠금·슬로우=채널 관리, 역할=역할 관리, 타임아웃=멤버 타임아웃, 킥=멤버 추방, 밴=멤버 차단. 서버 소유자는 통과합니다.
 - 봇 역할이 대상 역할보다 위에 있어야 역할을 바꿀 수 있습니다. `@everyone`과 연동 서비스가 관리하는 역할은 바꿀 수 없습니다.
@@ -142,6 +142,7 @@ ALLOWED_TOOLS=Read,Edit,Write,Glob,Grep,Bash(npm test),Bash(node --test *),WebSe
 - 자동 조치는 `audit.log`에 `자동 모더레이션:` 줄(길드·채널·사용자·종류·사유·타임아웃)로 남고, 비밀값 가리기(`REDACT_SECRETS`)가 적용됩니다. 채널 안내는 `allowedMentions.parse=[]`라 `@everyone`을 부르지 않습니다.
 - **자동 환영·자동 역할·퇴장 기록**은 설정한 경우에만 **Server Members Intent**(디스코드의 특권 인텐트)를 요청합니다. 쓰지 않으면 인텐트를 요청하지 않습니다. 자동 역할은 봇 역할이 대상 역할보다 위에 있어야 하고, 실패는 로그에 남깁니다.
 - 자동 환영 문구의 `{user}`는 새 멤버 멘션으로 바뀌며, 그 멤버 한 명에게만 알림이 갑니다(`allowedMentions.users=[id]`).
+- `AUTOMOD_BLOCKED_DOMAINS`는 알려진 성인·도박·악성 다운로드 사이트 도메인을 하위 도메인과 http 없는 표기까지 막고, `AUTOMOD_BLOCK_IP_LINKS`는 IP 주소를 직접 가리키는 링크를 막습니다. 고정 목록은 새로 생기는 피싱·악성 사이트를 모두 알 수 없으므로, 강하게 막으려면 `AUTOMOD_BLOCK_LINKS=true`로 허용 도메인만 통과시키세요.
 
 ## 인증 앱 코드 잠금 (권장)
 

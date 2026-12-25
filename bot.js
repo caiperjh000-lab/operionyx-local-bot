@@ -167,6 +167,10 @@ for (const name of ["WORKING_DIR", "STATE_DIR", "CLAUDE_BIN", "LOCAL_MEMORY_DIR"
 
 const TOKEN = str("DISCORD_BOT_TOKEN");
 const ALLOWED_USER_IDS = ids("ALLOWED_USER_IDS");
+// 서버 관리 명령(!서버·!공지·!역할·!킥 등)을 쓸 수 있는 사람. 비우면 ALLOWED_USER_IDS를 그대로 쓴다.
+// ALLOWED_USER_IDS에 여러 명을 두더라도 여기 없는 사람은 서버를 관리할 수 없다.
+const SERVER_ADMIN_USER_SET = ids("SERVER_ADMIN_USER_IDS");
+const SERVER_ADMIN_IDS = SERVER_ADMIN_USER_SET.size ? SERVER_ADMIN_USER_SET : ALLOWED_USER_IDS;
 const ALLOWED_CHANNEL_IDS = ids("ALLOWED_CHANNEL_IDS");
 // 다른 사용자(ALLOWED_USER_IDS에 없는 사람)도 도구 없는 기본 대화만 할 수 있게 한다 (AGENT_BACKEND=local 전용)
 export const GUEST_CHAT = bool("GUEST_CHAT", false);
@@ -178,6 +182,8 @@ const AUTOMOD_WORDS = str("AUTOMOD_WORDS").split(",").map((x) => x.trim()).filte
 const AUTOMOD_BLOCK_INVITES = bool("AUTOMOD_BLOCK_INVITES", true);
 const AUTOMOD_BLOCK_LINKS = bool("AUTOMOD_BLOCK_LINKS", false);
 const AUTOMOD_ALLOWED_LINKS = str("AUTOMOD_ALLOWED_LINKS").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+const AUTOMOD_BLOCKED_DOMAINS = str("AUTOMOD_BLOCKED_DOMAINS").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+const AUTOMOD_BLOCK_IP_LINKS = bool("AUTOMOD_BLOCK_IP_LINKS", false);
 const AUTOMOD_SPAM_COUNT = int("AUTOMOD_SPAM_COUNT", 5, { min: 0 });
 const AUTOMOD_SPAM_WINDOW_SEC = int("AUTOMOD_SPAM_WINDOW_SEC", 10, { min: 1, max: 3600 });
 const AUTOMOD_TIMEOUT_MIN = int("AUTOMOD_TIMEOUT_MIN", 10, { min: 0, max: 40320 });
@@ -492,6 +498,9 @@ if (!["acceptEdits", "auto"].includes(PERMISSION_MODE)) {
 }
 if (ALLOWED_USER_IDS.size === 0) {
   fail("ALLOWED_USER_IDS가 비어 있습니다. `npm run setup`을 실행하거나, .env에 본인 디스코드 사용자 ID를 넣으세요.");
+}
+if (SERVER_ADMIN_USER_SET.size && [...SERVER_ADMIN_USER_SET].some((id) => !ALLOWED_USER_IDS.has(id))) {
+  fail("SERVER_ADMIN_USER_IDS에는 ALLOWED_USER_IDS에 있는 사용자 ID만 넣을 수 있습니다 (서버 관리자는 봇 허용 사용자 안에서 고르세요).");
 }
 if (REVIEW_ROUNDS < 1) fail("REVIEW_ROUNDS는 1 이상이어야 합니다.");
 if (FINAL_FIX_ROUNDS < 1) fail("FINAL_FIX_ROUNDS는 1 이상이어야 합니다.");
@@ -4132,9 +4141,9 @@ export function settingsSummary() {
     ...(AGENT_BACKEND === "local"
       ? [`  에이전트         ${AGENT_LABEL} · 서버 ${LOCAL_BASE_URL} · 한 번에 읽는 양 ${LOCAL_CONTEXT_WINDOW} 토큰`]
       : []),
-    `  쓸 수 있는 사람  ${ALLOWED_USER_IDS.size}명 · 멘션 없이 답할 채널 ${ALLOWED_CHANNEL_IDS.size ? `${ALLOWED_CHANNEL_IDS.size}개` : "없음 (DM과 멘션만)"}`,
+    `  쓸 수 있는 사람  ${ALLOWED_USER_IDS.size}명 · 서버 관리자 ${SERVER_ADMIN_IDS.size}명 · 멘션 없이 답할 채널 ${ALLOWED_CHANNEL_IDS.size ? `${ALLOWED_CHANNEL_IDS.size}개` : "없음 (DM과 멘션만)"}`,
     `  게스트 대화      ${GUEST_CHAT ? `켬 (도구 없는 기본 대화${GUEST_CHANNEL_IDS.size ? `, 채널 ${GUEST_CHANNEL_IDS.size}개` : ""}, 하루 ${GUEST_DAILY_LIMIT || "무제한"}회)` : "끔"}`,
-    `  자동 관리        자동 모더레이션 ${AUTOMOD ? `켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)` : "끔"} · 환영 ${WELCOME_CHANNEL_ID ? "켬" : "끔"} · 자동 역할 ${AUTO_ROLE_IDS.size ? `${AUTO_ROLE_IDS.size}개` : "없음"}`,
+    `  자동 관리        자동 모더레이션 ${AUTOMOD ? `켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 차단 도메인 ${AUTOMOD_BLOCKED_DOMAINS.length}개 · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)` : "끔"} · 환영 ${WELCOME_CHANNEL_ID ? "켬" : "끔"} · 자동 역할 ${AUTO_ROLE_IDS.size ? `${AUTO_ROLE_IDS.size}개` : "없음"}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
     `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)}`,
@@ -4408,6 +4417,7 @@ export async function handleMessage(msg) {
       channel: msg.channel,
       member: msg.member,
       authorId: msg.authorId,
+      allowed: SERVER_ADMIN_IDS.has(String(msg.authorId)),
       audit: (line) => log.info(line),
     });
     if (adminOut !== null) return msg.reply(R(adminOut));
@@ -4995,6 +5005,8 @@ async function start() {
             blockInvites: AUTOMOD_BLOCK_INVITES,
             blockLinks: AUTOMOD_BLOCK_LINKS,
             allowedLinks: AUTOMOD_ALLOWED_LINKS,
+            blockedDomains: AUTOMOD_BLOCKED_DOMAINS,
+            blockIpLinks: AUTOMOD_BLOCK_IP_LINKS,
             spam: autoModSpam,
             spamLabel: `도배 (${AUTOMOD_SPAM_WINDOW_SEC}초 안에 ${AUTOMOD_SPAM_COUNT}개)`,
             timeoutMin: AUTOMOD_TIMEOUT_MIN,

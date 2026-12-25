@@ -64,6 +64,7 @@ for (const k of [...NAMES, "NODE_TEST_CONTEXT"]) delete process.env[k];
 Object.assign(process.env, {
   DISCORD_BOT_TOKEN: "test-token",
   ALLOWED_USER_IDS: "1",
+  SERVER_ADMIN_USER_IDS: "1",
   AGENT_BACKEND: "local",
   LOCAL_BASE_URL: `http://127.0.0.1:${port}/v1`,
   LOCAL_MODEL: "qwen4",
@@ -244,6 +245,7 @@ test("!서버: 정보와 멤버·채널·역할 목록, 서버 밖에서는 안�
   // 관리 명령이 아니면 null
   assert.equal(await handleServerAdmin("!status", ctx), null);
   assert.equal(await handleServerAdmin("안녕", ctx), null);
+  assert.match(await handleServerAdmin("!server", { ...ctx, allowed: false }), /지정된 관리자만/);
 
   // 한국어 명령 정규화
   assert.equal(bot.normalizeCommand("!서버"), "!server");
@@ -427,6 +429,16 @@ test("자동 모더레이션 탐지: 금지어·초대 링크·허용/차단 링
   assert.equal(detectAutoMod("자료 https://evil.example/x", { blockLinks: true, allowedLinks: ["example.com"] })?.kind, "link");
   assert.equal(detectAutoMod("자료 https://docs.example.com/x", { blockLinks: true, allowedLinks: ["example.com"] }), null, "허용 도메인의 하위 도메인");
   assert.equal(detectAutoMod("https://example.org/x", { blockLinks: true, allowedLinks: ["example.com"] })?.kind, "link");
+  const blockedDomains = ["pornhub.com", "bet365.com"];
+  assert.equal(detectAutoMod("https://www.pornhub.com/view", { blockedDomains })?.kind, "blocked-link");
+  assert.equal(detectAutoMod("https://cdn.bet365.com/x", { blockedDomains })?.kind, "blocked-link", "하위 도메인");
+  assert.equal(detectAutoMod("pornhub.com 에서 봤어요", { blockedDomains })?.kind, "blocked-link", "http 없는 도메인");
+  assert.equal(detectAutoMod("https://notpornhub.com/x", { blockedDomains }), null, "비슷한 이름은 통과");
+  assert.equal(detectAutoMod("user@pornhub.com", { blockedDomains }), null, "이메일은 통과");
+  assert.equal(detectAutoMod("https://example.com/x", { blockedDomains }), null);
+  assert.equal(detectAutoMod("http://203.0.113.9/file.exe", { blockIpLinks: true })?.kind, "blocked-link", "IP 주소 링크");
+  assert.equal(detectAutoMod("http://[2001:db8::1]/x", { blockIpLinks: true })?.kind, "blocked-link", "IPv6 주소 링크");
+  assert.equal(detectAutoMod("http://203.0.113.9/file.exe", { blockIpLinks: false }), null);
   assert.equal(detectAutoMod("", { words: ["x"], blockInvites: true }), null);
 
   const spam = new AutoModSpam({ limit: 3, windowMs: 10_000 });

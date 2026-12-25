@@ -240,7 +240,8 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | `!타임아웃 @멤버 10분 사유` | 타임아웃 (`10초`·`10분`·`1시간`·`2일`, 최대 28일) | 멤버 타임아웃 |
 | `!킥 @멤버 사유` · `!밴 @멤버 사유` | 추방·차단 (사유 필수) | 멤버 추방·차단 |
 
-- 명령은 **소유자만** 쓸 수 있고, 명령마다 **디스코드 권한**을 다시 확인합니다. 봇 역할이 대상 역할보다 위에 있어야 하며, 봇에 필요한 권한이 없으면 이유를 알려줍니다.
+- 명령은 **`SERVER_ADMIN_USER_IDS`에 적은 사람만** 쓸 수 있고(비워 두면 `ALLOWED_USER_IDS`), 명령마다 **디스코드 권한**을 다시 확인합니다. `ALLOWED_USER_IDS`에 다른 사람을 추가해도 `SERVER_ADMIN_USER_IDS`에 없으면 서버 관리 명령은 거부됩니다. 봇 역할이 대상 역할보다 위에 있어야 하며, 봇에 필요한 권한이 없으면 이유를 알려줍니다.
+- **자동 모더레이션 규칙(금지어·차단 도메인·타임아웃)은 봇 PC의 `.env` 파일에서만 바꿀 수 있습니다.** 디스코드 명령·게스트 대화·AI 도구로는 바꿀 수 없고, 봇 작업 폴더의 도구도 `.env`와 봇 폴더를 읽거나 고치지 못합니다.
 - 멤버·역할은 **멘션(`@이름`)이나 ID**로 지정해야 합니다. 채널은 `#채널`·멘션·ID로 지정하며, 생략하면 지금 채널입니다.
 - 타임아웃·킥·밴은 **사유가 필수**이고, 모든 관리 작업은 요청자·대상·사유와 함께 `audit.log`에 남습니다.
 - 봇을 초대할 때 `서버 관리` 권한을 주거나, 봇 역할에 `채널 관리`·`역할 관리`·`메시지 관리`·`멤버 추방`·`멤버 차단`·`타임아웃` 권한을 주세요.
@@ -258,6 +259,8 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | `AUTOMOD_WORDS` | (비어 있음) | 쉼표로 구분한 금지어 (대소문자 무시, 부분 일치) |
 | `AUTOMOD_BLOCK_INVITES` | `true` | `discord.gg/...`·`discord.com/invite/...` 초대 링크 차단 |
 | `AUTOMOD_BLOCK_LINKS` | `false` | 허용 도메인(`AUTOMOD_ALLOWED_LINKS`) 밖의 링크 차단 |
+| `AUTOMOD_BLOCKED_DOMAINS` | (비어 있음) | 항상 차단할 위험 도메인 (성인·도박·악성 다운로드 사이트 등, 하위 도메인·http 없는 도메인도 차단) |
+| `AUTOMOD_BLOCK_IP_LINKS` | `false` | `http://1.2.3.4/...`처럼 IP 주소를 직접 가리키는 링크 차단 |
 | `AUTOMOD_SPAM_COUNT` / `AUTOMOD_SPAM_WINDOW_SEC` | `5` / `10` | 같은 사람이 같은 채널에 이 초 안에 이만큼 보내면 도배로 봄 (`0` = 끔) |
 | `AUTOMOD_TIMEOUT_MIN` | `10` | 걸린 멤버를 타임아웃할 분 (`0` = 삭제만) |
 | `AUTOMOD_LOG_CHANNEL_ID` | (비어 있음) | 기록·안내를 보낼 채널. 비우면 걸린 채널에 8초 안내를 보여 줌 |
@@ -307,7 +310,8 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | 멘션 없이 답할 채널 정하기 | `ALLOWED_CHANNEL_IDS` |
 | 역할별 이름 표시 | `PERSONAS=on` (서버에서 봇 역할에 **웹후크 관리** 권한 필요) |
 | 다른 사용자와 기본 대화 | `GUEST_CHAT=true`, `GUEST_CHANNEL_IDS`, `GUEST_DAILY_LIMIT` (`AGENT_BACKEND=local` 전용) |
-| 자동 모더레이션 | `AUTOMOD=true`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCK_LINKS`, `AUTOMOD_SPAM_COUNT`, `AUTOMOD_TIMEOUT_MIN` |
+| 서버 관리자를 나만으로 제한 | `SERVER_ADMIN_USER_IDS=내_사용자_ID` (비우면 `ALLOWED_USER_IDS` 전체) |
+| 자동 모더레이션 | `AUTOMOD=true`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCK_LINKS`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_SPAM_COUNT`, `AUTOMOD_TIMEOUT_MIN` |
 | 자동 환영·자동 역할 | `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` (Server Members Intent 필요) |
 | 명령 버튼 승인 | `APPROVALS=true` ([보안](docs/security.md)) |
 | 코드 잠금(TOTP) | `TOTP_SECRET` ([설정 안내](docs/settings.md)) |
