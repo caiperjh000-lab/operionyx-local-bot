@@ -26,6 +26,7 @@
 - **한국어 명령어**: 디스코드 입력창에 `/`를 치면 한국어 명령어 목록이 설명과 함께 뜹니다.
 - **디스코드 서버 관리**: `!서버`·`!공지`·`!채널잠금`·`!슬로우`·`!역할`·`!타임아웃`·`!킥`·`!밴`으로 서버 정보 조회, 공지, 채널/역할/모더레이션을 관리합니다 (소유자 전용, 감사 로그 기록).
 - **다른 사용자와 기본 대화**: `GUEST_CHAT=true`이면 허용 목록에 없는 서버 멤버도 멘션·DM·`/작업`으로 로컬 모델과 도구 없는 기본 대화를 할 수 있습니다.
+- **자동 서버 관리**: `AUTOMOD=true`이면 초대 링크·금지어·도배를 자동으로 감지해 메시지를 지우고(설정 시) 타임아웃합니다. `WELCOME_CHANNEL_ID`·`AUTO_ROLE_IDS`·`LEAVE_LOG_CHANNEL_ID`로 자동 환영·자동 역할·퇴장 기록도 켤 수 있습니다.
 - **안전장치**: 작업 폴더 밖과 `.env` 같은 비밀 파일은 막혀 있고, 허용한 도구와 승인 규칙 안에서만 실행합니다. 게스트 대화와 서버 관리 권한은 따로 막혀 있습니다.
 - **선택 기능**: 명령을 디스코드 버튼으로 허용·거부하기, 오너·리뷰어·중재자를 각자의 이름으로 보이기, 다른 기기(우분투 등)에 접속해 관리하기.
 
@@ -245,6 +246,38 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 - 봇을 초대할 때 `서버 관리` 권한을 주거나, 봇 역할에 `채널 관리`·`역할 관리`·`메시지 관리`·`멤버 추방`·`멤버 차단`·`타임아웃` 권한을 주세요.
 - `!서버 멤버`는 서버 멤버 인텐트 없이 봇이 캐시한 멤버만 보여 줍니다. 특정 멤버를 대상으로 하는 명령은 멘션이나 ID로 바로 찾습니다.
 
+## 자동 서버 관리
+
+### 자동 모더레이션
+
+`.env`에 `AUTOMOD=true`를 넣으면 서버 채널의 모든 일반 메시지를 살펴보고, 아래에 걸리면 자동으로 처리합니다 (소유자·봇·웹훅·`메시지 관리` 권한이 있는 멤버는 건너뜀).
+
+| 설정 | 기본값 | 하는 일 |
+|---|---|---|
+| `AUTOMOD` | `false` | 자동 모더레이션 켜기/끄기 |
+| `AUTOMOD_WORDS` | (비어 있음) | 쉼표로 구분한 금지어 (대소문자 무시, 부분 일치) |
+| `AUTOMOD_BLOCK_INVITES` | `true` | `discord.gg/...`·`discord.com/invite/...` 초대 링크 차단 |
+| `AUTOMOD_BLOCK_LINKS` | `false` | 허용 도메인(`AUTOMOD_ALLOWED_LINKS`) 밖의 링크 차단 |
+| `AUTOMOD_SPAM_COUNT` / `AUTOMOD_SPAM_WINDOW_SEC` | `5` / `10` | 같은 사람이 같은 채널에 이 초 안에 이만큼 보내면 도배로 봄 (`0` = 끔) |
+| `AUTOMOD_TIMEOUT_MIN` | `10` | 걸린 멤버를 타임아웃할 분 (`0` = 삭제만) |
+| `AUTOMOD_LOG_CHANNEL_ID` | (비어 있음) | 기록·안내를 보낼 채널. 비우면 걸린 채널에 8초 안내를 보여 줌 |
+| `AUTOMOD_NOTICE` | `true` | 채널에 짧은 안내 메시지 보내기 (로그 채널을 정하면 그쪽으로만) |
+
+- 걸린 메시지는 삭제하고, `AUTOMOD_TIMEOUT_MIN`이 1 이상이면 타임아웃합니다. 봇에 **메시지 관리**와 (타임아웃 시) **멤버 타임아웃** 권한이 필요합니다.
+- 모든 자동 조치는 요청자·채널·종류·사유와 함께 `audit.log`에 `자동 모더레이션:` 줄로 남습니다.
+- 규칙 기반이라 빠르고 예측 가능합니다. 애매한 판단은 하지 않으며, 금지어는 직접 `AUTOMOD_WORDS`에 넣어야 동작합니다.
+
+### 자동 환영·자동 역할·퇴장 기록
+
+| 설정 | 하는 일 |
+|---|---|
+| `WELCOME_CHANNEL_ID` | 새 멤버가 들어오면 환영 메시지를 보낼 채널 ID |
+| `WELCOME_MESSAGE` | 환영 문구. `{user}`(멘션), `{name}`, `{server}` 자리를 채워 줌 |
+| `AUTO_ROLE_IDS` | 입장 시 자동으로 줄 역할 ID (쉼표로 여러 개). 봇 역할이 대상 역할보다 위에 있어야 함 |
+| `LEAVE_LOG_CHANNEL_ID` | 멤버가 나갔을 때 기록할 채널 ID |
+
+- 이 기능을 하나라도 켜면 봇이 **Server Members Intent**를 요청합니다. 디스코드 개발자 포털 → Bot → Privileged Gateway Intents에서 **Server Members Intent**를 먼저 켜야 봇이 켜집니다. 모두 비워 두면 요청하지 않습니다.
+
 ## 다른 사용자와 기본 대화 (게스트)
 
 `.env`에 `GUEST_CHAT=true`를 넣으면 `ALLOWED_USER_IDS`에 없는 다른 사용자도 로컬 모델과 **기본적인 대화**를 할 수 있습니다 (`AGENT_BACKEND=local` 전용).
@@ -272,6 +305,8 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | 멘션 없이 답할 채널 정하기 | `ALLOWED_CHANNEL_IDS` |
 | 역할별 이름 표시 | `PERSONAS=on` (서버에서 봇 역할에 **웹후크 관리** 권한 필요) |
 | 다른 사용자와 기본 대화 | `GUEST_CHAT=true`, `GUEST_CHANNEL_IDS`, `GUEST_DAILY_LIMIT` (`AGENT_BACKEND=local` 전용) |
+| 자동 모더레이션 | `AUTOMOD=true`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCK_LINKS`, `AUTOMOD_SPAM_COUNT`, `AUTOMOD_TIMEOUT_MIN` |
+| 자동 환영·자동 역할 | `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` (Server Members Intent 필요) |
 | 명령 버튼 승인 | `APPROVALS=true` ([보안](docs/security.md)) |
 | 코드 잠금(TOTP) | `TOTP_SECRET` ([설정 안내](docs/settings.md)) |
 
@@ -315,6 +350,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 - **허용 사용자(`ALLOWED_USER_IDS`)는 본인 한 명만** 두고, 그 디스코드 계정에 2단계 인증을 켜세요.
 - **게스트 대화(`GUEST_CHAT`)는 도구 없는 대화만 엽니다.** 그래도 로컬 모델 시간을 쓰므로 `GUEST_DAILY_LIMIT`과 `GUEST_CHANNEL_IDS`로 범위를 좁히세요. 게스트가 보낸 이미지 첨부는 처리하지 않습니다.
 - **서버 관리 명령은 소유자 전용이며 디스코드 권한을 다시 확인합니다.** 멤버 대상은 멘션/ID로 지정하고, 타임아웃·킥·밴은 사유가 필수이며 `audit.log`에 기록됩니다. 봇 역할은 관리할 역할보다 위에 두세요.
+- **자동 모더레이션은 규칙 기반입니다.** 소유자와 `메시지 관리` 권한이 있는 멤버는 예외이고, 봇에 필요한 권한이 없으면 삭제·타임아웃 없이 로그만 남습니다. 금지어·도배 기준은 서버 분위기에 맞게 조정하세요.
 - **필요한 도구만 허용하세요.** 로컬 백엔드는 작업 폴더 밖 경로, `.env`, 봇 폴더, 상태 폴더를 보호 경로로 막습니다. `Bash`는 `ALLOWED_TOOLS` 규칙이 있을 때만 동작하며 셸 메타문자(`;`, `|`, `&&` 등)를 쓰는 명령은 허용 규칙 앞에서 거부됩니다.
 - **믿을 수 있는 폴더만 작업 폴더로 쓰세요.** 작업 폴더 안에 `AGENTS.md`·`CLAUDE.md`가 있으면 로컬 모델의 지침에 들어갑니다.
 - 켜져 있는 보호 장치는 디스코드에서 `!보안`으로 볼 수 있습니다. 자세한 내용은 [권한과 보안](docs/security.md)에 있습니다.
@@ -374,7 +410,7 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (557개: 통과 529, 건너뜀 28, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (559개: 통과 531, 건너뜀 28, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
@@ -407,6 +443,8 @@ node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재�
 | 다른 사용자가 봇에게 말을 걸어도 답이 없음 | `.env`의 `GUEST_CHAT=true`인지, 메시지에서 봇을 멘션했거나 DM인지, `GUEST_CHANNEL_IDS`를 쓴다면 채널 ID가 맞는지 확인합니다 |
 | 서버 관리 명령이 권한이 없다고 함 | 명령에 필요한 디스코드 권한이 내 계정과 봇 역할에 있는지, 봇 역할이 대상 역할보다 위인지 확인합니다 |
 | `GUEST_CHAT=on은 AGENT_BACKEND=local...` 오류 | 게스트 대화는 `AGENT_BACKEND=local`에서만 됩니다. `.env`를 고친 뒤 다시 켭니다 |
+| 자동 모더레이션이 아무것도 지우지 않음 | `.env`의 `AUTOMOD=true`인지, 봇에 `메시지 관리`·(타임아웃 시) `멤버 타임아웃` 권한이 있는지, 소유자/관리자 권한 멤버는 예외인지 확인합니다 |
+| 자동 환영·자동 역할을 켰는데 봇이 안 켜짐 | 개발자 포털에서 **Server Members Intent**를 켰는지 확인합니다. 쓰지 않으면 `WELCOME_CHANNEL_ID`·`AUTO_ROLE_IDS`·`LEAVE_LOG_CHANNEL_ID`를 비웁니다 |
 
 ## 문서
 

@@ -91,6 +91,27 @@ src/app.js의 로그인 함수에 입력 검증 추가해줘
 - 봇에 필요한 디스코드 권한이 없거나 봇 역할이 대상 역할보다 아래면 이유를 알려주고 실행하지 않습니다. 봇을 초대할 때 `서버 관리` 권한을 주거나 봇 역할에 필요한 권한을 주세요.
 - `!서버 멤버`는 봇이 캐시한 멤버만 보여 줍니다(서버 멤버 인텐트 없이 동작). 멘션·ID로 대상을 지정하면 캐시에 없어도 찾습니다.
 
+## 자동 서버 관리
+
+`.env`에서 자동 모더레이션과 자동 환영·역할을 켤 수 있습니다. 자동 모더레이션은 규칙 기반이라 빠르고 예측 가능합니다.
+
+```ini
+AUTOMOD=true
+AUTOMOD_WORDS=금지어1,금지어2
+AUTOMOD_BLOCK_INVITES=true
+AUTOMOD_BLOCK_LINKS=false
+AUTOMOD_SPAM_COUNT=5
+AUTOMOD_SPAM_WINDOW_SEC=10
+AUTOMOD_TIMEOUT_MIN=10
+AUTOMOD_LOG_CHANNEL_ID=
+```
+
+- **자동 모더레이션**: 서버 채널의 모든 메시지에서 `AUTOMOD_WORDS`(부분 일치), 디스코드 초대 링크(`AUTOMOD_BLOCK_INVITES`), 허용 도메인 밖 링크(`AUTOMOD_BLOCK_LINKS`+`AUTOMOD_ALLOWED_LINKS`), 같은 사람·채널의 도배(`AUTOMOD_SPAM_COUNT`/`AUTOMOD_SPAM_WINDOW_SEC`)를 찾습니다.
+- 걸리면 메시지를 삭제하고, `AUTOMOD_TIMEOUT_MIN`이 1 이상이면 그 멤버를 타임아웃합니다. `AUTOMOD_LOG_CHANNEL_ID`가 있으면 그 채널에, 없으면 걸린 채널에 8초 동안 안내를 보여 줍니다 (`AUTOMOD_NOTICE=false`면 안내 없이 로그만).
+- 소유자(`ALLOWED_USER_IDS`), 봇·웹훅, `메시지 관리` 권한이 있는 멤버는 건너뜁니다. 봇에 **메시지 관리**와 (타임아웃 시) **멤버 타임아웃** 권한이 필요합니다.
+- 모든 자동 조치는 `audit.log`에 `자동 모더레이션:` 줄로 남습니다.
+- **자동 환영·자동 역할**: `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`(`{user}`·`{name}`·`{server}`), `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID`를 설정합니다. 하나라도 설정하면 디스코드 개발자 포털에서 **Server Members Intent**를 켜야 합니다. 자동 역할은 봇 역할이 대상 역할보다 위에 있어야 합니다.
+
 ## 다른 사용자와 기본 대화 (게스트)
 
 `.env`에 `GUEST_CHAT=true`를 넣으면 `ALLOWED_USER_IDS`에 없는 사용자도 **로컬 모델과 도구 없는 기본 대화**를 할 수 있습니다 (`AGENT_BACKEND=local` 전용).

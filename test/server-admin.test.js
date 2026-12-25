@@ -6,7 +6,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { handleServerAdmin, parseDurationMs, PERM } from "../server-admin.js";
+import { AutoModSpam, detectAutoMod, enforceAutoMod, handleServerAdmin, parseDurationMs, renderWelcome, PERM } from "../server-admin.js";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "op-server-admin-"));
 const ws = path.join(tmp, "ws");
@@ -409,6 +409,157 @@ test("봇 handleMessage: 소유자는 서버 관리 명령을 쓰고, 게스트�
   assert.equal(bot.slashToText("서버관리", opt({ 대상: "u2", 분: 10, 사유: "도배" }), "타임아웃"), "!timeout <@u2> 10분 도배");
   assert.equal(bot.slashToText("서버관리", opt({ 대상: "u2", 사유: "규칙 위반" }), "킥"), "!kick <@u2> 규칙 위반");
   assert.equal(bot.slashToText("서버관리", opt({ 대상: "u2", 사유: "규칙 위반" }), "밴"), "!ban <@u2> 규칙 위반");
+});
+
+// ── 자동 서버 관리 (자동 모더레이션 · 환영 문구) ──────────────
+test("자동 모더레이션 탐지: 금지어·초대 링크·허용/차단 링크와 도배 횟수", () => {
+  assert.equal(detectAutoMod("평범한 인사", { words: ["금지어"], blockInvites: true, blockLinks: true }), null);
+  assert.deepEqual(detectAutoMod("여기 금지어 있습니다", { words: ["금지어"] }), { kind: "word", reason: "금지어 사용" });
+  assert.equal(detectAutoMod("대소문자 ABC", { words: ["abc"] })?.kind, "word");
+  assert.equal(detectAutoMod("같이 해요 https://discord.gg/abc123", { blockInvites: true })?.kind, "invite");
+  assert.equal(detectAutoMod("https://discord.com/invite/xyz", { blockInvites: true })?.kind, "invite");
+  assert.equal(detectAutoMod("자료 https://example.com/a", { blockInvites: true, blockLinks: false }), null);
+  assert.equal(detectAutoMod("자료 https://evil.example/x", { blockLinks: true, allowedLinks: ["example.com"] })?.kind, "link");
+  assert.equal(detectAutoMod("자료 https://docs.example.com/x", { blockLinks: true, allowedLinks: ["example.com"] }), null, "허용 도메인의 하위 도메인");
+  assert.equal(detectAutoMod("https://example.org/x", { blockLinks: true, allowedLinks: ["example.com"] })?.kind, "link");
+  assert.equal(detectAutoMod("", { words: ["x"], blockInvites: true }), null);
+
+  const spam = new AutoModSpam({ limit: 3, windowMs: 10_000 });
+  assert.equal(spam.check("k", 1000), false);
+  assert.equal(spam.check("k", 2000), false);
+  assert.equal(spam.check("k", 3000), true, "3번째에 걸림");
+  spam.reset("k");
+  assert.equal(spam.check("k", 4000), false);
+  assert.equal(spam.check("other", 4000), false);
+  assert.equal(spam.check("other", 20_000), false, "시간 창이 지나면 처음부터");
+  assert.equal(new AutoModSpam({ limit: 0 }).check("k", 1), false, "0이면 끔");
+
+  assert.equal(renderWelcome("환영 {user} / {name} / {server}", { userId: "u2", userName: "민수", guildName: "테스트 서버" }), "환영 <@u2> / 민수 / 테스트 서버");
+  assert.match(renderWelcome("", { userId: "u2", guildName: "서버" }), /<@u2>.*서버/);
+});
+
+test("자동 모더레이션 실행: 메시지 삭제·타임아웃·안내와 권한 있는 멤버 예외", async () => {
+  const makeMessage = ({ content, permissions = 0n, memberId = "u2" }) => {
+    const timeouts = [];
+    const deleted = [];
+    const sent = [];
+    const target = {
+      id: memberId,
+      permissions: permObj(permissions),
+      timeouts,
+      async timeout(ms, reason) {
+        timeouts.push({ ms, reason });
+      },
+    };
+    const channel = {
+      id: "c1",
+      async send(payload) {
+        sent.push(payload);
+        return { delete: async () => void deleted.push("notice-deleted") };
+      },
+    };
+    return {
+      target,
+      timeouts,
+      deleted,
+      sent,
+      message: {
+        guild: { id: "g1", ownerId: "owner1", members: { cache: new Map([[memberId, target]]), fetch: async (id) => (id === memberId ? target : null) } },
+        channelId: "c1",
+        channel,
+        author: { id: memberId },
+        member: target,
+        content,
+        async delete() {
+          deleted.push("message");
+        },
+      },
+    };
+  };
+  const makeCfg = (extra = {}) => {
+    const logs = [];
+    const warns = [];
+    return {
+      logs,
+      warns,
+      cfg: {
+        enabled: true,
+        words: ["금지어"],
+        blockInvites: true,
+        blockLinks: true,
+        allowedLinks: ["example.com"],
+        spam: new AutoModSpam({ limit: 3, windowMs: 10_000 }),
+        timeoutMin: 10,
+        notice: true,
+        noticeMs: 1,
+        log: { info: (m) => logs.push(m), warn: (m) => warns.push(m) },
+        ...extra,
+      },
+    };
+  };
+
+  // 초대 링크: 메시지 삭제 + 10분 타임아웃 + 채널 안내 + 감사 로그
+  {
+    const { message, deleted, timeouts, sent, target } = makeMessage({ content: "같이 가요 https://discord.gg/abc" });
+    const { cfg, logs } = makeCfg();
+    assert.equal(await enforceAutoMod(message, cfg), true);
+    assert.deepEqual(deleted, ["message"]);
+    assert.equal(timeouts.length, 1);
+    assert.equal(timeouts[0].ms, 600_000);
+    assert.match(timeouts[0].reason, /자동 모더레이션: 디스코드 초대 링크/);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].content, /자동 모더레이션: <@u2> 님의 메시지를 삭제했어요 \(디스코드 초대 링크\) · 10분 타임아웃/);
+    assert.deepEqual(sent[0].allowedMentions, { parse: [] });
+    assert.ok(logs.some((l) => l.includes("자동 모더레이션: guild=g1 channel=c1 user=u2 kind=invite")));
+    assert.equal(target.id, "u2");
+  }
+  // 걸리지 않는 메시지: 아무것도 하지 않음
+  {
+    const { message, deleted, sent } = makeMessage({ content: "안녕하세요 https://example.com/doc" });
+    const { cfg } = makeCfg();
+    assert.equal(await enforceAutoMod(message, cfg), false);
+    assert.deepEqual(deleted, []);
+    assert.deepEqual(sent, []);
+  }
+  // '메시지 관리' 권한이 있는 멤버(관리자)는 건너뜀
+  {
+    const { message, deleted, timeouts } = makeMessage({ content: "https://discord.gg/abc", permissions: PERM.MANAGE_MESSAGES });
+    const { cfg } = makeCfg();
+    assert.equal(await enforceAutoMod(message, cfg), false);
+    assert.deepEqual(deleted, []);
+    assert.equal(timeouts.length, 0);
+  }
+  // 로그 채널을 정하면 그곳으로만 보내고, 타임아웃 0이면 삭제만
+  {
+    const { message, deleted, timeouts, sent } = makeMessage({ content: "금지어" });
+    const logged = [];
+    const { cfg } = makeCfg({ timeoutMin: 0, logChannelId: "log-ch", sendLog: async (text) => void logged.push(text) });
+    assert.equal(await enforceAutoMod(message, cfg), true);
+    assert.deepEqual(deleted, ["message"]);
+    assert.equal(timeouts.length, 0);
+    assert.equal(sent.length, 0);
+    assert.equal(logged.length, 1);
+    assert.match(logged[0], /금지어 사용/);
+    assert.doesNotMatch(logged[0], /타임아웃/);
+  }
+  // 도배: 같은 사람·채널에서 짧은 시간에 한도를 넘으면 걸림
+  {
+    const { cfg } = makeCfg({ words: [], blockInvites: false, blockLinks: false });
+    const results = [];
+    for (let i = 0; i < 3; i++) {
+      const { message } = makeMessage({ content: `메시지 ${i}` });
+      results.push(await enforceAutoMod(message, cfg));
+    }
+    assert.deepEqual(results, [false, false, true]);
+  }
+  // 꺼져 있거나 서버 밖이면 동작하지 않음
+  {
+    const { message, deleted } = makeMessage({ content: "https://discord.gg/abc" });
+    const { cfg } = makeCfg({ enabled: false });
+    assert.equal(await enforceAutoMod(message, cfg), false);
+    assert.deepEqual(deleted, []);
+    assert.equal(await enforceAutoMod({ ...message, guild: null }, makeCfg().cfg), false);
+  }
 });
 
 test("게스트 기본 대화: 도구 없이 로컬 모델과 대화하고, 기록을 섞지 않으며, 소유자 명령은 막는다", async () => {

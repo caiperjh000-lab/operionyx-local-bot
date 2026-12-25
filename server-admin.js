@@ -435,6 +435,133 @@ async function handleKickBan(guild, ctx, args, action) {
   return `🚫 ${memberMention(target.id)} 님을 서버에서 차단했어요.\n-# 사유: ${reason}`;
 }
 
+// ── 자동 서버 관리 (자동 모더레이션 · 환영 문구) ──────────────
+/**
+ * 메시지 글에서 자동 모더레이션에 걸리는 것이 있는지 본다.
+ * cfg: { words?: string[], blockInvites?: boolean, blockLinks?: boolean, allowedLinks?: string[] }
+ * 돌려주는 값: { kind, reason } 또는 null
+ */
+export function detectAutoMod(text, cfg = {}) {
+  const content = String(text ?? "");
+  if (!content.trim()) return null;
+  const lower = content.toLowerCase();
+  for (const raw of cfg.words || []) {
+    const w = String(raw ?? "").trim();
+    if (w && lower.includes(w.toLowerCase())) return { kind: "word", reason: "금지어 사용" };
+  }
+  if (cfg.blockInvites) {
+    if (/(?:https?:\/\/)?(?:www\.)?(?:discord\.gg|discord(?:app)?\.com\/invite)\/[^\s]+/i.test(content)) {
+      return { kind: "invite", reason: "디스코드 초대 링크" };
+    }
+  }
+  if (cfg.blockLinks) {
+    const allowed = (cfg.allowedLinks || []).map((x) => String(x ?? "").trim().toLowerCase()).filter(Boolean);
+    for (const raw of content.match(/https?:\/\/[^\s]+/gi) || []) {
+      let host = "";
+      try {
+        host = new URL(raw).hostname.toLowerCase();
+      } catch {
+        host = raw.toLowerCase();
+      }
+      const ok = allowed.some((a) => host === a || host.endsWith(`.${a}`));
+      if (!ok) return { kind: "link", reason: "허용되지 않은 링크" };
+    }
+  }
+  return null;
+}
+
+/** 같은 사람이 같은 채널에 짧은 시간 안에 너무 많이 보냈는지 센다. */
+export class AutoModSpam {
+  constructor({ limit = 5, windowMs = 10_000 } = {}) {
+    this.limit = Math.max(0, Math.floor(Number(limit) || 0));
+    this.windowMs = Math.max(1000, Number(windowMs) || 10_000);
+    this.map = new Map();
+  }
+  /** 이번 메시지를 세고, 한도를 넘었으면 true. */
+  check(key, now = Date.now()) {
+    if (!this.limit) return false;
+    const recent = (this.map.get(key) || []).filter((t) => now - t < this.windowMs);
+    recent.push(now);
+    this.map.set(key, recent);
+    if (this.map.size > 2000) {
+      for (const [k, v] of this.map) if (!v.some((t) => now - t < this.windowMs)) this.map.delete(k);
+    }
+    return recent.length >= this.limit;
+  }
+  reset(key) {
+    this.map.delete(key);
+  }
+}
+
+/** 환영 문구의 {user}, {name}, {server} 자리를 채운다. */
+export function renderWelcome(template, { userId = "", userName = "", guildName = "" } = {}) {
+  const text = String(template ?? "").trim() || "환영해요, {user}님! {server} 서버에 오신 것을 환영합니다.";
+  return text.replaceAll("{user}", userId ? `<@${userId}>` : "새 멤버").replaceAll("{name}", userName || "새 멤버").replaceAll("{server}", guildName || "이");
+}
+
+/**
+ * 자동 모더레이션을 한 메시지에 적용한다. 걸린 것이 없으면 false, 조치했으면 true.
+ * message: 디스코드 메시지 모양({ guild, channel, channelId, author, member, content, delete() })
+ * cfg: { enabled, words, blockInvites, blockLinks, allowedLinks, spam, spamLabel, timeoutMin, notice, noticeMs, logChannelId, sendLog, now, log }
+ */
+export async function enforceAutoMod(message, cfg = {}) {
+  if (!cfg.enabled || !message?.guild || !message?.author) return false;
+  const guild = message.guild;
+  const cached = message.member ?? null;
+  if (cached && hasPermission(cached, PERM.MANAGE_MESSAGES, guild)) return false;
+  const content = String(message.content ?? "");
+  let hit = detectAutoMod(content, cfg);
+  if (!hit && cfg.spam) {
+    const channelId = message.channelId ?? message.channel?.id ?? "";
+    const key = `${guild.id ?? ""}:${channelId}:${message.author.id ?? ""}`;
+    if (cfg.spam.check(key, (cfg.now || Date.now)())) hit = { kind: "spam", reason: cfg.spamLabel || "도배" };
+  }
+  if (!hit) return false;
+  let member = cached;
+  if (!member && typeof guild.members?.fetch === "function") {
+    try {
+      member = await guild.members.fetch(message.author.id);
+    } catch {
+      member = null;
+    }
+  }
+  if (member && hasPermission(member, PERM.MANAGE_MESSAGES, guild)) return false;
+
+  const who = `<@${message.author.id}>`;
+  try {
+    if (typeof message.delete === "function") await message.delete();
+  } catch (e) {
+    cfg.log?.warn?.(`자동 모더레이션: 메시지를 지우지 못했습니다 (channel=${message.channelId ?? message.channel?.id ?? "?"}): ${e?.message || e}`);
+  }
+  let timedOut = false;
+  if (cfg.timeoutMin > 0 && member && typeof member.timeout === "function") {
+    try {
+      await member.timeout(cfg.timeoutMin * 60_000, `자동 모더레이션: ${hit.reason}`);
+      timedOut = true;
+    } catch (e) {
+      cfg.log?.warn?.(`자동 모더레이션: 타임아웃하지 못했습니다 (user=${message.author.id}): ${e?.message || e}`);
+    }
+  }
+  cfg.log?.info?.(
+    `자동 모더레이션: guild=${guild.id ?? "?"} channel=${message.channelId ?? message.channel?.id ?? "?"} user=${message.author.id} kind=${hit.kind} reason=${hit.reason} timeout=${timedOut ? `${cfg.timeoutMin}분` : "없음"}`,
+  );
+  const notice = `🛡️ 자동 모더레이션: ${who} 님의 메시지를 삭제했어요 (${hit.reason})${timedOut ? ` · ${cfg.timeoutMin}분 타임아웃` : ""}`;
+  try {
+    if (cfg.logChannelId && typeof cfg.sendLog === "function") {
+      await cfg.sendLog(notice);
+    } else if (cfg.notice !== false && typeof message.channel?.send === "function") {
+      const sent = await message.channel.send({ content: notice, allowedMentions: { parse: [] } });
+      if (sent && typeof sent.delete === "function") {
+        const t = setTimeout(() => sent.delete().catch(() => {}), cfg.noticeMs ?? 8000);
+        t.unref?.();
+      }
+    }
+  } catch (e) {
+    cfg.log?.warn?.(`자동 모더레이션: 안내를 보내지 못했습니다: ${e?.message || e}`);
+  }
+  return true;
+}
+
 /**
  * 관리 명령을 처리한다. 관리 명령이 아니면 null.
  * ctx: { guild, channel, member, authorId, audit?(line) }

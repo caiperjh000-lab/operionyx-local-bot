@@ -674,6 +674,13 @@
         "test/server-admin.test.js › 봇 handleMessage: 소유자는 서버 관리 명령을 쓰고, 게스트는 기본 대화만 한다",
         "test/server-admin.test.js › 게스트 기본 대화: 도구 없이 로컬 모델과 대화하고, 기록을 섞지 않으며, 소유자 명령은 막는다"
       ]
+    },
+    {
+      "task": "automod",
+      "tests": [
+        "test/server-admin.test.js › 자동 모더레이션 탐지: 금지어·초대 링크·허용/차단 링크와 도배 횟수",
+        "test/server-admin.test.js › 자동 모더레이션 실행: 메시지 삭제·타임아웃·안내와 권한 있는 멤버 예외"
+      ]
     }
   ],
   "reasons": {

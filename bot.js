@@ -69,7 +69,7 @@ import {
   buildLocalSystemPrompt, compileDenyRules, normalizeBaseUrl, resolveLocalModel, resolveTools, runLocalAgent, splitToolSpec,
   SUPPORTED_LOCAL_TOOLS,
 } from "./local-agent.js";
-import { handleServerAdmin } from "./server-admin.js";
+import { AutoModSpam, enforceAutoMod, handleServerAdmin, renderWelcome } from "./server-admin.js";
 
 requireNode(); // Node.js가 너무 오래됐으면 이유를 알려주고 끝낸다
 
@@ -172,6 +172,21 @@ const ALLOWED_CHANNEL_IDS = ids("ALLOWED_CHANNEL_IDS");
 export const GUEST_CHAT = bool("GUEST_CHAT", false);
 export const GUEST_CHANNEL_IDS = ids("GUEST_CHANNEL_IDS");
 const GUEST_DAILY_LIMIT = int("GUEST_DAILY_LIMIT", 30, { min: 0 }); // 0 = 무제한
+// 자동 서버 관리: 자동 모더레이션(초대 링크·금지어·도배)과 자동 환영/역할
+const AUTOMOD = bool("AUTOMOD", false);
+const AUTOMOD_WORDS = str("AUTOMOD_WORDS").split(",").map((x) => x.trim()).filter(Boolean);
+const AUTOMOD_BLOCK_INVITES = bool("AUTOMOD_BLOCK_INVITES", true);
+const AUTOMOD_BLOCK_LINKS = bool("AUTOMOD_BLOCK_LINKS", false);
+const AUTOMOD_ALLOWED_LINKS = str("AUTOMOD_ALLOWED_LINKS").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+const AUTOMOD_SPAM_COUNT = int("AUTOMOD_SPAM_COUNT", 5, { min: 0 });
+const AUTOMOD_SPAM_WINDOW_SEC = int("AUTOMOD_SPAM_WINDOW_SEC", 10, { min: 1, max: 3600 });
+const AUTOMOD_TIMEOUT_MIN = int("AUTOMOD_TIMEOUT_MIN", 10, { min: 0, max: 40320 });
+const AUTOMOD_LOG_CHANNEL_ID = str("AUTOMOD_LOG_CHANNEL_ID");
+const AUTOMOD_NOTICE = bool("AUTOMOD_NOTICE", true);
+const WELCOME_CHANNEL_ID = str("WELCOME_CHANNEL_ID");
+const WELCOME_MESSAGE = str("WELCOME_MESSAGE", "환영해요, {user}님! {server} 서버에 오신 것을 환영합니다.");
+const AUTO_ROLE_IDS = ids("AUTO_ROLE_IDS");
+const LEAVE_LOG_CHANNEL_ID = str("LEAVE_LOG_CHANNEL_ID");
 export const WORKING_DIR = path.resolve(expandHome(str("WORKING_DIR", "~/claude-workspace")));
 const CLAUDE_BIN = str("CLAUDE_BIN", "claude");
 const CLAUDE_EXTRA_ARGS = shellSplit(str("CLAUDE_EXTRA_ARGS"));
@@ -4119,6 +4134,7 @@ export function settingsSummary() {
       : []),
     `  쓸 수 있는 사람  ${ALLOWED_USER_IDS.size}명 · 멘션 없이 답할 채널 ${ALLOWED_CHANNEL_IDS.size ? `${ALLOWED_CHANNEL_IDS.size}개` : "없음 (DM과 멘션만)"}`,
     `  게스트 대화      ${GUEST_CHAT ? `켬 (도구 없는 기본 대화${GUEST_CHANNEL_IDS.size ? `, 채널 ${GUEST_CHANNEL_IDS.size}개` : ""}, 하루 ${GUEST_DAILY_LIMIT || "무제한"}회)` : "끔"}`,
+    `  자동 관리        자동 모더레이션 ${AUTOMOD ? `켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)` : "끔"} · 환영 ${WELCOME_CHANNEL_ID ? "켬" : "끔"} · 자동 역할 ${AUTO_ROLE_IDS.size ? `${AUTO_ROLE_IDS.size}개` : "없음"}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
     `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)}`,
@@ -4158,6 +4174,7 @@ export function securityReport(now = Date.now()) {
       : "✅ 원격 기기 관리: 꺼짐",
     ok(ALLOWED_USER_IDS.size === 1, "허용된 사용자: 1명", `허용된 사용자: ${ALLOWED_USER_IDS.size}명. 그중 한 계정만 도용돼도 봇을 쓸 수 있어요.`),
     ...(GUEST_CHAT ? ["➖ 게스트 대화: 켬 (도구·파일·기억·서버 관리 없음)"] : []),
+    ...(AUTOMOD ? [`✅ 자동 모더레이션: 켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)`] : []),
   ];
   let alerts = null;
   try {
@@ -4647,12 +4664,16 @@ async function start() {
     ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits, ActivityType,
   } = await import("discord.js");
 
+  // 자동 환영·자동 역할·퇴장 기록을 쓸 때만 Server Members Intent를 요청한다
+  // (디스코드 개발자 포털에서 이 인텐트를 켜지 않으면 로그인이 거부되므로, 필요할 때만 켠다).
+  const needsMemberEvents = Boolean(WELCOME_CHANNEL_ID || LEAVE_LOG_CHANNEL_ID || AUTO_ROLE_IDS.size);
   const client = new Client({
     intents: [
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildMessages,
       GatewayIntentBits.MessageContent,
       GatewayIntentBits.DirectMessages,
+      ...(needsMemberEvents ? [GatewayIntentBits.GuildMembers] : []),
     ],
     partials: [Partials.Channel], // DM을 받으려면 필요
     // Claude의 답장에 @everyone 같은 글자가 있어도 실제 멘션이 되지 않게 함
@@ -4662,6 +4683,7 @@ async function start() {
     failIfNotExists: false,
   });
   let closing = false; // 끄는 중 (종료 신호를 받은 뒤)
+  const autoModSpam = new AutoModSpam({ limit: AUTOMOD_SPAM_COUNT, windowMs: AUTOMOD_SPAM_WINDOW_SEC * 1000 });
 
   // 봇 이름 아래에 보이는 글. 일하는 동안에는 '입력하고 있어요'로 바꾼다: 채널의 표시는 봇이 글을 올릴 때마다
   // 잠깐 사라지고 그 채널을 열어 두었을 때만 보이지만, 이 글은 그대로 남는다.
@@ -4964,6 +4986,35 @@ async function start() {
       // 봇과 웹훅이 올린 글은 명령으로 받지 않는다 (역할 이름으로 올린 글 포함)
       if (message.author.bot || message.webhookId) return;
 
+      // 자동 모더레이션: 서버 채널의 모든 일반 메시지를 살펴보고, 걸리면 지우고(설정 시) 타임아웃한다.
+      if (AUTOMOD && message.guild) {
+        try {
+          const acted = await enforceAutoMod(message, {
+            enabled: true,
+            words: AUTOMOD_WORDS,
+            blockInvites: AUTOMOD_BLOCK_INVITES,
+            blockLinks: AUTOMOD_BLOCK_LINKS,
+            allowedLinks: AUTOMOD_ALLOWED_LINKS,
+            spam: autoModSpam,
+            spamLabel: `도배 (${AUTOMOD_SPAM_WINDOW_SEC}초 안에 ${AUTOMOD_SPAM_COUNT}개)`,
+            timeoutMin: AUTOMOD_TIMEOUT_MIN,
+            notice: AUTOMOD_NOTICE,
+            logChannelId: AUTOMOD_LOG_CHANNEL_ID,
+            sendLog: AUTOMOD_LOG_CHANNEL_ID
+              ? async (text) => {
+                  const logCh = await client.channels.fetch(AUTOMOD_LOG_CHANNEL_ID).catch(() => null);
+                  if (!logCh || typeof logCh.send !== "function") throw new Error("자동 모더레이션 기록 채널을 찾을 수 없어요");
+                  await logCh.send({ content: text, allowedMentions: { parse: [] } });
+                }
+              : undefined,
+            log,
+          });
+          if (acted) return;
+        } catch (e) {
+          log.error("자동 모더레이션 처리 중 오류", e);
+        }
+      }
+
       const isDm = message.channel.type === ChannelType.DM;
       const mentioned = message.mentions.users.has(client.user.id);
       const isOwner = ALLOWED_USER_IDS.has(message.author.id);
@@ -5006,6 +5057,59 @@ async function start() {
       log.error("메시지 처리 중 오류", e);
     }
   });
+
+  // 자동 환영·자동 역할·퇴장 기록 (설정한 경우에만 동작, Server Members Intent 필요)
+  if (needsMemberEvents) {
+    client.on(Events.GuildMemberAdd, async (member) => {
+      try {
+        let added = 0;
+        for (const roleId of AUTO_ROLE_IDS) {
+          let role = member.guild?.roles?.cache?.get?.(roleId) ?? null;
+          if (!role && typeof member.guild?.roles?.fetch === "function") role = await member.guild.roles.fetch(roleId).catch(() => null);
+          if (!role) {
+            log.warn(`자동 역할: 역할을 찾을 수 없어요 (${roleId})`);
+            continue;
+          }
+          try {
+            await member.roles.add(role, "자동 역할");
+            added += 1;
+          } catch (e) {
+            log.warn(`자동 역할을 주지 못했어요 (${roleId}): ${e?.message || e}`);
+          }
+        }
+        if (WELCOME_CHANNEL_ID) {
+          const ch = await client.channels.fetch(WELCOME_CHANNEL_ID).catch(() => null);
+          if (ch && typeof ch.send === "function") {
+            const text = renderWelcome(WELCOME_MESSAGE, {
+              userId: member.id,
+              userName: member.user?.username || member.displayName || "",
+              guildName: member.guild?.name || "",
+            });
+            await ch.send({ content: text.slice(0, 1900), allowedMentions: { parse: [], users: [member.id] } });
+          } else {
+            log.warn("환영 채널을 찾을 수 없어요 (WELCOME_CHANNEL_ID)");
+          }
+        }
+        log.info(`자동 환영/역할: user=${member.id} guild=${member.guild?.id ?? "?"} roles=${added}`);
+      } catch (e) {
+        log.error("자동 환영/역할 처리 중 오류", e);
+      }
+    });
+    if (LEAVE_LOG_CHANNEL_ID) {
+      client.on(Events.GuildMemberRemove, async (member) => {
+        try {
+          const ch = await client.channels.fetch(LEAVE_LOG_CHANNEL_ID).catch(() => null);
+          if (ch && typeof ch.send === "function") {
+            const name = member.user?.username || member.user?.tag || member.id;
+            await ch.send({ content: `👋 <@${member.id}> 님(${name})이 서버를 떠났어요.`, allowedMentions: { parse: [] } });
+          }
+          log.info(`멤버 퇴장: user=${member.id} guild=${member.guild?.id ?? "?"}`);
+        } catch (e) {
+          log.error("멤버 퇴장 기록 중 오류", e);
+        }
+      });
+    }
+  }
 
   /** 상태 카드의 [중단] 버튼: 누른 채널에서 하던 작업을 멈춘다 (!중단과 같다). */
   const onStopButton = async (it) => {
@@ -5212,7 +5316,7 @@ export function startHint(e) {
     return "디스코드가 봇 토큰을 거부했습니다. 개발자 포털(Bot → Reset Token)에서 토큰을 새로 받아, 봇 폴더에서 npm run setup 으로 다시 넣으세요.";
   }
   if (/DisallowedIntents|disallowed intents|\b4014\b/i.test(text)) {
-    return "Message Content Intent가 꺼져 있습니다. 개발자 포털 → Bot → Privileged Gateway Intents에서 Message Content Intent를 켠 뒤 다시 켜세요.";
+    return "Message Content Intent가 꺼져 있습니다. 개발자 포털 → Bot → Privileged Gateway Intents에서 Message Content Intent를 켠 뒤 다시 켜세요. 자동 환영·자동 역할(WELCOME_CHANNEL_ID·AUTO_ROLE_IDS·LEAVE_LOG_CHANNEL_ID)을 켰다면 Server Members Intent도 함께 켜세요.";
   }
   return "";
 }
