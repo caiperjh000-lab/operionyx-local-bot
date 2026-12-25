@@ -209,6 +209,8 @@ export const ITEMS = [
   ["자동 관리", "AUTOMOD", "자동 모더레이션: 초대 링크·금지어·도배 메시지를 지우고 타임아웃 (봇에 메시지 관리·타임아웃 권한 필요)"],
   ["자동 관리", "AUTOMOD_WORDS", "자동으로 막을 금지어 (쉼표로 구분, 대소문자 무시)"],
   ["자동 관리", "AUTOMOD_TIMEOUT_MIN", "자동 모더레이션에 걸린 멤버를 타임아웃할 분 (0 = 삭제만)"],
+  ["자동 관리", "AUTOMOD_WORD_STRIKES", "금지어를 몇 번 쓰면 타임아웃할지 (기본 3, 1 = 처음부터, 0 = 삭제만)"],
+  ["자동 관리", "AUTOMOD_WORD_WINDOW_MIN", "금지어 횟수를 세는 시간 범위(분). 지나면 횟수 초기화"],
   ["자동 관리", "AUTOMOD_BLOCKED_DOMAINS", "항상 차단할 위험 도메인 (쉼표, 하위 도메인·http 없는 도메인도 차단)"],
   ["자동 관리", "AUTOMOD_BLOCK_IP_LINKS", "IP 주소를 직접 가리키는 링크 차단 (악성 다운로드·피싱 위험)"],
   ["자동 관리", "WELCOME_CHANNEL_ID", "새 멤버 환영 메시지를 보낼 채널 ID (Server Members Intent 필요)"],

@@ -69,7 +69,7 @@ import {
   buildLocalSystemPrompt, compileDenyRules, normalizeBaseUrl, resolveLocalModel, resolveTools, runLocalAgent, splitToolSpec,
   SUPPORTED_LOCAL_TOOLS,
 } from "./local-agent.js";
-import { AutoModSpam, enforceAutoMod, handleServerAdmin, renderWelcome } from "./server-admin.js";
+import { AutoModSpam, AutoModStrikes, enforceAutoMod, handleServerAdmin, renderWelcome } from "./server-admin.js";
 
 requireNode(); // Node.js가 너무 오래됐으면 이유를 알려주고 끝낸다
 
@@ -187,6 +187,9 @@ const AUTOMOD_BLOCK_IP_LINKS = bool("AUTOMOD_BLOCK_IP_LINKS", false);
 const AUTOMOD_SPAM_COUNT = int("AUTOMOD_SPAM_COUNT", 5, { min: 0 });
 const AUTOMOD_SPAM_WINDOW_SEC = int("AUTOMOD_SPAM_WINDOW_SEC", 10, { min: 1, max: 3600 });
 const AUTOMOD_TIMEOUT_MIN = int("AUTOMOD_TIMEOUT_MIN", 10, { min: 0, max: 40320 });
+// 금지어는 이 시간(분) 안에 이 횟수만큼 쓰면 타임아웃한다 (1 = 처음부터, 0 = 삭제만).
+const AUTOMOD_WORD_STRIKES = int("AUTOMOD_WORD_STRIKES", 3, { min: 0, max: 20 });
+const AUTOMOD_WORD_WINDOW_MIN = int("AUTOMOD_WORD_WINDOW_MIN", 10, { min: 1, max: 1440 });
 const AUTOMOD_LOG_CHANNEL_ID = str("AUTOMOD_LOG_CHANNEL_ID");
 const AUTOMOD_NOTICE = bool("AUTOMOD_NOTICE", true);
 const WELCOME_CHANNEL_ID = str("WELCOME_CHANNEL_ID");
@@ -4143,7 +4146,7 @@ export function settingsSummary() {
       : []),
     `  쓸 수 있는 사람  ${ALLOWED_USER_IDS.size}명 · 서버 관리자 ${SERVER_ADMIN_IDS.size}명 · 멘션 없이 답할 채널 ${ALLOWED_CHANNEL_IDS.size ? `${ALLOWED_CHANNEL_IDS.size}개` : "없음 (DM과 멘션만)"}`,
     `  게스트 대화      ${GUEST_CHAT ? `켬 (도구 없는 기본 대화${GUEST_CHANNEL_IDS.size ? `, 채널 ${GUEST_CHANNEL_IDS.size}개` : ""}, 하루 ${GUEST_DAILY_LIMIT || "무제한"}회)` : "끔"}`,
-    `  자동 관리        자동 모더레이션 ${AUTOMOD ? `켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 차단 도메인 ${AUTOMOD_BLOCKED_DOMAINS.length}개 · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)` : "끔"} · 환영 ${WELCOME_CHANNEL_ID ? "켬" : "끔"} · 자동 역할 ${AUTO_ROLE_IDS.size ? `${AUTO_ROLE_IDS.size}개` : "없음"}`,
+    `  자동 관리        자동 모더레이션 ${AUTOMOD ? `켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 차단 도메인 ${AUTOMOD_BLOCKED_DOMAINS.length}개 · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 금지어 ${AUTOMOD_WORD_STRIKES || "타임아웃 없음"}회/${AUTOMOD_WORD_WINDOW_MIN}분 · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)` : "끔"} · 환영 ${WELCOME_CHANNEL_ID ? "켬" : "끔"} · 자동 역할 ${AUTO_ROLE_IDS.size ? `${AUTO_ROLE_IDS.size}개` : "없음"}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
     `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)}`,
@@ -4694,6 +4697,7 @@ async function start() {
   });
   let closing = false; // 끄는 중 (종료 신호를 받은 뒤)
   const autoModSpam = new AutoModSpam({ limit: AUTOMOD_SPAM_COUNT, windowMs: AUTOMOD_SPAM_WINDOW_SEC * 1000 });
+  const autoModWordStrikes = new AutoModStrikes({ max: AUTOMOD_WORD_STRIKES, windowMs: AUTOMOD_WORD_WINDOW_MIN * 60_000 });
 
   // 봇 이름 아래에 보이는 글. 일하는 동안에는 '입력하고 있어요'로 바꾼다: 채널의 표시는 봇이 글을 올릴 때마다
   // 잠깐 사라지고 그 채널을 열어 두었을 때만 보이지만, 이 글은 그대로 남는다.
@@ -5012,6 +5016,9 @@ async function start() {
             spam: autoModSpam,
             spamLabel: `도배 (${AUTOMOD_SPAM_WINDOW_SEC}초 안에 ${AUTOMOD_SPAM_COUNT}개)`,
             timeoutMin: AUTOMOD_TIMEOUT_MIN,
+            wordStrikes: AUTOMOD_WORD_STRIKES > 0 ? autoModWordStrikes : null,
+            wordStrikeLimit: AUTOMOD_WORD_STRIKES,
+            wordWindowLabel: `${AUTOMOD_WORD_WINDOW_MIN}분 안에`,
             notice: AUTOMOD_NOTICE,
             logChannelId: AUTOMOD_LOG_CHANNEL_ID,
             sendLog: AUTOMOD_LOG_CHANNEL_ID

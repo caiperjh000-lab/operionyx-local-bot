@@ -6,7 +6,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { AutoModSpam, detectAutoMod, enforceAutoMod, handleServerAdmin, parseDurationMs, renderWelcome, PERM } from "../server-admin.js";
+import { AutoModSpam, AutoModStrikes, detectAutoMod, enforceAutoMod, handleServerAdmin, parseDurationMs, renderWelcome, PERM } from "../server-admin.js";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "op-server-admin-"));
 const ws = path.join(tmp, "ws");
@@ -591,6 +591,48 @@ test("자동 모더레이션 실행: 메시지 삭제·타임아웃·안내와 �
       results.push(await enforceAutoMod(message, cfg));
     }
     assert.deepEqual(results, [false, false, true]);
+  }
+  // 금지어 누적: 1~2회는 삭제+경고만, 3회째에 10분 타임아웃, 타임아웃 뒤 횟수 초기화
+  {
+    const tracker = new AutoModStrikes({ max: 3, windowMs: 600_000 });
+    const { cfg } = makeCfg({
+      words: ["금지어"],
+      blockInvites: false,
+      blockLinks: false,
+      spam: null,
+      wordStrikes: tracker,
+      wordStrikeLimit: 3,
+      wordWindowLabel: "10분 안에",
+    });
+    const r1 = makeMessage({ content: "금지어 1" });
+    assert.equal(await enforceAutoMod(r1.message, cfg), true);
+    assert.deepEqual(r1.deleted, ["message"]);
+    assert.equal(r1.timeouts.length, 0, "1회는 타임아웃 없음");
+    assert.match(r1.sent[0].content, /경고 1\/3 \(10분 안에 3회면 10분 타임아웃\)/);
+
+    const r2 = makeMessage({ content: "금지어 2" });
+    assert.equal(await enforceAutoMod(r2.message, cfg), true);
+    assert.equal(r2.timeouts.length, 0, "2회도 타임아웃 없음");
+    assert.match(r2.sent[0].content, /경고 2\/3/);
+
+    const r3 = makeMessage({ content: "금지어 3" });
+    assert.equal(await enforceAutoMod(r3.message, cfg), true);
+    assert.equal(r3.timeouts.length, 1, "3회째 타임아웃");
+    assert.equal(r3.timeouts[0].ms, 600_000);
+    assert.match(r3.sent[0].content, /10분 타임아웃 \(금지어 3회 누적\)/);
+
+    const r4 = makeMessage({ content: "금지어 4" });
+    assert.equal(await enforceAutoMod(r4.message, cfg), true);
+    assert.equal(r4.timeouts.length, 0, "타임아웃 뒤 횟수 초기화");
+    assert.match(r4.sent[0].content, /경고 1\/3/);
+  }
+  // 금지어 타임아웃 횟수 0 = 금지어는 삭제만
+  {
+    const { cfg } = makeCfg({ words: ["금지어"], blockInvites: false, blockLinks: false, spam: null, wordStrikes: null, wordStrikeLimit: 0 });
+    const { message, deleted, timeouts } = makeMessage({ content: "금지어" });
+    assert.equal(await enforceAutoMod(message, cfg), true);
+    assert.deepEqual(deleted, ["message"]);
+    assert.equal(timeouts.length, 0);
   }
   // 꺼져 있거나 서버 밖이면 동작하지 않음
   {

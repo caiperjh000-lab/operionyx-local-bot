@@ -263,10 +263,13 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | `AUTOMOD_BLOCK_IP_LINKS` | `false` | `http://1.2.3.4/...`처럼 IP 주소를 직접 가리키는 링크 차단 |
 | `AUTOMOD_SPAM_COUNT` / `AUTOMOD_SPAM_WINDOW_SEC` | `5` / `10` | 같은 사람이 같은 채널에 이 초 안에 이만큼 보내면 도배로 봄 (`0` = 끔) |
 | `AUTOMOD_TIMEOUT_MIN` | `10` | 걸린 멤버를 타임아웃할 분 (`0` = 삭제만) |
+| `AUTOMOD_WORD_STRIKES` | `3` | 금지어를 이 횟수만큼 쓰면 타임아웃 (`1` = 처음부터 타임아웃, `0` = 금지어는 삭제만) |
+| `AUTOMOD_WORD_WINDOW_MIN` | `10` | 금지어 횟수를 세는 시간 범위(분). 지나면 횟수 초기화 |
 | `AUTOMOD_LOG_CHANNEL_ID` | (비어 있음) | 기록·안내를 보낼 채널. 비우면 걸린 채널에 8초 안내를 보여 줌 |
 | `AUTOMOD_NOTICE` | `true` | 채널에 짧은 안내 메시지 보내기 (로그 채널을 정하면 그쪽으로만) |
 
-- 걸린 메시지는 삭제하고, `AUTOMOD_TIMEOUT_MIN`이 1 이상이면 타임아웃합니다. 봇에 **메시지 관리**와 (타임아웃 시) **멤버 타임아웃** 권한이 필요합니다.
+- 걸린 메시지는 삭제합니다. **금지어는 `AUTOMOD_WORD_WINDOW_MIN`분 안에 `AUTOMOD_WORD_STRIKES`회(기본 3회) 누적되면** `AUTOMOD_TIMEOUT_MIN`분 타임아웃하고 횟수를 초기화합니다. 1~2회는 삭제와 경고만 합니다. 초대 링크·차단 도메인·IP 링크·도배는 횟수와 상관없이 바로 타임아웃합니다. (`AUTOMOD_WORD_STRIKES=1`이면 금지어도 처음부터 타임아웃, `0`이면 금지어는 삭제만)
+- 금지어 횟수는 메모리에만 세므로 봇을 다시 켜면 초기화됩니다. 봇에 **메시지 관리**와 (타임아웃 시) **멤버 타임아웃** 권한이 필요합니다.
 - 모든 자동 조치는 요청자·채널·종류·사유와 함께 `audit.log`에 `자동 모더레이션:` 줄로 남습니다.
 - 규칙 기반이라 빠르고 예측 가능합니다. 애매한 판단은 하지 않으며, 금지어는 직접 `AUTOMOD_WORDS`에 넣어야 동작합니다.
 - 띄어쓰기·점·밑줄·기호를 섞거나 숫자로 바꿔 쓴 변형(`시 발`, `f.u.c.k`, `f*ck`, `b1tch` 등)은 정규화해서 검사합니다.
@@ -311,7 +314,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | 역할별 이름 표시 | `PERSONAS=on` (서버에서 봇 역할에 **웹후크 관리** 권한 필요) |
 | 다른 사용자와 기본 대화 | `GUEST_CHAT=true`, `GUEST_CHANNEL_IDS`, `GUEST_DAILY_LIMIT` (`AGENT_BACKEND=local` 전용) |
 | 서버 관리자를 나만으로 제한 | `SERVER_ADMIN_USER_IDS=내_사용자_ID` (비우면 `ALLOWED_USER_IDS` 전체) |
-| 자동 모더레이션 | `AUTOMOD=true`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCK_LINKS`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_SPAM_COUNT`, `AUTOMOD_TIMEOUT_MIN` |
+| 자동 모더레이션 | `AUTOMOD=true`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCK_LINKS`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_SPAM_COUNT`, `AUTOMOD_TIMEOUT_MIN`, `AUTOMOD_WORD_STRIKES`, `AUTOMOD_WORD_WINDOW_MIN` |
 | 자동 환영·자동 역할 | `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` (Server Members Intent 필요) |
 | 명령 버튼 승인 | `APPROVALS=true` ([보안](docs/security.md)) |
 | 코드 잠금(TOTP) | `TOTP_SECRET` ([설정 안내](docs/settings.md)) |

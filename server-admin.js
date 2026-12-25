@@ -552,6 +552,33 @@ export class AutoModSpam {
   }
 }
 
+/** 금지어를 몇 번 썼는지 센다. 정해진 횟수에 이르면 timeout=true를 돌려주고 횟수를 비운다. */
+export class AutoModStrikes {
+  constructor({ max = 3, windowMs = 10 * 60_000 } = {}) {
+    this.max = Math.max(0, Math.floor(Number(max) || 0));
+    this.windowMs = Math.max(1000, Number(windowMs) || 10 * 60_000);
+    this.map = new Map();
+  }
+  /** 이번 위반을 세고 { count, timeout }을 돌려준다. max=0이면 세지 않고 timeout=false. */
+  hit(key, now = Date.now()) {
+    if (!this.max) return { count: 0, timeout: false };
+    const recent = (this.map.get(key) || []).filter((t) => now - t < this.windowMs);
+    recent.push(now);
+    if (recent.length >= this.max) {
+      this.map.delete(key);
+      return { count: recent.length, timeout: true };
+    }
+    this.map.set(key, recent);
+    if (this.map.size > 5000) {
+      for (const [k, v] of this.map) if (!v.some((t) => now - t < this.windowMs)) this.map.delete(k);
+    }
+    return { count: recent.length, timeout: false };
+  }
+  reset(key) {
+    this.map.delete(key);
+  }
+}
+
 /** 환영 문구의 {user}, {name}, {server} 자리를 채운다. */
 export function renderWelcome(template, { userId = "", userName = "", guildName = "" } = {}) {
   const text = String(template ?? "").trim() || "환영해요, {user}님! {server} 서버에 오신 것을 환영합니다.";
@@ -591,6 +618,22 @@ export async function enforceAutoMod(message, cfg = {}) {
   }
   if (member && exemptStaff && hasPermission(member, PERM.MANAGE_MESSAGES, guild)) return false;
 
+  // 금지어는 몇 번 누적되면 타임아웃할지 정한다. 다른 위반(초대 링크·차단 도메인·도배)은 바로 타임아웃한다.
+  let shouldTimeout = true;
+  let strikes = 0;
+  let strikeLimit = 0;
+  if (hit.kind === "word") {
+    strikeLimit = Math.max(0, Math.floor(Number(cfg.wordStrikeLimit ?? (cfg.wordStrikes ? cfg.wordStrikes.max : 1)) || 0));
+    if (strikeLimit === 0) {
+      shouldTimeout = false; // 0 = 금지어는 삭제만
+    } else if (cfg.wordStrikes) {
+      const key = `${guild.id ?? ""}:${message.author.id ?? ""}`;
+      const st = cfg.wordStrikes.hit(key, (cfg.now || Date.now)());
+      strikes = st.count;
+      shouldTimeout = st.timeout;
+    }
+  }
+
   const who = `<@${message.author.id}>`;
   try {
     if (typeof message.delete === "function") await message.delete();
@@ -599,7 +642,7 @@ export async function enforceAutoMod(message, cfg = {}) {
   }
   let timedOut = false;
   let timeoutFailed = false;
-  if (cfg.timeoutMin > 0 && member && typeof member.timeout === "function") {
+  if (shouldTimeout && cfg.timeoutMin > 0 && member && typeof member.timeout === "function") {
     try {
       await member.timeout(cfg.timeoutMin * 60_000, `자동 모더레이션: ${hit.reason}`);
       timedOut = true;
@@ -609,14 +652,18 @@ export async function enforceAutoMod(message, cfg = {}) {
     }
   }
   cfg.log?.info?.(
-    `자동 모더레이션: guild=${guild.id ?? "?"} channel=${message.channelId ?? message.channel?.id ?? "?"} user=${message.author.id} kind=${hit.kind} reason=${hit.reason} timeout=${timedOut ? `${cfg.timeoutMin}분` : "없음"}`,
+    `자동 모더레이션: guild=${guild.id ?? "?"} channel=${message.channelId ?? message.channel?.id ?? "?"} user=${message.author.id} kind=${hit.kind} reason=${hit.reason} strikes=${strikes}/${strikeLimit || "-"} timeout=${timedOut ? `${cfg.timeoutMin}분` : "없음"}`,
   );
   const timeoutNote = timedOut
-    ? ` · ${cfg.timeoutMin}분 타임아웃`
+    ? ` · ${cfg.timeoutMin}분 타임아웃${strikes > 1 ? ` (금지어 ${strikes}회 누적)` : ""}`
     : timeoutFailed
       ? " · 타임아웃은 적용되지 않았어요(서버 소유자이거나 봇 역할이 낮음)"
       : "";
-  const notice = `🛡️ 자동 모더레이션: ${who} 님의 메시지를 삭제했어요 (${hit.reason})${timeoutNote}`;
+  const strikeNote =
+    hit.kind === "word" && strikeLimit > 0 && !shouldTimeout
+      ? ` · 경고 ${strikes}/${strikeLimit}${cfg.timeoutMin > 0 ? ` (${(cfg.wordWindowLabel || "같은 시간 안에")} ${strikeLimit}회면 ${cfg.timeoutMin}분 타임아웃)` : ""}`
+      : "";
+  const notice = `🛡️ 자동 모더레이션: ${who} 님의 메시지를 삭제했어요 (${hit.reason})${timeoutNote}${strikeNote}`;
   try {
     if (cfg.logChannelId && typeof cfg.sendLog === "function") {
       await cfg.sendLog(notice);
