@@ -416,6 +416,11 @@ test("자동 모더레이션 탐지: 금지어·초대 링크·허용/차단 링
   assert.equal(detectAutoMod("평범한 인사", { words: ["금지어"], blockInvites: true, blockLinks: true }), null);
   assert.deepEqual(detectAutoMod("여기 금지어 있습니다", { words: ["금지어"] }), { kind: "word", reason: "금지어 사용" });
   assert.equal(detectAutoMod("대소문자 ABC", { words: ["abc"] })?.kind, "word");
+  assert.equal(detectAutoMod("시 발", { words: ["시발"] })?.kind, "word", "띄어쓰기 변형");
+  assert.equal(detectAutoMod("f.u.c.k", { words: ["fuck"] })?.kind, "word", "기호를 섞은 변형");
+  assert.equal(detectAutoMod("b1tch", { words: ["bitch"] })?.kind, "word", "숫자 바꿔치기");
+  assert.equal(detectAutoMod("f*ck", { words: ["fck"] })?.kind, "word");
+  assert.equal(detectAutoMod("회사 발표 자료", { words: ["시발"] }), null, "평범한 글은 걸리지 않음");
   assert.equal(detectAutoMod("같이 해요 https://discord.gg/abc123", { blockInvites: true })?.kind, "invite");
   assert.equal(detectAutoMod("https://discord.com/invite/xyz", { blockInvites: true })?.kind, "invite");
   assert.equal(detectAutoMod("자료 https://example.com/a", { blockInvites: true, blockLinks: false }), null);

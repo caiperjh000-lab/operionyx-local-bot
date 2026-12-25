@@ -441,13 +441,31 @@ async function handleKickBan(guild, ctx, args, action) {
  * cfg: { words?: string[], blockInvites?: boolean, blockLinks?: boolean, allowedLinks?: string[] }
  * 돌려주는 값: { kind, reason } 또는 null
  */
+function autoModCompact(s) {
+  // 띄어쓰기·점·밑줄·기호를 지우고 흔한 숫자/기호 바꿔치기(leet)를 되돌려 '시 발', 'f.u.c.k' 같은 변형도 잡는다.
+  return String(s ?? "")
+    .toLowerCase()
+    .normalize("NFKC")
+    .replace(/[\s\u200b-\u200d\ufeff._\-*~^]+/g, "")
+    .replace(/[@4]/g, "a")
+    .replace(/[1!|]/g, "i")
+    .replace(/3/g, "e")
+    .replace(/0/g, "o")
+    .replace(/[5$]/g, "s")
+    .replace(/7/g, "t");
+}
+
 export function detectAutoMod(text, cfg = {}) {
   const content = String(text ?? "");
   if (!content.trim()) return null;
   const lower = content.toLowerCase();
+  const compact = autoModCompact(content);
   for (const raw of cfg.words || []) {
     const w = String(raw ?? "").trim();
-    if (w && lower.includes(w.toLowerCase())) return { kind: "word", reason: "금지어 사용" };
+    if (!w) continue;
+    if (lower.includes(w.toLowerCase())) return { kind: "word", reason: "금지어 사용" };
+    const wc = autoModCompact(w);
+    if (wc.length >= 2 && compact.includes(wc)) return { kind: "word", reason: "금지어 사용" };
   }
   if (cfg.blockInvites) {
     if (/(?:https?:\/\/)?(?:www\.)?(?:discord\.gg|discord(?:app)?\.com\/invite)\/[^\s]+/i.test(content)) {

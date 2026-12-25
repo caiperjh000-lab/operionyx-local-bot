@@ -107,6 +107,7 @@ AUTOMOD_LOG_CHANNEL_ID=
 ```
 
 - **자동 모더레이션**: 서버 채널의 모든 메시지에서 `AUTOMOD_WORDS`(부분 일치), 디스코드 초대 링크(`AUTOMOD_BLOCK_INVITES`), 허용 도메인 밖 링크(`AUTOMOD_BLOCK_LINKS`+`AUTOMOD_ALLOWED_LINKS`), 같은 사람·채널의 도배(`AUTOMOD_SPAM_COUNT`/`AUTOMOD_SPAM_WINDOW_SEC`)를 찾습니다.
+- 금지어는 대소문자를 가리지 않고, 띄어쓰기·점·밑줄·기호(`시 발`, `f.u.c.k`, `f*ck`)와 흔한 숫자 바꿔치기(`b1tch`)를 정규화한 뒤 비교합니다. 부분 일치이므로 평범한 단어에 들어가는 짧은 금지어는 피해서 넣는 것이 좋습니다.
 - 걸리면 메시지를 삭제하고, `AUTOMOD_TIMEOUT_MIN`이 1 이상이면 그 멤버를 타임아웃합니다. `AUTOMOD_LOG_CHANNEL_ID`가 있으면 그 채널에, 없으면 걸린 채널에 8초 동안 안내를 보여 줍니다 (`AUTOMOD_NOTICE=false`면 안내 없이 로그만).
 - 소유자(`ALLOWED_USER_IDS`), 봇·웹훅, `메시지 관리` 권한이 있는 멤버는 건너뜁니다. 봇에 **메시지 관리**와 (타임아웃 시) **멤버 타임아웃** 권한이 필요합니다.
 - 모든 자동 조치는 `audit.log`에 `자동 모더레이션:` 줄로 남습니다.
