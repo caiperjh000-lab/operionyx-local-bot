@@ -11,9 +11,10 @@ export const VOICE_DEFAULT_STT_MODEL = "Xenova/whisper-small";
 export const VOICE_DEFAULT_TTS_VOICE = "Microsoft Heami Desktop";
 export const VOICE_SILENCE_MS = 900;
 export const VOICE_MAX_UTTERANCE_MS = 30_000;
-export const VOICE_VAD_RMS = 260;
+export const VOICE_VAD_RMS = 500;
 export const VOICE_END_SILENCE_MS = 800;
-export const VOICE_MIN_SPEECH_MS = 100;
+export const VOICE_MIN_SPEECH_MS = 150;
+export const VOICE_MIN_PEAK_RMS = 800;
 export const VOICE_BARGE_MIN_MS = 400;
 export const VOICE_BARGE_RMS = 900;
 export const VOICE_SAMPLE_RATE = 48_000;
@@ -184,9 +185,24 @@ export function createWhisperTranscriber({ model = VOICE_DEFAULT_STT_MODEL, cach
       const pipe = await getPipe();
       const output = await pipe(audioFloat32, { language, task: "transcribe", chunk_length_s: 30, stride_length_s: 5, max_new_tokens: 96 });
       const text = typeof output === "string" ? output : output?.text;
-      return String(text ?? "").replace(/\s+/g, " ").trim();
+      const cleaned = String(text ?? "").replace(/\s+/g, " ").trim();
+      return isLikelyHallucination(cleaned) ? "" : cleaned;
     },
   };
+}
+
+// Whisper가 무음·잡음에서 자주 지어내는 방송/자막 문구는 실제 발화로 보지 않는다.
+const HALLUCINATION_PATTERNS = [
+  /^(?:MBC|KBS|SBS|EBS|JTBC|YTN|MBN|TV조선|채널A)\s*(?:뉴스|스포츠)/i,
+  /자막\s*(?:제공|제작|번역|편집)/,
+  /구독과\s*좋아요|좋아요와\s*구독|시청해\s*주셔서\s*감사/,
+  /^(?:Thank you for watching|Thanks for watching|Subtitles?\s*(?:by|provided)|Amara\.org)/i,
+  /^\[?(?:음악|박수|웃음|웅성거림)\]?$/,
+];
+export function isLikelyHallucination(text) {
+  const s = String(text ?? "").trim();
+  if (!s) return false;
+  return HALLUCINATION_PATTERNS.some((re) => re.test(s));
 }
 
 const WINDOWS_TTS_SCRIPT = [
@@ -444,6 +460,7 @@ export async function startVoiceBot({
   client, channelId, transcriber, brain, tts, isAllowedUser, allowedUserIds = [], log = () => {},
   silenceMs = VOICE_SILENCE_MS, maxUtteranceMs = VOICE_MAX_UTTERANCE_MS,
   vadRms = VOICE_VAD_RMS, endSilenceMs = VOICE_END_SILENCE_MS, minSpeechMs = VOICE_MIN_SPEECH_MS,
+  minPeakRms = VOICE_MIN_PEAK_RMS,
 }) {
   if (!client || !channelId) throw new Error("음성 채널 설정이 비어 있습니다.");
   const [{ AudioPlayerStatus, EndBehaviorType, StreamType, VoiceConnectionStatus, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel }, prismModule] = await Promise.all([
@@ -495,7 +512,7 @@ export async function startVoiceBot({
       // 봇이 말하는 동안 들어오는 소리(특히 스피커 울림)는 사용자 발화로 처리하지 않는다.
       for (const entry of listeners.values()) entry.resetCapture?.();
     } else if (newState.status === AudioPlayerStatus.Idle) {
-      ignoreUntil = Date.now() + 450;
+      ignoreUntil = Date.now() + 1000;
       for (const entry of listeners.values()) entry.resetCapture?.();
     }
     if (newState.status === AudioPlayerStatus.Playing || newState.status === AudioPlayerStatus.Idle || newState.status === AudioPlayerStatus.AutoPaused) {
@@ -608,7 +625,8 @@ export async function startVoiceBot({
       const speechMs = (speechBytes / bytesPerSec) * 1000;
       const avgLoud = loudCount ? Math.round(loudSum / loudCount) : 0;
       const peak = Math.round(peakRms);
-      if (speechMs >= minSpeechMs) {
+      // 말한 구간이 너무 짧거나 음량이 작으면 잡음·울림으로 보고 Whisper에 보내지 않는다.
+      if (speechMs >= minSpeechMs && peak >= minPeakRms) {
         const padBefore = Math.round(bytesPerSec * 0.15);
         const padAfter = Math.round(bytesPerSec * 0.25);
         const pcm = all.subarray(Math.max(0, firstLoud - padBefore), Math.min(all.length, lastLoud + padAfter));
@@ -619,7 +637,7 @@ export async function startVoiceBot({
           log("warn", `음성 처리 오류: ${e?.message || e}`);
         }
       } else {
-        log("info", `음성 수신 오디오가 너무 짧음 (${all.length} bytes, 말한 구간 ${Math.round(speechMs)}ms, 최대 음량 ${peak})`);
+        log("info", `음성 수신 오디오가 너무 짧거나 작음 (말한 구간 ${Math.round(speechMs)}ms, 최대 음량 ${peak})`);
       }
       chunks = [];
       totalBytes = 0;
