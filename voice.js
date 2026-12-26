@@ -11,9 +11,9 @@ export const VOICE_DEFAULT_STT_MODEL = "Xenova/whisper-small";
 export const VOICE_DEFAULT_TTS_VOICE = "Microsoft Heami Desktop";
 export const VOICE_SILENCE_MS = 900;
 export const VOICE_MAX_UTTERANCE_MS = 30_000;
-export const VOICE_VAD_RMS = 450;
+export const VOICE_VAD_RMS = 260;
 export const VOICE_END_SILENCE_MS = 800;
-export const VOICE_MIN_SPEECH_MS = 250;
+export const VOICE_MIN_SPEECH_MS = 100;
 export const VOICE_SAMPLE_RATE = 48_000;
 export const VOICE_FALLBACK_TEXT = "죄송해요. 지금은 답변을 만들지 못했어요.";
 export const VOICE_SYSTEM_PROMPT =
@@ -526,7 +526,7 @@ export async function startVoiceBot({
   const active = new Map();
   const maxBytes = Math.floor((48_000 * 2 * 2 * maxUtteranceMs) / 1000);
   const bytesPerSec = 48_000 * 4; // 48kHz 스테레오 16-bit = 초당 192,000 bytes
-  let noiseFloor = 300; // 조용한 구간의 음량을 조금씩 익혀 배경 소음보다 큰 소리만 말로 본다
+  let noiseFloor = 180; // 조용한 구간의 음량을 조금씩 익혀 배경 소음보다 큰 소리만 말로 본다
   const onSpeakingStart = (rawUserId) => {
     const userId = String(rawUserId);
     if (!userId || (client.user?.id && userId === String(client.user.id))) return;
@@ -577,7 +577,7 @@ export async function startVoiceBot({
           log("warn", `음성 처리 오류: ${e?.message || e}`);
         }
       } else {
-        log("info", `음성 수신 오디오가 너무 짧음 (${all.length} bytes, 말한 구간 ${Math.round(speechMs)}ms)`);
+        log("info", `음성 수신 오디오가 너무 짧음 (${all.length} bytes, 말한 구간 ${Math.round(speechMs)}ms, 최대 음량 ${Math.round(peakRms)})`);
       }
     };
     active.set(userId, { stream, finish });
@@ -601,7 +601,7 @@ export async function startVoiceBot({
         sumSq += v * v;
       }
       const rms = samples ? Math.sqrt(sumSq / samples) : 0;
-      const threshold = Math.max(vadRms, noiseFloor * 1.7);
+      const threshold = Math.max(vadRms, noiseFloor * 1.5);
       if (rms >= threshold) {
         if (firstLoud < 0) {
           firstLoud = start;
