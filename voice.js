@@ -97,17 +97,19 @@ function resampleChannel(pcm, channels, channel, srcRate, dstRate) {
 }
 
 /** WAV(PCM 16-bit)를 Discord 재생용 48kHz 스테레오 16-bit PCM으로 바꾼다. TTS 앞뒤 무음은 기본으로 자른다. */
-export function wavToDiscordRawPcm(wavBuffer, { trimSilence = true } = {}) {
+export function wavToDiscordRawPcm(wavBuffer, { trimSilence = true, gain = 1 } = {}) {
   const wav = parseWav(wavBuffer);
   let pcm = wav.pcm;
   if (trimSilence) pcm = trimPcmSilence(pcm, wav.channels, wav.sampleRate);
   if (!pcm.length) return Buffer.alloc(0);
   const left = resampleChannel(pcm, wav.channels, 0, wav.sampleRate, VOICE_SAMPLE_RATE);
   const right = wav.channels === 2 ? resampleChannel(pcm, wav.channels, 1, wav.sampleRate, VOICE_SAMPLE_RATE) : left;
+  const g = Number.isFinite(gain) && gain > 0 ? gain : 1;
+  const amp = (v) => Math.max(-32768, Math.min(32767, Math.round(v * g)));
   const out = Buffer.alloc(left.length * 4);
   for (let i = 0; i < left.length; i++) {
-    out.writeInt16LE(left[i], i * 4);
-    out.writeInt16LE(right[i], i * 4 + 2);
+    out.writeInt16LE(amp(left[i]), i * 4);
+    out.writeInt16LE(amp(right[i]), i * 4 + 2);
   }
   return out;
 }
@@ -255,7 +257,8 @@ export function createWindowsTts({ voice = VOICE_DEFAULT_TTS_VOICE, rate = 0, po
             else done(reject, new Error(`음성 합성 실패: ${stderr.replace(/\s+/g, " ").trim().slice(0, 160) || `exit ${code}`}`));
           });
         });
-        const raw = wavToDiscordRawPcm(fs.readFileSync(wavPath), { trimSilence: true });
+        // Windows TTS 음량이 작게 들릴 수 있어 조금 키운다 (1.8배, 클리핑 방지)
+        const raw = wavToDiscordRawPcm(fs.readFileSync(wavPath), { trimSilence: true, gain: 1.8 });
         if (!raw.length) throw new Error("음성 합성 결과가 비어 있습니다.");
         return raw;
       } finally {
@@ -401,8 +404,10 @@ export function createVoiceSession({
         }
         if (token !== epoch) return;
         log("info", `음성 답변 재생 (${(audio.length / (48000 * 4)).toFixed(1)}초)`);
+        const playStart = Date.now();
         try {
           await play(audio);
+          log("info", `음성 답변 재생 완료 (${((Date.now() - playStart) / 1000).toFixed(1)}초)`);
         } catch (e) {
           warn("음성 재생 실패", e);
         }
@@ -481,6 +486,11 @@ export async function startVoiceBot({
     }
   };
   player.on(AudioPlayerStatus.Idle, finishPlay);
+  player.on("stateChange", (_oldState, newState) => {
+    if (newState.status === AudioPlayerStatus.Playing || newState.status === AudioPlayerStatus.Idle || newState.status === AudioPlayerStatus.AutoPaused) {
+      log("info", `음성 재생 상태: ${newState.status}`);
+    }
+  });
   player.on("error", (e) => {
     log("warn", `음성 재생 오류: ${e?.message || e}`);
     finishPlay();
