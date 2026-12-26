@@ -6,7 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { emptyLearning, handleLearningCommand, saveLearning, searchKnowledge, formatKnowledgeContext } from "../learning.js";
 import {
-  canonicalSource, createAutoWebLearner, formatWebLearnResult, inferRecency, learnFromWeb, parseWebLearnArgs, planAutoWebLearning,
+  MAX_AUTO_TOPICS, MAX_WEB_TOPICS, addWebTopic, canonicalSource, createAutoWebLearner, createBackgroundWebLearner, formatLearningActivity,
+  formatWebLearnResult, formatWebTopics, inferRecency, learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, planAutoWebLearning,
+  recordLearningActivity,
 } from "../web-learning.js";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "op-web-learning-"));
@@ -334,4 +336,308 @@ test("!learn web 명령: 옵션을 전달하고 결과를 저장하며 실패를
     webLearn: async () => ({ ok: true, added: 1, updated: 0 }),
   });
   assert.match(out, /실시간 웹 학습 완료: 새로 1개 · 갱신 0개/);
+});
+
+test("관심 주제: 옵션 해석·추가/갱신·자동/수동 한도와 목록·활동 기록", () => {
+  assert.deepEqual(parseWebTopicArgs("1시간 최신 환율"), { topic: "최신 환율", publicFlag: null, everyMin: 60, recency: "month" });
+  assert.deepEqual(parseWebTopicArgs("공개 30분 AI 뉴스"), { topic: "AI 뉴스", publicFlag: true, everyMin: 30, recency: "month" });
+  assert.deepEqual(parseWebTopicArgs("비공개 매일 조선시대"), { topic: "조선시대", publicFlag: false, everyMin: 1440, recency: "" });
+  assert.deepEqual(parseWebTopicArgs("매시간 주식"), { topic: "주식", publicFlag: null, everyMin: 60, recency: "" });
+  assert.deepEqual(parseWebTopicArgs("7일 우주"), { topic: "우주", publicFlag: null, everyMin: 10080, recency: "" });
+  assert.deepEqual(parseWebTopicArgs("환율"), { topic: "환율", publicFlag: null, everyMin: 360, recency: "month" });
+  assert.match(parseWebTopicArgs("10분 우주").error, /15분~7일/);
+  assert.match(parseWebTopicArgs("8일 우주").error, /15분~7일/);
+
+  const state = emptyLearning();
+  const N1 = "2026-12-26T00:00:00.000Z";
+  let res = addWebTopic(state, "최신 환율", { everyMin: 60, publicFlag: true, recency: "month", auto: false, by: "1", now: N1 });
+  assert.equal(res.ok, true);
+  assert.equal(res.added, true);
+  assert.equal(state.topics.length, 1);
+  assert.deepEqual(
+    { topic: state.topics[0].topic, recency: state.topics[0].recency, public: state.topics[0].public, everyMin: state.topics[0].everyMin, auto: state.topics[0].auto, lastRun: state.topics[0].lastRun },
+    { topic: "최신 환율", recency: "month", public: true, everyMin: 60, auto: false, lastRun: "" },
+  );
+  // 같은 주제를 직접 다시 추가하면 설정을 바꾸고, 자동 학습이 같은 주제를 만나면 직접 설정(간격·자동 여부)은 유지한다
+  res = addWebTopic(state, " 최신  환율 ", { everyMin: 120, publicFlag: false, recency: "day", auto: false, by: "1" });
+  assert.equal(res.added, false);
+  assert.equal(state.topics.length, 1);
+  assert.equal(state.topics[0].everyMin, 120);
+  assert.equal(state.topics[0].public, false);
+  assert.equal(state.topics[0].recency, "day");
+  res = addWebTopic(state, "최신 환율", { recency: "month", publicFlag: null, auto: true, by: "auto", now: N1, lastRun: "2026-12-26T01:00:00.000Z" });
+  assert.equal(res.added, false);
+  assert.equal(state.topics[0].auto, false);
+  assert.equal(state.topics[0].everyMin, 120);
+  assert.equal(state.topics[0].public, false, "공개 범위를 명시하지 않으면 유지");
+  assert.equal(state.topics[0].lastRun, "2026-12-26T01:00:00.000Z");
+  assert.equal(state.topics[0].recency, "month");
+
+  // 자동 주제는 기본 12시간마다, 최대 8개까지만 (가장 오래된 자동 주제부터 교체)
+  const autoState = emptyLearning();
+  res = addWebTopic(autoState, "자동 주제 0", { auto: true, by: "auto", now: N1, lastRun: "2026-12-26T00:00:00.000Z" });
+  assert.equal(res.topic.everyMin, 720);
+  assert.equal(res.topic.auto, true);
+  for (let i = 1; i <= MAX_AUTO_TOPICS + 2; i++) {
+    res = addWebTopic(autoState, `자동 주제 ${i}`, { auto: true, by: "auto", now: N1, lastRun: `2026-12-26T${String(i).padStart(2, "0")}:00:00.000Z` });
+    assert.equal(res.ok, true);
+  }
+  assert.equal(autoState.topics.filter((t) => t.auto).length, MAX_AUTO_TOPICS);
+  assert.ok(!autoState.topics.some((t) => t.topic === "자동 주제 0"), "가장 오래된 자동 주제는 밀려남");
+  assert.ok(autoState.topics.some((t) => t.topic === `자동 주제 ${MAX_AUTO_TOPICS + 2}`));
+  // 직접 추가한 주제가 가득 차면 더 이상 추가하지 않는다
+  const full = emptyLearning();
+  for (let i = 0; i < MAX_WEB_TOPICS; i++) assert.equal(addWebTopic(full, `직접 주제 ${i}`, { auto: false, by: "1" }).ok, true);
+  res = addWebTopic(full, "하나 더", { auto: false, by: "1" });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /최대 30개/);
+  assert.equal(addWebTopic(full, "자동 주제", { auto: true }).ok, false, "직접 주제로 가득 차면 자동 주제도 못 넣음");
+  assert.equal(addWebTopic(full, "a").ok, false);
+
+  // 목록 표시: 간격·공개 범위·자동·마지막 학습·오류
+  const shown = emptyLearning();
+  addWebTopic(shown, "최신 환율", { everyMin: 60, publicFlag: true, auto: false, now: N1, lastRun: "2026-12-26T02:30:00.000Z" });
+  const t2 = addWebTopic(shown, "AI 뉴스", { auto: true, publicFlag: null, now: N1, lastRun: "2026-12-26T03:00:00.000Z" }).topic;
+  t2.lastCount = 3;
+  t2.lastError = "검색 시간 초과";
+  const list1 = formatWebTopics(emptyLearning());
+  assert.match(list1, /아직 관심 주제가 없어요/);
+  const list2 = formatWebTopics(shown);
+  assert.match(list2, /관심 주제 \(2개 \/ 최대 30\)/);
+  assert.match(list2, /최신 환율.*1시간마다.*공개.*12-26 02:30/);
+  assert.match(list2, /AI 뉴스.*12시간마다.*자동.*3개.*검색 시간 초과/);
+
+  // 활동 기록은 최근 40건만 남고, 목록은 최신이 위로 온다
+  const act = emptyLearning();
+  recordLearningActivity(act, { at: N1, event: "web", topic: "", added: 1 });
+  assert.equal(act.activity.length, 0, "주제 없는 기록은 버림");
+  for (let i = 0; i < 45; i++) {
+    recordLearningActivity(act, { at: `2026-12-26T00:${String(i % 60).padStart(2, "0")}:00.000Z`, event: i % 3 === 0 ? "topic" : i % 3 === 1 ? "question" : "web", topic: `기록 ${i}`, added: 1, updated: 2, ok: i !== 44, note: i === 44 ? "검색 실패" : "TestSearch" });
+  }
+  assert.equal(act.activity.length, 40);
+  assert.equal(act.activity.at(-1).topic, "기록 44");
+  assert.match(formatLearningActivity(emptyLearning()), /아직 기록된 학습 활동이 없어요/);
+  const actList = formatLearningActivity(act, { max: 3 });
+  assert.match(actList, /최근 학습 활동 \(40건\)/);
+  assert.match(actList, /기록 44.*실패: 검색 실패/);
+  assert.match(actList, /기록 43.*새로 1 · 갱신 2/);
+});
+
+test("!learn topic·activity 명령: 관심 주제 추가와 즉시 학습, 목록·삭제·활동 보기", async () => {
+  const state = emptyLearning();
+  let saved = 0;
+  let captured = null;
+  const webResult = {
+    ok: true, query: "최신 환율", provider: "TestSearch", recency: "month", recencyApplied: true, added: 1, updated: 0,
+    entries: [{ title: "환율 기사", source: "https://news.example.com/fx", kind: "web", chars: 120, updated: false, public: true }],
+    public: true, failedPages: 0,
+  };
+  const ctx = {
+    allowed: true,
+    authorId: "1",
+    state,
+    save: () => { saved += 1; saveLearning(path.join(tmp, "learning-topic.json"), state); },
+    redact: (s) => String(s),
+    parseWebTopic: parseWebTopicArgs,
+    addTopic: (topic, opts) => addWebTopic(state, topic, opts),
+    formatTopics: () => formatWebTopics(state),
+    formatActivity: () => formatLearningActivity(state),
+    formatWebLearn: formatWebLearnResult,
+    webLearn: async (topic, opts) => { captured = { topic, ...opts }; return webResult; },
+  };
+  let out = await handleLearningCommand("!learn topic", ctx);
+  assert.match(out, /아직 관심 주제가 없어요/);
+  out = await handleLearningCommand("!learn topic add 공개 1시간 최신 환율", ctx);
+  assert.deepEqual(captured, { topic: "최신 환율", recency: "month", publicFlag: true });
+  assert.match(out, /관심 주제로 등록했어요/);
+  assert.match(out, /1시간마다 · 공개/);
+  assert.match(out, /실시간 웹 학습 완료/);
+  assert.equal(saved, 1);
+  assert.equal(state.topics.length, 1);
+  assert.equal(state.topics[0].auto, false);
+  assert.equal(state.topics[0].everyMin, 60);
+  assert.equal(state.topics[0].public, true);
+
+  out = await handleLearningCommand("!learn topic", ctx);
+  assert.match(out, /관심 주제 \(1개/);
+  assert.match(out, /최신 환율/);
+  assert.match(out, /1시간마다/);
+
+  out = await handleLearningCommand("!learn topic add 10분 우주", ctx);
+  assert.match(out, /15분~7일/);
+  out = await handleLearningCommand("!learn topic add", ctx);
+  assert.match(out, /쓰는 법/);
+
+  // 바로 학습이 실패해도 관심 주제는 등록되고 다음 배경 학습에 다시 시도한다
+  const failCtx = { ...ctx, webLearn: async () => ({ ok: false, error: "검색 엔진 오류" }) };
+  out = await handleLearningCommand("!learn topic add 2시간 우주", failCtx);
+  assert.match(out, /관심 주제로 등록했어요/);
+  assert.match(out, /지금 바로 학습은 실패했어요: 검색 엔진 오류/);
+  assert.equal(state.topics.length, 2);
+
+  out = await handleLearningCommand("!learn activity", ctx);
+  assert.match(out, /아직 기록된 학습 활동이 없어요/);
+  recordLearningActivity(state, { at: NOW, event: "topic", topic: "최신 환율", added: 2, updated: 1, ok: true, note: "TestSearch" });
+  out = await handleLearningCommand("!learn activity", ctx);
+  assert.match(out, /최근 학습 활동 \(1건\)/);
+  assert.match(out, /주제 · \*\*최신 환율\*\* — 새로 2 · 갱신 1/);
+
+  out = await handleLearningCommand("!learn topic 삭제 1", ctx);
+  assert.match(out, /관심 주제에서 뺐어요: 최신 환율/);
+  assert.equal(state.topics.length, 1);
+  assert.equal(state.topics[0].topic, "우주");
+  out = await handleLearningCommand("!learn topic 삭제 5", ctx);
+  assert.match(out, /해당 번호가 없어요/);
+  out = await handleLearningCommand("!learn topic 뭔가", ctx);
+  assert.match(out, /쓰는 법/);
+
+  // 관심 주제 기능을 쓸 수 없는 ctx
+  out = await handleLearningCommand("!learn topic add 우주", { ...ctx, addTopic: undefined });
+  assert.match(out, /관심 주제 기능을 쓸 수 없어요/);
+  out = await handleLearningCommand("!learn activity", { ...ctx, formatActivity: undefined });
+  assert.match(out, /표시할 수 없어요/);
+  out = await handleLearningCommand("!learn topic", { ...ctx, formatTopics: undefined });
+  assert.match(out, /표시할 수 없어요/);
+});
+
+test("배경 학습기: 관심 주제와 복습 질문을 주기적으로 처리하고 결과·실패를 기록한다", async () => {
+  let now = new Date("2026-12-26T03:00:00.000Z");
+  const state = emptyLearning();
+  addWebTopic(state, "수동 주제", { everyMin: 60, publicFlag: true, recency: "day", auto: false, by: "1", now: "2026-12-26T00:00:00.000Z" });
+  const notDue = addWebTopic(state, "아직 안 된 주제", { everyMin: 1440, auto: false, by: "1", now: "2026-12-26T00:00:00.000Z", lastRun: "2026-12-26T02:30:00.000Z" }).topic;
+  addWebTopic(state, "자동 주제", { auto: true, by: "auto", now: "2026-12-26T00:00:00.000Z", lastRun: "2026-12-25T00:00:00.000Z" });
+  state.questions.push({ text: "광개토대왕은 언제 즉위했어?", count: 1, tries: 0, firstAt: "2026-12-25T00:00:00.000Z", lastAt: "2026-12-25T00:00:00.000Z", lastTryAt: "" });
+  state.questions.push({ text: "방금 실패한 질문은 뭐야?", count: 1, tries: 1, firstAt: "2026-12-25T00:00:00.000Z", lastAt: "2026-12-25T00:00:00.000Z", lastTryAt: "2026-12-26T02:50:00.000Z" });
+
+  const calls = [];
+  let saves = 0;
+  const logs = [];
+  const results = {
+    "수동 주제": { ok: true, added: 1, updated: 2, provider: "TestSearch" },
+    "광개토대왕은 언제 즉위했어?": { ok: true, added: 2, updated: 0, provider: "TestSearch" },
+    "자동 주제": { ok: false, error: "검색 시간 초과" },
+  };
+  const learner = createBackgroundWebLearner({
+    learn: async (st, query, opts) => { calls.push({ query, ...opts }); return results[query] || { ok: false, error: "예상 밖 질문" }; },
+    save: () => { saves += 1; saveLearning(path.join(tmp, "learning-bg.json"), st); },
+    log: (level, msg) => { logs.push([level, msg]); },
+    now: () => now,
+    batchSize: 2,
+  });
+
+  // 1회차: 우선순위(직접 주제 → 복습 질문 → 자동 주제)대로 2개만 처리
+  let r = await learner.runCycle(state);
+  assert.equal(r.skipped, false);
+  assert.deepEqual(r.processed.map((p) => [p.kind, p.topic, p.ok]), [["topic", "수동 주제", true], ["question", "광개토대왕은 언제 즉위했어?", true]]);
+  assert.deepEqual(calls.map((c) => c.query), ["수동 주제", "광개토대왕은 언제 즉위했어?"]);
+  assert.equal(calls[0].by, "background");
+  assert.equal(calls[0].publicFlag, true);
+  assert.equal(calls[0].recency, "day");
+  assert.equal(calls[1].recency, "", "질문은 시간 표현이 없으면 신선도 필터 없이");
+  assert.equal(saves, 1);
+  const manual = state.topics.find((t) => t.topic === "수동 주제");
+  assert.equal(manual.lastRun, now.toISOString());
+  assert.equal(manual.lastCount, 3);
+  assert.equal(manual.lastError, "");
+  assert.ok(!state.questions.some((q) => q.text === "광개토대왕은 언제 즉위했어?"), "질문을 해결하면 복습 후보에서 뺌");
+  assert.ok(state.questions.some((q) => q.text === "방금 실패한 질문은 뭐야?"), "최근 시도한 질문은 아직 건너뜀");
+  const fromQ = state.topics.find((t) => t.topic === "광개토대왕은 언제 즉위했어?");
+  assert.ok(fromQ && fromQ.auto === true && fromQ.lastRun === now.toISOString(), "해결한 질문은 자동 관심 주제로 등록");
+  assert.equal(state.topics.find((t) => t.topic === "자동 주제").lastRun, "2026-12-25T00:00:00.000Z", "1회차에는 아직 처리 전");
+  assert.equal(notDue.lastRun, "2026-12-26T02:30:00.000Z");
+  assert.equal(state.activity.length, 2);
+  assert.equal(state.activity[0].event, "topic");
+  assert.equal(state.activity[0].added, 1);
+  assert.equal(state.activity[0].updated, 2);
+  assert.equal(state.activity[1].event, "question");
+  assert.match(state.activity[1].note, /복습 후보 질문을 웹에서 배움/);
+  assert.ok(logs.some(([level, msg]) => level === "info" && /배경 학습\(주제\): "수동 주제"/.test(msg)));
+  assert.ok(logs.some(([level, msg]) => level === "info" && /배경 학습\(질문 해결\)/.test(msg)));
+
+  // 2회차: 최근 시도한 질문은 건너뛰고, 기한이 된 자동 주제가 실패해도 기록을 남긴다
+  r = await learner.runCycle(state);
+  assert.deepEqual(r.processed.map((p) => [p.kind, p.topic, p.ok]), [["topic", "자동 주제", false]]);
+  const auto = state.topics.find((t) => t.topic === "자동 주제");
+  assert.equal(auto.lastRun, now.toISOString());
+  assert.equal(auto.lastCount, 0);
+  assert.equal(auto.lastError, "검색 시간 초과");
+  assert.equal(saves, 2);
+  assert.equal(state.activity.at(-1).ok, false);
+  assert.equal(state.activity.at(-1).event, "topic");
+  assert.match(state.activity.at(-1).note, /검색 시간 초과/);
+  assert.ok(logs.some(([level, msg]) => level === "warn" && /배경 학습 실패\(주제\): "자동 주제"/.test(msg)));
+
+  // 3회차: 할 일이 없으면 아무것도 하지 않고 저장도 안 함
+  r = await learner.runCycle(state);
+  assert.deepEqual(r.processed, []);
+  assert.equal(saves, 2);
+
+  // 실패한 복습 질문은 30분 동안 건너뛰고, 30분 뒤 다시 시도해 성공하면 뺀다
+  const qState = emptyLearning();
+  qState.questions.push({ text: "실패하는 질문은 뭐야?", count: 2, tries: 0, firstAt: "2026-12-25T00:00:00.000Z", lastAt: "2026-12-25T00:00:00.000Z", lastTryAt: "" });
+  let qCalls = 0;
+  let qNow = new Date("2026-12-26T05:00:00.000Z");
+  const qLearner = createBackgroundWebLearner({
+    learn: async () => { qCalls += 1; return qCalls === 1 ? { ok: false, error: "검색 결과 없음" } : { ok: true, added: 1, updated: 0, provider: "Test" }; },
+    save: () => {},
+    log: () => {},
+    now: () => qNow,
+    batchSize: 2,
+  });
+  r = await qLearner.runCycle(qState);
+  assert.equal(r.processed[0].ok, false);
+  assert.equal(qState.questions.length, 1);
+  assert.equal(qState.questions[0].tries, 1);
+  assert.equal(qState.questions[0].lastTryAt, qNow.toISOString());
+  assert.equal(qState.activity.length, 0, "실패한 질문은 활동 기록을 어지럽히지 않음");
+  r = await qLearner.runCycle(qState);
+  assert.deepEqual(r.processed, [], "30분 안에는 다시 시도하지 않음");
+  assert.equal(qCalls, 1);
+  qNow = new Date("2026-12-26T05:31:00.000Z");
+  r = await qLearner.runCycle(qState);
+  assert.equal(r.processed[0].ok, true);
+  assert.equal(qCalls, 2);
+  assert.equal(qState.questions.length, 0);
+  assert.equal(qState.topics.length, 1);
+  assert.equal(qState.topics[0].auto, true);
+  assert.equal(qState.activity.length, 1);
+  assert.equal(qState.activity[0].event, "question");
+
+  // 진행 중이면 두 번째 호출은 건너뛰고, 저장 실패는 경고만 남긴다
+  const cState = emptyLearning();
+  addWebTopic(cState, "느린 주제", { auto: false, now: "2026-12-26T00:00:00.000Z" });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const cLogs = [];
+  const slow = createBackgroundWebLearner({
+    learn: async () => { await gate; return { ok: true, added: 0, updated: 1, provider: "Test" }; },
+    save: () => { throw new Error("디스크 가득"); },
+    log: (level, msg) => { cLogs.push([level, msg]); },
+    now: () => new Date("2026-12-26T06:00:00.000Z"),
+    batchSize: 2,
+  });
+  const first = slow.runCycle(cState);
+  const second = await slow.runCycle(cState);
+  assert.equal(second.skipped, true);
+  assert.deepEqual(second.processed, []);
+  release();
+  const done = await first;
+  assert.equal(done.processed[0].ok, true);
+  assert.ok(cLogs.some(([level, msg]) => level === "warn" && /저장하지 못했어요: 디스크 가득/.test(msg)));
+
+  // 학습 함수가 예외를 던져도 주제는 실패로 기록하고 다음 항목을 계속한다
+  const eState = emptyLearning();
+  addWebTopic(eState, "예외 주제", { everyMin: 15, auto: false, now: "2026-12-26T00:00:00.000Z" });
+  const eLogs = [];
+  const throwing = createBackgroundWebLearner({
+    learn: async () => { throw new Error("연결 끊김"); },
+    save: () => {},
+    log: (level, msg) => { eLogs.push([level, msg]); },
+    now: () => new Date("2026-12-26T07:00:00.000Z"),
+  });
+  r = await throwing.runCycle(eState);
+  assert.equal(r.processed[0].ok, false);
+  assert.match(eState.topics[0].lastError, /연결 끊김/);
+  assert.ok(eLogs.some(([level, msg]) => level === "warn" && /연결 끊김/.test(msg)));
+  assert.deepEqual((await throwing.runCycle(emptyLearning())).processed, []);
 });

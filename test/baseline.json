@@ -702,6 +702,14 @@
         "test/web-learning.test.js › 자동 웹 학습기: 쿨다운·동시 실행 방지·저장 실패·검색 실패를 처리한다",
         "test/web-learning.test.js › !learn web 명령: 옵션을 전달하고 결과를 저장하며 실패를 알린다"
       ]
+    },
+    {
+      "task": "background-learning",
+      "tests": [
+        "test/web-learning.test.js › 관심 주제: 옵션 해석·추가/갱신·자동/수동 한도와 목록·활동 기록",
+        "test/web-learning.test.js › !learn topic·activity 명령: 관심 주제 추가와 즉시 학습, 목록·삭제·활동 보기",
+        "test/web-learning.test.js › 배경 학습기: 관심 주제와 복습 질문을 주기적으로 처리하고 결과·실패를 기록한다"
+      ]
     }
   ],
   "reasons": {

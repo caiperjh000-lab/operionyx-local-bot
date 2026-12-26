@@ -197,6 +197,7 @@ export function formatWebLearnResult(r) {
     `• 새로 ${r.added}개 · 갱신 ${r.updated}개 · ${pubText} · ${inline(r.provider || "web", 40)}${rec}${r.recency && r.recencyApplied === false ? " (검색 엔진 최신순 필터 미지원)" : ""}`,
   ];
   if (r.failedPages) lines.push(`• 페이지 읽기 실패 ${r.failedPages}개는 검색 요약으로 저장했어요.`);
+  if (r.topic) lines.push(`• 관심 주제 ${r.topic.added ? "자동 등록" : "갱신"}: **${inline(r.topic.topic, 80)}** (${formatEveryMin(r.topic.everyMin)}마다 백그라운드 학습)`);
   r.entries.slice(0, 5).forEach((e, i) => {
     lines.push(`${i + 1}. ${e.updated ? "♻️" : "🆕"} **${inline(e.title, 100)}** (${e.kind === "web" ? "페이지" : "검색 요약"}, ${e.chars}자)\n   ${inline(e.source, 200)}`);
   });
@@ -287,5 +288,274 @@ export function createAutoWebLearner({
     } finally {
       running.delete(key);
     }
+  };
+}
+
+// ── 관심 주제(백그라운드 학습)와 학습 활동 기록 ──────────────────
+export const TOPIC_DEFAULT_MIN = 360; // 직접 추가한 주제 기본: 6시간
+export const TOPIC_AUTO_MIN = 720; // 질문·웹 학습으로 자동 등록된 주제: 12시간
+export const MAX_WEB_TOPICS = 30;
+export const MAX_AUTO_TOPICS = 8;
+
+export function formatEveryMin(min) {
+  const n = Math.max(15, Math.min(10080, Math.floor(Number(min) || TOPIC_DEFAULT_MIN)));
+  if (n % 1440 === 0) return `${n / 1440}일`;
+  if (n % 60 === 0) return `${n / 60}시간`;
+  return `${n}분`;
+}
+
+/** `!학습 주제 추가` 뒤의 [공개|비공개] [30분|1시간|6시간|12시간|매일] 주제를 나눈다. */
+export function parseWebTopicArgs(raw) {
+  let rest = String(raw ?? "").trim();
+  let publicFlag = null;
+  let everyMin = null;
+  for (let i = 0; i < 4 && rest; i++) {
+    const pub = /^(공개|public|비공개|private)(?:\s+|$)/i.exec(rest);
+    if (pub) {
+      publicFlag = /^(공개|public)$/i.test(pub[1]);
+      rest = rest.slice(pub[0].length).trim();
+      continue;
+    }
+    const iv = /^(?:매\s*)?(\d+)\s*(분|시간|일)(?:\s+|$)|^(매시간|매일|매주)(?:\s+|$)/i.exec(rest);
+    if (iv) {
+      let minutes = null;
+      if (iv[2]) {
+        const n = Number(iv[1]);
+        minutes = iv[2] === "분" ? n : iv[2] === "시간" ? n * 60 : n * 1440;
+      } else {
+        minutes = iv[3] === "매시간" ? 60 : iv[3] === "매일" ? 1440 : 10080;
+      }
+      if (!Number.isFinite(minutes) || minutes < 15 || minutes > 10080) {
+        return { error: "관심 주제 학습 간격은 15분~7일(10080분) 사이로 적어 주세요." };
+      }
+      everyMin = Math.floor(minutes);
+      rest = rest.slice(iv[0].length).trim();
+      continue;
+    }
+    break;
+  }
+  const topic = rest.replace(/\s+/g, " ").trim();
+  return { topic, publicFlag, everyMin: everyMin ?? TOPIC_DEFAULT_MIN, recency: inferRecency(topic) };
+}
+
+/**
+ * 관심 주제를 추가하거나 설정을 바꾼다. auto=true는 질문·웹 학습이 성공했을 때 조용히 등록하는 자동 주제.
+ * 자동 주제는 최대 8개(가장 오래된 것부터 교체), 전체 주제는 최대 30개.
+ */
+export function addWebTopic(
+  state,
+  rawTopic,
+  { everyMin, publicFlag = null, recency = "", auto = false, by = "", now = new Date().toISOString(), lastRun = null } = {},
+) {
+  const topic = cleanLine(rawTopic).slice(0, 100);
+  if (topic.length < 2) return { ok: false, error: "관심 주제는 2자 이상 적어 주세요." };
+  if (!Array.isArray(state.topics)) state.topics = [];
+  const isAuto = auto === true;
+  const fallbackMin = isAuto ? TOPIC_AUTO_MIN : TOPIC_DEFAULT_MIN;
+  const minutes = Number.isFinite(Number(everyMin)) ? Math.max(15, Math.min(10080, Math.floor(Number(everyMin)))) : fallbackMin;
+  const pub = publicFlag === true ? true : publicFlag === false ? false : null;
+  const rec = ["day", "week", "month", "year"].includes(recency) ? recency : "";
+  const stamp = cleanLine(now).slice(0, 40) || new Date().toISOString();
+  const existing = state.topics.find((t) => t && typeof t.topic === "string" && t.topic.toLowerCase() === topic.toLowerCase());
+  if (existing) {
+    if (rec) existing.recency = rec;
+    if (pub !== null) existing.public = pub;
+    if (!isAuto) {
+      existing.auto = false;
+      existing.everyMin = minutes;
+      existing.by = cleanLine(by).slice(0, 32) || existing.by || "";
+    }
+    if (lastRun !== null && lastRun !== undefined) existing.lastRun = cleanLine(lastRun).slice(0, 40);
+    return { ok: true, added: false, topic: existing };
+  }
+  if (isAuto) {
+    const autos = state.topics.filter((t) => t.auto === true);
+    if (autos.length >= MAX_AUTO_TOPICS) {
+      autos.sort((a, b) => Date.parse(a.lastRun || a.at || 0) - Date.parse(b.lastRun || b.at || 0));
+      const idx = state.topics.indexOf(autos[0]);
+      if (idx >= 0) state.topics.splice(idx, 1);
+    }
+    if (state.topics.length >= MAX_WEB_TOPICS) return { ok: false, error: "관심 주제가 가득 차서 자동 주제를 더하지 못했어요." };
+  } else if (state.topics.length >= MAX_WEB_TOPICS) {
+    return { ok: false, error: `관심 주제는 최대 ${MAX_WEB_TOPICS}개까지 등록할 수 있어요.` };
+  }
+  const entry = {
+    topic,
+    recency: rec,
+    public: pub,
+    everyMin: minutes,
+    auto: isAuto,
+    by: cleanLine(by).slice(0, 32),
+    at: stamp,
+    lastRun: lastRun === null || lastRun === undefined ? "" : cleanLine(lastRun).slice(0, 40),
+    lastCount: 0,
+    lastError: "",
+  };
+  state.topics.push(entry);
+  return { ok: true, added: true, topic: entry };
+}
+
+/** !학습 활동에 남길 최근 학습 기록을 더한다 (최대 40건). */
+export function recordLearningActivity(state, entry = {}) {
+  if (!Array.isArray(state.activity)) state.activity = [];
+  const item = {
+    at: cleanLine(entry.at || new Date().toISOString()).slice(0, 40),
+    event: ["topic", "question", "web"].includes(entry.event) ? entry.event : "web",
+    topic: cleanLine(entry.topic).slice(0, 120),
+    added: Number.isFinite(Number(entry.added)) ? Math.max(0, Math.min(9999, Math.floor(Number(entry.added)))) : 0,
+    updated: Number.isFinite(Number(entry.updated)) ? Math.max(0, Math.min(9999, Math.floor(Number(entry.updated)))) : 0,
+    ok: entry.ok !== false,
+    note: cleanLine(entry.note).slice(0, 160),
+  };
+  if (!item.topic) return;
+  state.activity.push(item);
+  if (state.activity.length > 40) state.activity.splice(0, state.activity.length - 40);
+}
+
+export function formatWebTopics(state) {
+  const topics = Array.isArray(state?.topics) ? state.topics : [];
+  const usage =
+    "추가: `!학습 주제 추가 [공개] [30분|1시간|6시간|12시간|매일] 주제` · 삭제: `!학습 주제 삭제 번호`\n" +
+    "-# 관심 주제는 말을 걸지 않아도 백그라운드에서 주기적으로 다시 검색해 새 자료를 배웁니다. 질문·웹 학습으로 자동 등록된 주제는 12시간마다 갱신돼요.";
+  const header = `🎯 **관심 주제 (${topics.length}개 / 최대 ${MAX_WEB_TOPICS})**`;
+  if (!topics.length) return `${header}\n아직 관심 주제가 없어요. 예: \`!학습 주제 추가 1시간 최신 환율\`\n\n${usage}`;
+  const lines = topics.map((t, i) => {
+    const pub = t.public === true ? "🌐 공개" : t.public === false ? "🔒 비공개" : "🔒 새 자료 비공개";
+    const last = t.lastRun ? ` · 마지막 ${inline(t.lastRun, 20).replace("T", " ").slice(5, 16)}` : " · 아직 학습 전";
+    const cnt = t.lastCount ? ` · ${t.lastCount}개` : "";
+    const err = t.lastError ? ` · ⚠️ ${inline(t.lastError, 80)}` : "";
+    return `${i + 1}. **${inline(t.topic, 100)}** · ${formatEveryMin(t.everyMin)}마다 · ${pub}${t.auto ? " · 자동" : ""}${last}${cnt}${err}`;
+  });
+  return `${header}\n${lines.join("\n")}\n\n${usage}`;
+}
+
+export function formatLearningActivity(state, { max = 15 } = {}) {
+  const items = Array.isArray(state?.activity) ? state.activity : [];
+  const header = `📜 **최근 학습 활동 (${items.length}건)**`;
+  if (!items.length) return `${header}\n아직 기록된 학습 활동이 없어요. 웹 학습·백그라운드 학습이 돌면 여기에 쌓입니다.`;
+  const lines = [...items]
+    .reverse()
+    .slice(0, Math.max(1, max))
+    .map((a) => {
+      const when = a.at ? inline(a.at, 20).replace("T", " ").slice(5, 16) : "";
+      const kind = a.event === "question" ? "질문" : a.event === "topic" ? "주제" : "웹";
+      const result = a.ok ? `새로 ${a.added} · 갱신 ${a.updated}` : `실패: ${inline(a.note, 100)}`;
+      const note = a.ok && a.note ? ` · ${inline(a.note, 80)}` : "";
+      return `- ${when ? `[${when}] ` : ""}${kind} · **${inline(a.topic, 80)}** — ${result}${note}`;
+    });
+  return `${header}\n${lines.join("\n")}\n-# 최근 ${items.length}건까지 learning.json에 저장됩니다.`;
+}
+
+/**
+ * 말을 걸지 않아도 주기적으로 도는 배경 학습기.
+ * 우선순위: 직접 추가한 관심 주제(주기 도래) → 복습 후보 질문 → 자동 등록 주제.
+ * 한 번에 batchSize개까지 처리하고, 진행 중이면 다음 호출은 건너뛴다.
+ */
+export function createBackgroundWebLearner({ learn = learnFromWeb, save = () => {}, log = () => {}, now = () => new Date(), batchSize = 2 } = {}) {
+  let running = false;
+  return {
+    async runCycle(state) {
+      if (running) return { skipped: true, processed: [] };
+      running = true;
+      try {
+        if (!state || typeof state !== "object") return { skipped: false, processed: [] };
+        if (!Array.isArray(state.topics)) state.topics = [];
+        if (!Array.isArray(state.questions)) state.questions = [];
+        if (!Array.isArray(state.activity)) state.activity = [];
+        const nowValue = typeof now === "function" ? now() : now;
+        const nowDate = nowValue instanceof Date ? nowValue : new Date(nowValue ?? Date.now());
+        const nowMs = nowDate.getTime();
+        const nowIso = nowDate.toISOString();
+        const limit = Math.max(1, Math.min(5, Number.isFinite(Number(batchSize)) ? Math.floor(Number(batchSize)) : 2));
+        const ageOf = (t) => {
+          const at = Date.parse(t.lastRun || t.at || 0);
+          return Number.isFinite(at) ? at : 0;
+        };
+        const due = state.topics.filter(
+          (t) => t && t.topic && (!t.lastRun || !Number.isFinite(Date.parse(t.lastRun)) || nowMs - Date.parse(t.lastRun) >= Math.max(15, Number(t.everyMin) || 360) * 60_000),
+        );
+        const queue = [];
+        for (const t of due.filter((t) => !t.auto).sort((a, b) => ageOf(a) - ageOf(b))) queue.push({ kind: "topic", topic: t });
+        for (const q of state.questions) {
+          if (!q || !q.text) continue;
+          const last = Date.parse(q.lastTryAt || 0);
+          if (Number.isFinite(last) && nowMs - last < 30 * 60_000) continue; // 실패한 질문은 30분 뒤에 다시 시도
+          queue.push({ kind: "question", q });
+        }
+        for (const t of due.filter((t) => t.auto).sort((a, b) => ageOf(a) - ageOf(b))) queue.push({ kind: "topic", topic: t });
+        const todo = queue.slice(0, limit);
+        const processed = [];
+        if (!todo.length) return { skipped: false, processed };
+        let changed = false;
+
+        for (const item of todo) {
+          if (item.kind === "topic") {
+            const t = item.topic;
+            let r;
+            try {
+              r = await learn(state, t.topic, {
+                recency: t.recency || "",
+                publicFlag: t.public === true ? true : t.public === false ? false : null,
+                maxResults: 3,
+                maxPages: 2,
+                by: "background",
+              });
+            } catch (e) {
+              r = { ok: false, error: cleanLine(e?.message || e).slice(0, 200) };
+            }
+            t.lastRun = nowIso;
+            if (r && r.ok) {
+              t.lastCount = (r.added || 0) + (r.updated || 0);
+              t.lastError = "";
+              recordLearningActivity(state, { at: nowIso, event: "topic", topic: t.topic, added: r.added || 0, updated: r.updated || 0, ok: true, note: r.provider || "" });
+              log("info", `배경 학습(주제): "${cleanLine(t.topic).slice(0, 80)}" · 새로 ${r.added || 0} · 갱신 ${r.updated || 0} (${cleanLine(r.provider || "web")})`);
+              processed.push({ kind: "topic", topic: t.topic, ok: true, added: r.added || 0, updated: r.updated || 0 });
+            } else {
+              t.lastCount = 0;
+              t.lastError = cleanLine(r?.error || "알 수 없는 오류").slice(0, 200);
+              recordLearningActivity(state, { at: nowIso, event: "topic", topic: t.topic, added: 0, updated: 0, ok: false, note: t.lastError });
+              log("warn", `배경 학습 실패(주제): "${cleanLine(t.topic).slice(0, 80)}" — ${t.lastError}`);
+              processed.push({ kind: "topic", topic: t.topic, ok: false, error: t.lastError });
+            }
+            changed = true;
+          } else {
+            const q = item.q;
+            q.tries = Math.min(999, (Number(q.tries) || 0) + 1);
+            q.lastTryAt = nowIso;
+            let r;
+            try {
+              r = await learn(state, q.text, { recency: inferRecency(q.text), publicFlag: null, maxResults: 3, maxPages: 2, by: "background" });
+            } catch (e) {
+              r = { ok: false, error: cleanLine(e?.message || e).slice(0, 200) };
+            }
+            if (r && r.ok) {
+              const idx = state.questions.indexOf(q);
+              if (idx >= 0) state.questions.splice(idx, 1);
+              addWebTopic(state, q.text, { recency: inferRecency(q.text), publicFlag: null, auto: true, by: "background", now: nowIso, lastRun: nowIso });
+              recordLearningActivity(state, {
+                at: nowIso, event: "question", topic: q.text, added: r.added || 0, updated: r.updated || 0, ok: true, note: "복습 후보 질문을 웹에서 배움",
+              });
+              log("info", `배경 학습(질문 해결): "${cleanLine(q.text).slice(0, 80)}" · 새로 ${r.added || 0} · 갱신 ${r.updated || 0}`);
+              processed.push({ kind: "question", topic: q.text, ok: true, added: r.added || 0, updated: r.updated || 0 });
+            } else {
+              const err = cleanLine(r?.error || "알 수 없는 오류").slice(0, 200);
+              log("warn", `배경 학습 실패(질문): "${cleanLine(q.text).slice(0, 80)}" — ${err}`);
+              processed.push({ kind: "question", topic: q.text, ok: false, error: err });
+            }
+            changed = true;
+          }
+        }
+        if (changed) {
+          try {
+            await save();
+          } catch (e) {
+            log("warn", `배경 학습을 저장하지 못했어요: ${cleanLine(e?.message || e).slice(0, 160)}`);
+          }
+        }
+        return { skipped: false, processed };
+      } finally {
+        running = false;
+      }
+    },
   };
 }

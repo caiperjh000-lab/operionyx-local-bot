@@ -56,6 +56,9 @@ test("한국어 느낌표 명령을 영어 명령으로 바꾼다", () => {
   assert.equal(n("!학습 내보내기"), "!learn export");
   assert.equal(n("!학습 웹 오늘 환율"), "!learn web 오늘 환율");
   assert.equal(n("!학습 웹 공개 최신 AI 뉴스"), "!learn web 공개 최신 AI 뉴스");
+  assert.equal(n("!학습 주제 추가 공개 1시간 최신 환율"), "!learn topic 추가 공개 1시간 최신 환율");
+  assert.equal(n("!학습 주제 목록"), "!learn topic 목록");
+  assert.equal(n("!학습 활동"), "!learn activity");
   assert.equal(n("!금지어 추가 시발"), "!banword add 시발");
   assert.equal(n("!차단도메인 삭제 bad.example"), "!bandomain del bad.example");
   assert.equal(n("!지식 추가 규칙 | 존중"), "!knowledge add 규칙 | 존중");

@@ -75,7 +75,10 @@ import {
   getLearnedRules, handleLearningCommand, hasKnowledgeFor, loadLearning, recordOpenQuestion, saveLearning, syncKnowledgeFolder,
 } from "./learning.js";
 import { executeWebTool, validateWebToolInput } from "./web-tools.js";
-import { createAutoWebLearner, formatWebLearnResult, learnFromWeb, parseWebLearnArgs } from "./web-learning.js";
+import {
+  addWebTopic, createAutoWebLearner, createBackgroundWebLearner, formatLearningActivity, formatWebLearnResult, formatWebTopics, learnFromWeb,
+  parseWebLearnArgs, parseWebTopicArgs, recordLearningActivity,
+} from "./web-learning.js";
 
 requireNode(); // Node.js가 너무 오래됐으면 이유를 알려주고 끝낸다
 
@@ -797,12 +800,35 @@ const LEARNING_FILE = path.join(STATE_DIR, LEARNING_FILE_NAME);
 const KNOWLEDGE_DIR = str("KNOWLEDGE_DIR") ? path.resolve(CONFIG_DIR, expandHome(str("KNOWLEDGE_DIR"))) : path.join(STATE_DIR, "knowledge");
 // 실시간 웹 학습: 소유자 질문에 최신 정보가 필요하거나 모르는 질문이면 웹을 검색·읽어 지식으로 저장한다.
 const AUTO_WEB_LEARN = bool("AUTO_WEB_LEARN", true);
+// 말을 걸지 않아도 도는 배경 웹 학습: 0이면 끔, 그 밖에는 이 간격(분)마다 관심 주제·복습 질문을 학습한다.
+const BACKGROUND_WEB_LEARN_MIN = int("AUTO_WEB_LEARN_INTERVAL_MIN", 15, { min: 0, max: 1440 });
+const BACKGROUND_WEB_LEARN_BATCH = int("AUTO_WEB_LEARN_BATCH", 2, { min: 1, max: 5 });
+if (BACKGROUND_WEB_LEARN_MIN > 0 && BACKGROUND_WEB_LEARN_MIN < 5) fail("AUTO_WEB_LEARN_INTERVAL_MIN은 0(배경 학습 끔) 또는 5 이상이어야 합니다.");
 const learning = loadLearning(LEARNING_FILE);
 const saveLearningState = () => saveLearning(LEARNING_FILE, learning);
 const learningRedact = (s) => redactText(String(s));
-const webLearnAndSave = async (query, opts = {}) => {
+// 웹 학습이 성공하면 같은 주제를 관심 주제로 자동 등록해, 나중에 말을 걸지 않아도 백그라운드에서 다시 배우게 한다.
+const rememberWebTopic = (query, r, opts = {}) => {
+  const at = (r && r.at) || new Date().toISOString();
+  const res = addWebTopic(learning, query, {
+    recency: (r && r.recency) || opts.recency || "",
+    publicFlag: opts.publicFlag ?? null,
+    auto: true,
+    by: opts.by ?? "",
+    now: at,
+    lastRun: at,
+  });
+  if (res && res.ok) r.topic = { added: res.added, topic: res.topic.topic, everyMin: res.topic.everyMin, auto: res.topic.auto };
+  recordLearningActivity(learning, { at, event: "web", topic: query, added: r.added || 0, updated: r.updated || 0, ok: true, note: r.provider || "" });
+  return r;
+};
+const webLearnWithTopic = async (query, opts = {}) => {
   const r = await learnFromWeb(learning, query, opts);
-  if (r.ok && (r.added || r.updated)) {
+  return r.ok ? rememberWebTopic(query, r, opts) : r;
+};
+const webLearnAndSave = async (query, opts = {}) => {
+  const r = await webLearnWithTopic(query, opts);
+  if (r.ok && (r.added || r.updated || r.topic)) {
     try {
       saveLearningState();
     } catch (e) {
@@ -813,9 +839,14 @@ const webLearnAndSave = async (query, opts = {}) => {
   return r;
 };
 const autoWebLearner = createAutoWebLearner({
-  learn: (state, query, opts) => learnFromWeb(state, query, opts),
+  learn: (state, query, opts) => webLearnWithTopic(query, opts),
   save: saveLearningState,
   log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
+});
+const backgroundWebLearner = createBackgroundWebLearner({
+  save: saveLearningState,
+  log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
+  batchSize: BACKGROUND_WEB_LEARN_BATCH,
 });
 // 복원 직후처럼 지식 폴더가 새로 만들어졌을 뿐일 때는 learning.json에 남은 파일 자료를 지우지 않는다.
 let knowledgeFolderReady = fs.existsSync(KNOWLEDGE_DIR);
@@ -3880,7 +3911,7 @@ const KO_SUBCOMMANDS = {
   "!learn": {
     금지어: "word", 도메인: "domain", 적용: "apply", 삭제: "del", 목록: "list", 취향: "pref",
     자료: "doc", 동기화: "sync", URL: "url", url: "url", 링크: "url", 찾기: "search", 질문: "search", 정정: "fix",
-    복습: "review", 내보내기: "export", 웹: "web",
+    복습: "review", 내보내기: "export", 웹: "web", 주제: "topic", 활동: "activity",
   },
   "!banword": { 추가: "add", 삭제: "del", 목록: "list" },
   "!bandomain": { 추가: "add", 삭제: "del", 목록: "list" },
@@ -4097,6 +4128,7 @@ const HELP_CARD = new Card({
         "`!학습` 현황 · `배워: 내용` · `정정: 내용` · `검색해서 배워: 검색어` 대화로 가르치기\n" +
         "`!학습 자료 [공개] 추가 제목 | 내용` · `!학습 자료 목록|공개 번호|삭제 번호` · `!학습 동기화`\n" +
         "`!학습 URL [공개] https://...` · `!학습 웹 [공개] [오늘|최신] 검색어` · `!학습 찾기 검색어` · `!학습 복습` · `!학습 내보내기`\n" +
+        "`!학습 주제 추가 [공개] [1시간|6시간|매일] 주제` 관심 주제 · `!학습 주제 목록` · `!학습 활동` (말 안 해도 주기적으로 학습)\n" +
         "`!금지어 추가|삭제|목록` · `!차단도메인 추가|삭제|목록` · `!지식 추가 질문 | 답변` · `!학습 취향 내용`\n" +
         "학습 명령은 소유자만 쓸 수 있고, 학습한 금지어·차단 도메인은 바로 자동 관리에 적용돼요.",
     },
@@ -4267,7 +4299,7 @@ export function settingsSummary() {
     `  쓸 수 있는 사람  ${ALLOWED_USER_IDS.size}명 · 서버 관리자 ${SERVER_ADMIN_IDS.size}명 · 멘션 없이 답할 채널 ${ALLOWED_CHANNEL_IDS.size ? `${ALLOWED_CHANNEL_IDS.size}개` : "없음 (DM과 멘션만)"}`,
     `  게스트 대화      ${GUEST_CHAT ? `켬 (도구 없는 기본 대화${GUEST_CHANNEL_IDS.size ? `, 채널 ${GUEST_CHANNEL_IDS.size}개` : ""}, 하루 ${GUEST_DAILY_LIMIT || "무제한"}회)` : "끔"}`,
     `  자동 관리        자동 모더레이션 ${AUTOMOD ? `켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 차단 도메인 ${AUTOMOD_BLOCKED_DOMAINS.length}개 · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 금지어 ${AUTOMOD_WORD_STRIKES || "타임아웃 없음"}회/${AUTOMOD_WORD_WINDOW_MIN}분 · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)` : "끔"} · 환영 ${WELCOME_CHANNEL_ID ? "켬" : "끔"} · 자동 역할 ${AUTO_ROLE_IDS.size ? `${AUTO_ROLE_IDS.size}개` : "없음"}`,
-    `  학습             금지어 +${learning.words.length} · 도메인 +${learning.domains.length} · 지식 ${learning.knowledge.length}개(공개 ${learning.knowledge.filter((k) => k.public).length}) · FAQ ${learning.faq.length} · 취향 ${learning.preferences.length} · 자동 웹 학습 ${AUTO_WEB_LEARN ? "켬" : "끔"} · 지식 폴더 ${KNOWLEDGE_DIR}`,
+    `  학습             금지어 +${learning.words.length} · 도메인 +${learning.domains.length} · 지식 ${learning.knowledge.length}개(공개 ${learning.knowledge.filter((k) => k.public).length}) · FAQ ${learning.faq.length} · 취향 ${learning.preferences.length} · 관심 주제 ${learning.topics.length} · 자동 웹 학습 ${AUTO_WEB_LEARN ? `켬(배경 ${BACKGROUND_WEB_LEARN_MIN ? `${BACKGROUND_WEB_LEARN_MIN}분마다` : "끔"})` : "끔"} · 지식 폴더 ${KNOWLEDGE_DIR}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
     `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)}`,
@@ -4610,7 +4642,11 @@ export async function handleMessage(msg) {
       syncKnowledge: syncKnowledgeNow,
       parseWebLearn: parseWebLearnArgs,
       formatWebLearn: formatWebLearnResult,
-      webLearn: (topic, opts = {}) => learnFromWeb(learning, topic, { ...opts, by: String(msg.authorId ?? "") }),
+      webLearn: (topic, opts = {}) => webLearnWithTopic(topic, { ...opts, by: String(msg.authorId ?? "") }),
+      parseWebTopic: parseWebTopicArgs,
+      addTopic: (topic, opts = {}) => addWebTopic(learning, topic, opts),
+      formatTopics: () => formatWebTopics(learning),
+      formatActivity: () => formatLearningActivity(learning),
       exportDataset: () => {
         const stamp = new Date().toISOString().replace(/[:.]/g, "-");
         const file = path.join(STATE_DIR, `learning-export-${stamp}.jsonl`);
@@ -5195,6 +5231,25 @@ async function start() {
         log.warn(`지식 폴더 자동 동기화 실패: ${e?.message || e}`);
       }
     }, 10 * 60_000).unref?.();
+
+    // 말을 걸지 않아도 주기적으로 관심 주제·복습 후보 질문을 웹에서 배운다 (AUTO_WEB_LEARN_INTERVAL_MIN=0이면 끔).
+    if (AUTO_WEB_LEARN && BACKGROUND_WEB_LEARN_MIN > 0) {
+      let bgRunning = false;
+      const runBackgroundLearning = async () => {
+        if (closing || bgRunning) return;
+        bgRunning = true;
+        try {
+          await backgroundWebLearner.runCycle(learning);
+        } catch (e) {
+          log.warn(`배경 웹 학습 오류: ${e?.message || e}`);
+        } finally {
+          bgRunning = false;
+        }
+      };
+      setTimeout(runBackgroundLearning, 60_000).unref?.();
+      setInterval(runBackgroundLearning, BACKGROUND_WEB_LEARN_MIN * 60_000).unref?.();
+      log.info(`배경 웹 학습: ${BACKGROUND_WEB_LEARN_MIN}분마다 최대 ${BACKGROUND_WEB_LEARN_BATCH}개 (관심 주제·복습 질문)`);
+    }
 
     setInterval(() => {
       if (closing) return; // 끄는 중에는 예약 작업을 새로 시작하지 않는다 (오늘 실행한 것으로 표시하지도 않는다)

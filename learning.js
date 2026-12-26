@@ -6,7 +6,7 @@ import path from "node:path";
 export const LEARNING_FILE_NAME = "learning.json";
 
 export function emptyLearning() {
-  return { version: 1, pending: [], words: [], domains: [], faq: [], preferences: [], knowledge: [], questions: [] };
+  return { version: 1, pending: [], words: [], domains: [], faq: [], preferences: [], knowledge: [], questions: [], topics: [], activity: [] };
 }
 
 export function normalizeWord(raw) {
@@ -104,10 +104,51 @@ function sanitizeLearning(data) {
     questions.push({
       text,
       count,
+      tries: Number.isFinite(Number(q.tries)) ? Math.max(0, Math.min(999, Math.floor(Number(q.tries)))) : 0,
       firstAt: String(q.firstAt ?? "").slice(0, 40),
       lastAt: String(q.lastAt ?? q.firstAt ?? "").slice(0, 40),
+      lastTryAt: String(q.lastTryAt ?? "").slice(0, 40),
     });
     if (questions.length >= 100) break;
+  }
+  const topics = [];
+  let autoTopics = 0;
+  for (const t of Array.isArray(d.topics) ? d.topics : []) {
+    if (!t || typeof t !== "object") continue;
+    const topic = String(t.topic ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
+    if (topic.length < 2 || topics.some((x) => x.topic.toLowerCase() === topic.toLowerCase())) continue;
+    const auto = t.auto === true;
+    if (auto && autoTopics >= 8) continue;
+    if (auto) autoTopics += 1;
+    const everyMin = Number.isFinite(Number(t.everyMin)) ? Math.max(15, Math.min(10080, Math.floor(Number(t.everyMin)))) : auto ? 720 : 360;
+    topics.push({
+      topic,
+      recency: ["day", "week", "month", "year"].includes(t.recency) ? t.recency : "",
+      public: t.public === true ? true : t.public === false ? false : null,
+      everyMin,
+      auto,
+      by: String(t.by ?? "").slice(0, 32),
+      at: String(t.at ?? "").slice(0, 40),
+      lastRun: String(t.lastRun ?? "").slice(0, 40),
+      lastCount: Number.isFinite(Number(t.lastCount)) ? Math.max(0, Math.min(9999, Math.floor(Number(t.lastCount)))) : 0,
+      lastError: String(t.lastError ?? "").replace(/\s+/g, " ").slice(0, 200),
+    });
+    if (topics.length >= 30) break;
+  }
+  const activity = [];
+  for (const a of Array.isArray(d.activity) ? d.activity : []) {
+    if (!a || typeof a !== "object") continue;
+    const topic = String(a.topic ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (!topic) continue;
+    activity.push({
+      at: String(a.at ?? "").slice(0, 40),
+      event: ["topic", "question", "web"].includes(a.event) ? a.event : "web",
+      topic,
+      added: Number.isFinite(Number(a.added)) ? Math.max(0, Math.min(9999, Math.floor(Number(a.added)))) : 0,
+      updated: Number.isFinite(Number(a.updated)) ? Math.max(0, Math.min(9999, Math.floor(Number(a.updated)))) : 0,
+      ok: a.ok !== false,
+      note: String(a.note ?? "").replace(/\s+/g, " ").slice(0, 160),
+    });
   }
   return {
     version: 1,
@@ -118,6 +159,8 @@ function sanitizeLearning(data) {
     preferences,
     knowledge,
     questions,
+    topics,
+    activity: activity.slice(-40),
   };
 }
 
@@ -387,7 +430,7 @@ export function recordOpenQuestion(state, raw, { now = new Date().toISOString(),
     found.lastAt = now;
     return true;
   }
-  state.questions.push({ text, count: 1, firstAt: now, lastAt: now });
+  state.questions.push({ text, count: 1, tries: 0, firstAt: now, lastAt: now, lastTryAt: "" });
   if (state.questions.length > max) state.questions.splice(0, state.questions.length - max);
   return true;
 }
@@ -471,7 +514,8 @@ export async function handleLearningCommand(text, ctx = {}) {
   const state = ctx.state;
   if (
     !state || !Array.isArray(state.pending) || !Array.isArray(state.words) || !Array.isArray(state.domains) ||
-    !Array.isArray(state.faq) || !Array.isArray(state.preferences) || !Array.isArray(state.knowledge) || !Array.isArray(state.questions)
+    !Array.isArray(state.faq) || !Array.isArray(state.preferences) || !Array.isArray(state.knowledge) || !Array.isArray(state.questions) ||
+    !Array.isArray(state.topics) || !Array.isArray(state.activity)
   ) {
     return "⚠️ 학습 저장소를 읽지 못했어요.";
   }
@@ -528,12 +572,13 @@ export async function handleLearningCommand(text, ctx = {}) {
       }
       return [
         `🤖 **학습 현황** (${baseCount})`,
-        `• 학습 금지어 ${state.words.length}개 · 학습 차단 도메인 ${state.domains.length}개 · 지식 자료 ${state.knowledge.length}개(공개 ${state.knowledge.filter((k) => k.public).length}개) · 대화 취향 ${state.preferences.length}개 · 지식(FAQ) ${state.faq.length}개 · 복습 후보 ${state.questions.length}개`,
+        `• 학습 금지어 ${state.words.length}개 · 학습 차단 도메인 ${state.domains.length}개 · 지식 자료 ${state.knowledge.length}개(공개 ${state.knowledge.filter((k) => k.public).length}개) · 대화 취향 ${state.preferences.length}개 · 지식(FAQ) ${state.faq.length}개 · 복습 후보 ${state.questions.length}개 · 관심 주제 ${state.topics.length}개 · 활동 ${state.activity.length}건`,
         `\n📝 승인 대기 후보:\n${formatPending(state)}`,
         "\n명령: `!학습 금지어 단어` · `!학습 도메인 도메인` · `!학습 적용 번호|전체` · `!학습 삭제 번호`",
         "`!금지어 추가|삭제|목록` · `!차단도메인 추가|삭제|목록` · `!지식 추가 질문 | 답변` · `!지식 목록` · `!지식 삭제 번호`",
         "`!학습 자료 추가 제목 | 내용` · `!학습 자료 목록` · `!학습 자료 삭제 번호` · `!학습 자료 공개 번호` · `!학습 동기화` · `!학습 URL https://...`",
         "`!학습 웹 [공개] [오늘|이번 주|이번 달|최신] 검색어` 실시간 웹 검색·학습 · `검색해서 배워: 검색어` · `!학습 찾기 검색어`",
+        "`!학습 주제 추가 [공개] [1시간|6시간|12시간|매일] 주제` 관심 주제 · `!학습 주제 목록|삭제 번호` · `!학습 활동`",
         "`!학습 취향 내용` · `!학습 취향 목록` · `!학습 취향 삭제 번호` · `!학습 정정 내용` · `!학습 복습` · `!학습 내보내기`",
         "대화에서 가르치기: `배워: 내용` · `정정: 내용` (답장한 메시지를 가르치려면 그 메시지에 답장하며 `!학습`)",
       ].join("\n");
@@ -541,7 +586,7 @@ export async function handleLearningCommand(text, ctx = {}) {
     if (sub === "list" || sub === "목록") {
       return [
         `🤖 **학습 현황** (${baseCount})`,
-        `• 학습 금지어 ${state.words.length}개 · 학습 차단 도메인 ${state.domains.length}개 · 지식 자료 ${state.knowledge.length}개(공개 ${state.knowledge.filter((k) => k.public).length}개) · 대화 취향 ${state.preferences.length}개 · 지식(FAQ) ${state.faq.length}개 · 복습 후보 ${state.questions.length}개`,
+        `• 학습 금지어 ${state.words.length}개 · 학습 차단 도메인 ${state.domains.length}개 · 지식 자료 ${state.knowledge.length}개(공개 ${state.knowledge.filter((k) => k.public).length}개) · 대화 취향 ${state.preferences.length}개 · 지식(FAQ) ${state.faq.length}개 · 복습 후보 ${state.questions.length}개 · 관심 주제 ${state.topics.length}개 · 활동 ${state.activity.length}건`,
         `\n📝 승인 대기 후보:\n${formatPending(state)}`,
       ].join("\n");
     }
@@ -670,6 +715,63 @@ export async function handleLearningCommand(text, ctx = {}) {
       if ((r.added || r.updated) && !save()) return saveFail;
       if (typeof ctx.formatWebLearn === "function") return ctx.formatWebLearn(r);
       return `🌐 실시간 웹 학습 완료: 새로 ${r.added || 0}개 · 갱신 ${r.updated || 0}개`;
+    }
+    if (sub === "topic" || sub === "주제") {
+      const [act0, after = ""] = splitOnce(rest0);
+      const act = String(act0 ?? "").toLowerCase();
+      if (!act || act === "목록" || act === "list") {
+        return typeof ctx.formatTopics === "function" ? ctx.formatTopics() : "관심 주제 목록을 표시할 수 없어요.";
+      }
+      if (act === "추가" || act === "add") {
+        const parsed = typeof ctx.parseWebTopic === "function"
+          ? ctx.parseWebTopic(after)
+          : { topic: after.trim(), publicFlag: null, everyMin: 360, recency: "" };
+        if (parsed.error) return parsed.error;
+        if (!parsed.topic || parsed.topic.length < 2) {
+          return "쓰는 법: `!학습 주제 추가 [공개] [30분|1시간|6시간|12시간|매일] 주제`\n예: `!학습 주제 추가 1시간 최신 환율`";
+        }
+        if (parsed.topic.length > 100) return "관심 주제는 100자 이하로 적어 주세요.";
+        if (typeof ctx.addTopic !== "function") return "관심 주제 기능을 쓸 수 없어요.";
+        let added;
+        try {
+          added = await ctx.addTopic(parsed.topic, { everyMin: parsed.everyMin, publicFlag: parsed.publicFlag, recency: parsed.recency, auto: false, by: String(ctx.authorId ?? "") });
+        } catch (e) {
+          return `⚠️ 관심 주제를 저장하지 못했어요: ${oneLine(e?.message || e, 160)}`;
+        }
+        if (!added || added.ok === false) return `⚠️ ${added?.error || "관심 주제를 추가하지 못했어요."}`;
+        let learnOut = "";
+        if (typeof ctx.webLearn === "function") {
+          try {
+            const r = await ctx.webLearn(parsed.topic, { recency: parsed.recency, publicFlag: parsed.publicFlag });
+            if (r && r.ok) {
+              learnOut = `\n${typeof ctx.formatWebLearn === "function" ? ctx.formatWebLearn(r) : `🌐 지금 바로 학습: 새로 ${r.added || 0}개 · 갱신 ${r.updated || 0}개`}`;
+            } else if (r) {
+              learnOut = `\n지금 바로 학습은 실패했어요: ${oneLine(r.error || "알 수 없는 오류", 160)} (백그라운드 학습에서 다시 시도해요)`;
+            }
+          } catch (e) {
+            learnOut = `\n지금 바로 학습은 실패했어요: ${oneLine(e?.message || e, 160)} (백그라운드 학습에서 다시 시도해요)`;
+          }
+        }
+        if (!save()) return saveFail;
+        const everyText = parsed.everyMin % 1440 === 0 ? `${parsed.everyMin / 1440}일` : parsed.everyMin % 60 === 0 ? `${parsed.everyMin / 60}시간` : `${parsed.everyMin}분`;
+        const pubText = parsed.publicFlag === true ? "공개" : parsed.publicFlag === false ? "비공개" : "새 자료는 비공개(기존 공개 범위 유지)";
+        return `${added.added ? "🎯 관심 주제로 등록했어요" : "🎯 기존 관심 주제 설정을 바꿨어요"}: **${mdInline(parsed.topic, 100)}**\n• ${everyText}마다 · ${pubText}${learnOut}`;
+      }
+      if (act === "삭제" || act === "del" || act === "remove") {
+        const p = parseIndexes(after, state.topics.length);
+        if (p.error) return p.error;
+        const removed = [];
+        for (const i of [...p.indexes].sort((a, b) => b - a)) {
+          removed.unshift(mdInline(state.topics[i].topic, 80));
+          state.topics.splice(i, 1);
+        }
+        if (!save()) return saveFail;
+        return `🗑️ 관심 주제에서 뺐어요: ${removed.join(", ")}`;
+      }
+      return "쓰는 법: `!학습 주제` · `!학습 주제 추가 [공개] [30분|1시간|6시간|12시간|매일] 주제` · `!학습 주제 삭제 번호`";
+    }
+    if (sub === "activity" || sub === "활동") {
+      return typeof ctx.formatActivity === "function" ? ctx.formatActivity() : "학습 활동 기록을 표시할 수 없어요.";
     }
     if (sub === "search" || sub === "찾기" || sub === "질문") {
       const q = rest0.trim();
