@@ -76,8 +76,8 @@ import {
 } from "./learning.js";
 import { executeWebTool, validateWebToolInput } from "./web-tools.js";
 import {
-  addWebTopic, createAutoWebLearner, createBackgroundWebLearner, formatLearningActivity, formatWebLearnResult, formatWebTopics, learnFromWeb,
-  parseWebLearnArgs, parseWebTopicArgs, recordLearningActivity,
+  addWebTopic, createAutoWebLearner, createBackgroundWebLearner, enqueueTopicExpansion, formatLearningActivity, formatWebLearnResult, formatWebTopics,
+  learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, recordLearningActivity,
 } from "./web-learning.js";
 
 requireNode(); // Node.js가 너무 오래됐으면 이유를 알려주고 끝낸다
@@ -807,6 +807,41 @@ if (BACKGROUND_WEB_LEARN_MIN > 0 && BACKGROUND_WEB_LEARN_MIN < 5) fail("AUTO_WEB
 const learning = loadLearning(LEARNING_FILE);
 const saveLearningState = () => saveLearning(LEARNING_FILE, learning);
 const learningRedact = (s) => redactText(String(s));
+// 한국어 검색어를 짧은 영어 검색어로 바꿔 외국 자료도 함께 찾는다 (로컬 모델이 있을 때만, 결과는 캐시).
+const searchTranslateCache = new Map();
+async function translateSearchQuery(query) {
+  const text = String(query ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  if (!text || !/[가-힣]/.test(text) || AGENT_BACKEND !== "local") return null;
+  const key = text.toLowerCase();
+  if (searchTranslateCache.has(key)) return searchTranslateCache.get(key);
+  try {
+    const headers = { "Content-Type": "application/json", Accept: "application/json" };
+    if (LOCAL_API_KEY) headers.Authorization = `Bearer ${LOCAL_API_KEY}`;
+    const res = await fetch(`${LOCAL_BASE_URL}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: LOCAL_MODEL,
+        temperature: 0,
+        max_tokens: 80,
+        messages: [
+          { role: "system", content: "Translate the user's search topic into a short English web search query. Output only the English query, without quotes or explanation." },
+          { role: "user", content: text },
+        ],
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    let out = String(data?.choices?.[0]?.message?.content ?? "").replace(/\s+/g, " ").trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").slice(0, 160);
+    if (out.length < 2 || /[가-힣]/.test(out)) return null;
+    if (searchTranslateCache.size >= 300) searchTranslateCache.delete(searchTranslateCache.keys().next().value);
+    searchTranslateCache.set(key, out);
+    return out;
+  } catch {
+    return null;
+  }
+}
 // 웹 학습이 성공하면 같은 주제를 관심 주제로 자동 등록해, 나중에 말을 걸지 않아도 백그라운드에서 다시 배우게 한다.
 const rememberWebTopic = (query, r, opts = {}) => {
   const at = (r && r.at) || new Date().toISOString();
@@ -818,12 +853,16 @@ const rememberWebTopic = (query, r, opts = {}) => {
     now: at,
     lastRun: at,
   });
-  if (res && res.ok) r.topic = { added: res.added, topic: res.topic.topic, everyMin: res.topic.everyMin, auto: res.topic.auto };
+  if (res && res.ok) {
+    // 배운 주제를 계속 심화 학습하도록 다음 검색어를 대기열에 채운다 (검색 각도 + 새 페이지 제목).
+    enqueueTopicExpansion(res.topic, { extraTitles: (Array.isArray(r.entries) ? r.entries : []).map((e) => e?.title).filter(Boolean) });
+    r.topic = { added: res.added, topic: res.topic.topic, everyMin: res.topic.everyMin, auto: res.topic.auto, queue: res.topic.queue.length };
+  }
   recordLearningActivity(learning, { at, event: "web", topic: query, added: r.added || 0, updated: r.updated || 0, ok: true, note: r.provider || "" });
   return r;
 };
 const webLearnWithTopic = async (query, opts = {}) => {
-  const r = await learnFromWeb(learning, query, opts);
+  const r = await learnFromWeb(learning, query, { ...opts, translateImpl: translateSearchQuery });
   return r.ok ? rememberWebTopic(query, r, opts) : r;
 };
 const webLearnAndSave = async (query, opts = {}) => {
@@ -844,6 +883,7 @@ const autoWebLearner = createAutoWebLearner({
   log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
 });
 const backgroundWebLearner = createBackgroundWebLearner({
+  learn: (state, query, opts) => learnFromWeb(state, query, { ...opts, translateImpl: translateSearchQuery }),
   save: saveLearningState,
   log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
   batchSize: BACKGROUND_WEB_LEARN_BATCH,

@@ -703,9 +703,10 @@ const SEARCH_HEADERS = {
   Pragma: "no-cache",
 };
 
-async function searchDuckDuckGo(query, { count, recency, fetchImpl, signal, timeoutMs }) {
+async function searchDuckDuckGo(query, { count, recency, globalLocale = false, fetchImpl, signal, timeoutMs }) {
   const u = new URL("https://lite.duckduckgo.com/lite/");
   u.searchParams.set("q", query);
+  if (globalLocale) u.searchParams.set("kl", "us-en");
   if (recency && RECENCY[recency]) u.searchParams.set("df", RECENCY[recency].ddg);
   const res = await fetchLimited({ fetchImpl, url: u.href, headers: SEARCH_HEADERS, signal, timeoutMs, maxBytes: MAX_SEARCH_BYTES });
   if (!res.ok) throw new Error(`DuckDuckGo returned HTTP ${res.status}`);
@@ -715,9 +716,13 @@ async function searchDuckDuckGo(query, { count, recency, fetchImpl, signal, time
   return { provider: "DuckDuckGo", results };
 }
 
-async function searchBing(query, { count, recency, fetchImpl, signal, timeoutMs }) {
+async function searchBing(query, { count, recency, globalLocale = false, fetchImpl, signal, timeoutMs }) {
   const u = new URL("https://www.bing.com/search");
   u.searchParams.set("q", query);
+  if (globalLocale) {
+    u.searchParams.set("setlang", "en");
+    u.searchParams.set("cc", "US");
+  }
   if (recency && RECENCY[recency]) u.searchParams.set("qft", `+filterui:age-lt${RECENCY[recency].bingMinutes}`);
   const res = await fetchLimited({ fetchImpl, url: u.href, headers: SEARCH_HEADERS, signal, timeoutMs, maxBytes: MAX_SEARCH_BYTES });
   if (!res.ok) throw new Error(`Bing returned HTTP ${res.status}`);
@@ -727,10 +732,14 @@ async function searchBing(query, { count, recency, fetchImpl, signal, timeoutMs 
   return { provider: "Bing", results };
 }
 
-async function searchBingRss(query, { count, fetchImpl, signal, timeoutMs }) {
+async function searchBingRss(query, { count, globalLocale = false, fetchImpl, signal, timeoutMs }) {
   const u = new URL("https://www.bing.com/search");
   u.searchParams.set("format", "rss");
   u.searchParams.set("q", query);
+  if (globalLocale) {
+    u.searchParams.set("setlang", "en");
+    u.searchParams.set("cc", "US");
+  }
   const headers = { ...SEARCH_HEADERS, Accept: "application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8" };
   const res = await fetchLimited({ fetchImpl, url: u.href, headers, signal, timeoutMs, maxBytes: MAX_SEARCH_BYTES });
   if (!res.ok) throw new Error(`Bing RSS returned HTTP ${res.status}`);
@@ -746,19 +755,20 @@ const PROVIDER_LABEL = { ddg: "DuckDuckGo", bing: "Bing", "bing-rss": "Bing RSS"
  * DuckDuckGo Lite로 먼저 찾고, 막히거나 결과가 없으면 Bing HTML →
  * Bing RSS 순서로 넘어간다. 모두 API 키 없이 공개 검색 페이지를 읽는다.
  */
-export async function searchWeb(query, { count = DEFAULT_COUNT, recency = "", fetchImpl = globalThis.fetch, signal, timeoutMs = SEARCH_TIMEOUT_MS, providers = ["ddg", "bing", "bing-rss"] } = {}) {
+export async function searchWeb(query, { count = DEFAULT_COUNT, recency = "", locale = "", fetchImpl = globalThis.fetch, signal, timeoutMs = SEARCH_TIMEOUT_MS, providers = ["ddg", "bing", "bing-rss"] } = {}) {
   const q = String(query ?? "").trim().slice(0, QUERY_MAX_CHARS);
   if (!q) throw new Error("query is required");
   const n = Math.max(1, Math.min(MAX_COUNT, Number.isFinite(Number(count)) ? Math.floor(Number(count)) : DEFAULT_COUNT));
   const fresh = String(recency || "").toLowerCase();
   const rec = Object.hasOwn(RECENCY, fresh) ? fresh : "";
+  const globalLocale = locale === "global" || locale === "en";
   const errors = [];
   for (const p of providers) {
     try {
       if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
-      if (p === "ddg") return await searchDuckDuckGo(q, { count: n, recency: rec, fetchImpl, signal, timeoutMs });
-      if (p === "bing") return await searchBing(q, { count: n, recency: rec, fetchImpl, signal, timeoutMs });
-      if (p === "bing-rss") return await searchBingRss(q, { count: n, fetchImpl, signal, timeoutMs });
+      if (p === "ddg") return await searchDuckDuckGo(q, { count: n, recency: rec, globalLocale, fetchImpl, signal, timeoutMs });
+      if (p === "bing") return await searchBing(q, { count: n, recency: rec, globalLocale, fetchImpl, signal, timeoutMs });
+      if (p === "bing-rss") return await searchBingRss(q, { count: n, globalLocale, fetchImpl, signal, timeoutMs });
     } catch (e) {
       if (signal?.aborted) throw e;
       errors.push(`${PROVIDER_LABEL[p] || p}: ${e?.message || e}`);

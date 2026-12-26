@@ -107,7 +107,7 @@ LOCAL_MEMORY_DIR=
 - **대화 기록**: Claude Code 세션 대신 `STATE_DIR/sessions.json`의 `local.messages`에 저장합니다. `!요약`·`!초기화`·자동 압축도 같은 방식으로 동작합니다.
 - **샌드박스**: `SANDBOX=true`는 Claude Code 전용이라 로컬 백엔드에서는 켤 수 없습니다. `ALLOWED_TOOLS`와 `APPROVALS`로 실행 범위를 제한하세요.
 - **다른 사용자 기본 대화(게스트)**: `GUEST_CHAT=true`이면 `ALLOWED_USER_IDS`에 없는 사용자도 도구·파일·기억·서버 관리 없이 로컬 모델과 기본 대화만 할 수 있습니다(멘션·DM·`/작업`, `GUEST_CHANNEL_IDS` 채널). `GUEST_DAILY_LIMIT`(기본 30, 0=무제한)으로 하루 횟수를 제한합니다. `AGENT_BACKEND=local`에서만 켤 수 있습니다. 자세한 내용은 [다른 사용자와 기본 대화](usage.md#다른-사용자와-기본-대화-게스트)를 보세요.
-- **학습(지식 폴더·실시간 웹·배경 학습)**: `KNOWLEDGE_DIR`은 봇이 읽어 지식으로 저장할 글·코드 파일 폴더입니다. 비우면 `STATE_DIR/knowledge`를 쓰고, 봇을 켤 때와 10분마다 자동으로 다시 읽습니다. `AUTO_WEB_LEARN=true`(기본)이면 소유자 질문에 최신 정보가 필요하거나 모르는 질문일 때 실시간 웹 검색·페이지 읽기 결과를 지식으로 저장합니다(로컬 백엔드 전용, `false`로 끔). `AUTO_WEB_LEARN_INTERVAL_MIN`(기본 15분, 0=배경 학습 끔)마다 `AUTO_WEB_LEARN_BATCH`(기본 2개)개의 관심 주제·복습 후보 질문을 말을 걸지 않아도 백그라운드에서 학습합니다. 학습 상태(`learning.json`)는 `STATE_DIR`에 저장되며, `!학습`·`!금지어`·`!차단도메인`·`!지식` 명령은 소유자만 쓸 수 있습니다. 자세한 내용은 [학습](usage.md#학습-소유자-전용)을 보세요.
+- **학습(지식 폴더·실시간 웹·배경 학습)**: `KNOWLEDGE_DIR`은 봇이 읽어 지식으로 저장할 글·코드 파일 폴더입니다. 비우면 `STATE_DIR/knowledge`를 쓰고, 봇을 켤 때와 10분마다 자동으로 다시 읽습니다. `AUTO_WEB_LEARN=true`(기본)이면 소유자 질문에 최신 정보가 필요하거나 모르는 질문일 때 실시간 웹 검색·페이지 읽기 결과를 지식으로 저장합니다(로컬 백엔드 전용, `false`로 끔). `AUTO_WEB_LEARN_INTERVAL_MIN`(기본 15분, 0=배경 학습 끔)마다 `AUTO_WEB_LEARN_BATCH`(기본 2개)개의 관심 주제·복습 후보 질문을 말을 걸지 않아도 백그라운드에서 학습합니다. 학습이 성공한 주제는 검색 각도와 새 페이지 제목으로 만든 심화 질문 대기열(최대 24개)을 채워 계속 새 출처를 쌓고(지식 최대 1000개), 학습 상태(`learning.json`)는 `STATE_DIR`에 저장되며, `!학습`·`!금지어`·`!차단도메인`·`!지식` 명령은 소유자만 쓸 수 있습니다. 자세한 내용은 [학습](usage.md#학습-소유자-전용)을 보세요.
 - **확인**: `npm run selftest`가 `LOCAL_BASE_URL/v1/models`에 연결해 서버 상태와 모델 이름을 확인합니다.
 
 ## 자주 바꾸는 설정

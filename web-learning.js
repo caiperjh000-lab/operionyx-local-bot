@@ -92,6 +92,8 @@ export async function learnFromWeb(
     now = () => new Date(),
     searchImpl = searchWeb,
     fetchPageImpl = fetchWebPage,
+    translateImpl = null,
+    includeForeign = true,
   } = {},
 ) {
   const topic = cleanLine(rawTopic).slice(0, 200);
@@ -100,16 +102,79 @@ export async function learnFromWeb(
   const pubFlag = publicFlag === true ? true : publicFlag === false ? false : null;
   const count = Math.max(1, Math.min(5, Number.isFinite(Number(maxResults)) ? Math.floor(Number(maxResults)) : 3));
   const maxFetch = Math.max(0, Math.min(count, Number.isFinite(Number(maxPages)) ? Math.floor(Number(maxPages)) : 2));
-  let found;
-  try {
-    found = await searchImpl(topic, { count, recency });
-  } catch (e) {
-    return { ok: false, error: `웹 검색에 실패했어요: ${cleanLine(e?.message || e).slice(0, 200)}`, query: topic, provider: "" };
+  const hasKorean = /[가-힣]/.test(topic);
+  const validResults = (found) =>
+    (Array.isArray(found?.results) ? found.results : []).filter((r) => r && typeof r.url === "string" && /^https?:\/\//i.test(r.url)).slice(0, count);
+  const runSearch = async (query, opts) => {
+    try {
+      return { found: await searchImpl(query, opts), error: null };
+    } catch (e) {
+      return { found: null, error: e };
+    }
+  };
+
+  let original = null;
+  let originalError = null;
+  let foreign = null;
+  let foreignError = null;
+  let foreignQuery = "";
+  if (!hasKorean) {
+    // 이미 한국어가 아닌 주제는 전 세계 검색 결과를 바로 찾는다.
+    const r = await runSearch(topic, { count, recency, locale: "global" });
+    original = r.found;
+    originalError = r.error;
+  } else {
+    const r = await runSearch(topic, { count, recency });
+    original = r.found;
+    originalError = r.error;
+    if (includeForeign) {
+      let translated = "";
+      if (typeof translateImpl === "function") {
+        try {
+          translated = cleanLine(await translateImpl(topic)).replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").slice(0, 160);
+        } catch {
+          translated = "";
+        }
+        if (translated && (translated.length < 2 || /[가-힣]/.test(translated) || translated.toLowerCase() === topic.toLowerCase())) translated = "";
+      }
+      foreignQuery = translated || topic;
+      let fr = await runSearch(foreignQuery, { count, recency, locale: "global" });
+      // 최신순 필터를 걸었을 때 외국 자료가 없으면 필터를 풀고 한 번 더 찾는다
+      if (recency && (!fr.found || !validResults(fr.found).length)) {
+        const retry = await runSearch(foreignQuery, { count, recency: "", locale: "global" });
+        if (retry.found && validResults(retry.found).length) fr = retry;
+      }
+      foreign = fr.found;
+      foreignError = fr.error;
+    }
   }
-  const results = (Array.isArray(found?.results) ? found.results : [])
-    .filter((r) => r && typeof r.url === "string" && /^https?:\/\//i.test(r.url))
-    .slice(0, count);
-  if (!results.length) return { ok: false, error: "검색 결과를 찾지 못했어요.", query: topic, provider: found?.provider || "" };
+  const originalResults = validResults(original);
+  const foreignResults = validResults(foreign);
+  if (!originalResults.length && !foreignResults.length) {
+    const failed = !original && !foreign ? originalError || foreignError : originalError && !foreign ? originalError : foreignError && !original ? foreignError : null;
+    if (failed) return { ok: false, error: `웹 검색에 실패했어요: ${cleanLine(failed?.message || failed).slice(0, 200)}`, query: topic, provider: "" };
+    return { ok: false, error: "검색 결과를 찾지 못했어요.", query: topic, provider: original?.provider || foreign?.provider || "" };
+  }
+  // 원래 언어 결과와 외국어 검색 결과를 번갈아 합쳐 한국 자료와 외국 자료를 함께 쓰게 한다. 같은 URL은 한 번만.
+  const results = [];
+  const seenUrls = new Set();
+  const maxLen = Math.max(originalResults.length, foreignResults.length);
+  for (let i = 0; i < maxLen && results.length < count; i++) {
+    for (const r of [originalResults[i], foreignResults[i]]) {
+      if (!r || results.length >= count) continue;
+      const url = canonicalSource(r.url);
+      if (!url || seenUrls.has(url)) continue;
+      seenUrls.add(url);
+      results.push(r);
+    }
+  }
+  const foreignUsed = results.filter((r) => foreignResults.includes(r)).length;
+  const originalUsed = results.length - foreignUsed;
+  const providerNames = [...new Set([original?.provider, foreign?.provider].filter(Boolean))];
+  const found = {
+    provider: providerNames.length ? providerNames.join(" + ") : "web",
+    recencyApplied: !recency || (original?.recencyApplied !== false && (!foreign || foreign.recencyApplied !== false)),
+  };
 
   const fetched = await Promise.all(
     results.slice(0, maxFetch).map(async (r) => {
@@ -185,6 +250,9 @@ export async function learnFromWeb(
     failedPages,
     public: publicState,
     at,
+    foreignQuery: foreignUsed > 0 ? foreignQuery : "",
+    foreignCount: foreignUsed,
+    originalCount: originalUsed,
   };
 }
 
@@ -197,7 +265,11 @@ export function formatWebLearnResult(r) {
     `• 새로 ${r.added}개 · 갱신 ${r.updated}개 · ${pubText} · ${inline(r.provider || "web", 40)}${rec}${r.recency && r.recencyApplied === false ? " (검색 엔진 최신순 필터 미지원)" : ""}`,
   ];
   if (r.failedPages) lines.push(`• 페이지 읽기 실패 ${r.failedPages}개는 검색 요약으로 저장했어요.`);
-  if (r.topic) lines.push(`• 관심 주제 ${r.topic.added ? "자동 등록" : "갱신"}: **${inline(r.topic.topic, 80)}** (${formatEveryMin(r.topic.everyMin)}마다 백그라운드 학습)`);
+  if (r.foreignCount > 0 && r.foreignQuery) lines.push(`• 외국 자료도 함께 검색: "${inline(r.foreignQuery, 80)}" (${r.foreignCount}개 포함)`);
+  if (r.topic) {
+    const q = Number(r.topic.queue) > 0 ? ` · 심화 질문 ${r.topic.queue}개 대기` : "";
+    lines.push(`• 관심 주제 ${r.topic.added ? "자동 등록" : "갱신"}: **${inline(r.topic.topic, 80)}** (${formatEveryMin(r.topic.everyMin)}마다 배경 학습${q})`);
+  }
   r.entries.slice(0, 5).forEach((e, i) => {
     lines.push(`${i + 1}. ${e.updated ? "♻️" : "🆕"} **${inline(e.title, 100)}** (${e.kind === "web" ? "페이지" : "검색 요약"}, ${e.chars}자)\n   ${inline(e.source, 200)}`);
   });
@@ -295,7 +367,81 @@ export function createAutoWebLearner({
 export const TOPIC_DEFAULT_MIN = 360; // 직접 추가한 주제 기본: 6시간
 export const TOPIC_AUTO_MIN = 720; // 질문·웹 학습으로 자동 등록된 주제: 12시간
 export const MAX_WEB_TOPICS = 30;
-export const MAX_AUTO_TOPICS = 8;
+export const MAX_AUTO_TOPICS = 12;
+export const TOPIC_QUEUE_MAX = 24;
+export const TOPIC_SEARCHED_MAX = 64;
+
+// 관심 주제를 계속 심화 학습할 때 붙이는 검색 각도 (같은 주제라도 새 자료가 쌓이도록)
+const TOPIC_ANGLES = [
+  "개념 정리", "원리", "역사", "유래", "사례", "종류", "원인", "과정", "효과", "장단점",
+  "비교", "통계", "전망", "최신 동향", "전문가 의견", "초보 가이드", "자주 묻는 질문", "문제점", "해결 방법", "관련 용어",
+  "추천", "후기", "분석", "배경", "활용법", "주의사항", "대안", "정책", "트렌드", "심화",
+];
+const TOPIC_TRIM_HEAD = /^(?:오늘|어제|실시간|지금|현재|최신|최근|이번\s*주|이번\s*달|올해)\s+/i;
+const TOPIC_TRIM_TAIL = /\s*(?:알려줘|알려\s*주세요|설명해줘|설명해\s*주세요|정리해줘|검색해줘|찾아줘|뭐야|뭔가요|인가요|일까요|일까|궁금해)[?.!。]*$/i;
+
+/** 관심 주제에서 검색어를 만들 때 쓰는 핵심 주제 (앞의 시간 표현·뒤의 요청 표현을 뗀다). */
+export function topicBase(raw) {
+  let s = cleanLine(raw);
+  for (let i = 0; i < 3; i++) {
+    const next = s.replace(TOPIC_TRIM_HEAD, "").replace(TOPIC_TRIM_TAIL, "").replace(/[?？!。]+$/g, "").trim();
+    if (next === s) break;
+    s = next;
+  }
+  return s || cleanLine(raw);
+}
+
+/** 새로 읽은 페이지 제목에서 다음에 검색해 볼 만한 말을 뽑는다 (사이트 이름 꼬리는 뗀다). */
+function titleToQuery(title) {
+  let s = cleanLine(title);
+  s = (s.split(/\s+[|｜\-–—:·]\s+|\s*[|｜]\s*/)[0] || s).replace(/^["'“”‘’\[【(]+|[\]】)"'“”‘’]+$/g, "").replace(/\s+/g, " ").trim();
+  if (s.length < 4 || s.length > 80) return "";
+  if (/^(home|홈|뉴스|로그인|error|not found|access denied|404|500|weather|accuweather)$/i.test(s)) return "";
+  return s;
+}
+
+function markTopicSearched(topic, query) {
+  if (!Array.isArray(topic.searched)) topic.searched = [];
+  const q = cleanLine(query).slice(0, 120);
+  if (!q) return;
+  const key = q.toLowerCase();
+  if (!topic.searched.some((x) => String(x).toLowerCase() === key) && topic.searched.length < TOPIC_SEARCHED_MAX) topic.searched.push(q);
+}
+
+/**
+ * 주제의 심화 검색 대기열을 채운다. 검색 각도(개념·역사·사례·최신 동향 등)와 새 페이지 제목에서
+ * 아직 해 보지 않은 검색어를 골라 최대 24개까지 쌓는다. 실제 검색은 최대 64개까지만 한다.
+ */
+export function enqueueTopicExpansion(topic, { extraTitles = [] } = {}) {
+  if (!topic || typeof topic.topic !== "string") return 0;
+  if (!Array.isArray(topic.queue)) topic.queue = [];
+  if (!Array.isArray(topic.searched)) topic.searched = [];
+  const norm = (s) => cleanLine(s).toLowerCase();
+  const known = new Set([...topic.queue, ...topic.searched].map(norm));
+  if (norm(topic.topic)) known.add(norm(topic.topic));
+  const base = topicBase(topic.topic);
+  known.add(norm(base));
+  const candidates = [];
+  // 새 페이지 제목에서 나온 질문을 먼저 넣어, 읽은 자료에서 이어지는 주제로 자연스럽게 확장되게 한다.
+  for (const title of Array.isArray(extraTitles) ? extraTitles : []) {
+    const q = titleToQuery(title);
+    if (q) candidates.push(q);
+  }
+  for (const angle of TOPIC_ANGLES) candidates.push(`${base} ${angle}`);
+  for (const angle of ["핵심 요약", "예시", "쉽게 설명"]) candidates.push(`${base} ${angle}`);
+  let added = 0;
+  for (const c of candidates) {
+    if (topic.queue.length >= TOPIC_QUEUE_MAX) break;
+    if (topic.searched.length + topic.queue.length >= TOPIC_SEARCHED_MAX) break;
+    const query = cleanLine(c).slice(0, 120);
+    const key = norm(query);
+    if (query.length < 3 || known.has(key)) continue;
+    known.add(key);
+    topic.queue.push(query);
+    added += 1;
+  }
+  return added;
+}
 
 export function formatEveryMin(min) {
   const n = Math.max(15, Math.min(10080, Math.floor(Number(min) || TOPIC_DEFAULT_MIN)));
@@ -390,6 +536,10 @@ export function addWebTopic(
     lastRun: lastRun === null || lastRun === undefined ? "" : cleanLine(lastRun).slice(0, 40),
     lastCount: 0,
     lastError: "",
+    lastQuery: "",
+    expansions: 0,
+    queue: [],
+    searched: [],
   };
   state.topics.push(entry);
   return { ok: true, added: true, topic: entry };
@@ -423,8 +573,10 @@ export function formatWebTopics(state) {
     const pub = t.public === true ? "🌐 공개" : t.public === false ? "🔒 비공개" : "🔒 새 자료 비공개";
     const last = t.lastRun ? ` · 마지막 ${inline(t.lastRun, 20).replace("T", " ").slice(5, 16)}` : " · 아직 학습 전";
     const cnt = t.lastCount ? ` · ${t.lastCount}개` : "";
+    const expand = Number(t.expansions) > 0 || (Array.isArray(t.queue) && t.queue.length > 0) ? ` · 심화 ${Number(t.expansions) || 0}회${Array.isArray(t.queue) && t.queue.length ? ` (대기 ${t.queue.length})` : ""}` : "";
+    const lastQ = t.lastQuery && t.lastQuery.toLowerCase() !== t.topic.toLowerCase() ? ` · 최근 검색: ${inline(t.lastQuery, 60)}` : "";
     const err = t.lastError ? ` · ⚠️ ${inline(t.lastError, 80)}` : "";
-    return `${i + 1}. **${inline(t.topic, 100)}** · ${formatEveryMin(t.everyMin)}마다 · ${pub}${t.auto ? " · 자동" : ""}${last}${cnt}${err}`;
+    return `${i + 1}. **${inline(t.topic, 100)}** · ${formatEveryMin(t.everyMin)}마다 · ${pub}${t.auto ? " · 자동" : ""}${last}${cnt}${expand}${lastQ}${err}`;
   });
   return `${header}\n${lines.join("\n")}\n\n${usage}`;
 }
@@ -471,18 +623,25 @@ export function createBackgroundWebLearner({ learn = learnFromWeb, save = () => 
           const at = Date.parse(t.lastRun || t.at || 0);
           return Number.isFinite(at) ? at : 0;
         };
-        const due = state.topics.filter(
-          (t) => t && t.topic && (!t.lastRun || !Number.isFinite(Date.parse(t.lastRun)) || nowMs - Date.parse(t.lastRun) >= Math.max(15, Number(t.everyMin) || 360) * 60_000),
-        );
+        const baseDue = (t) => {
+          const last = Date.parse(t.lastRun || "");
+          return !t.lastRun || !Number.isFinite(last) || nowMs - last >= Math.max(15, Number(t.everyMin) || 360) * 60_000;
+        };
+        const due = state.topics.filter((t) => {
+          if (!t || !t.topic) return false;
+          if (baseDue(t)) return true;
+          return Array.isArray(t.queue) && t.queue.length > 0; // 기본 갱신 때가 아니어도 심화 대기열이 있으면 조금씩 계속 배운다
+        });
         const queue = [];
-        for (const t of due.filter((t) => !t.auto).sort((a, b) => ageOf(a) - ageOf(b))) queue.push({ kind: "topic", topic: t });
+        // ① 직접 추가한 주제의 기본 갱신(주기 도래) → ② 복습 후보 질문 → ③ 자동 주제·심화 대기열(오래된 순)
+        for (const t of due.filter((t) => !t.auto && baseDue(t)).sort((a, b) => ageOf(a) - ageOf(b))) queue.push({ kind: "topic", topic: t });
         for (const q of state.questions) {
           if (!q || !q.text) continue;
           const last = Date.parse(q.lastTryAt || 0);
           if (Number.isFinite(last) && nowMs - last < 30 * 60_000) continue; // 실패한 질문은 30분 뒤에 다시 시도
           queue.push({ kind: "question", q });
         }
-        for (const t of due.filter((t) => t.auto).sort((a, b) => ageOf(a) - ageOf(b))) queue.push({ kind: "topic", topic: t });
+        for (const t of due.filter((t) => t.auto || !baseDue(t)).sort((a, b) => ageOf(a) - ageOf(b))) queue.push({ kind: "topic", topic: t });
         const todo = queue.slice(0, limit);
         const processed = [];
         if (!todo.length) return { skipped: false, processed };
@@ -491,10 +650,16 @@ export function createBackgroundWebLearner({ learn = learnFromWeb, save = () => 
         for (const item of todo) {
           if (item.kind === "topic") {
             const t = item.topic;
+            if (!Array.isArray(t.queue)) t.queue = [];
+            if (!Array.isArray(t.searched)) t.searched = [];
+            const expanded = t.queue.length > 0;
+            const query = expanded ? t.queue.shift() : t.topic;
+            if (expanded) markTopicSearched(t, query);
+            const recency = expanded ? (/(최신|최근|요즘)/.test(query) ? "month" : "") : t.recency || "";
             let r;
             try {
-              r = await learn(state, t.topic, {
-                recency: t.recency || "",
+              r = await learn(state, query, {
+                recency,
                 publicFlag: t.public === true ? true : t.public === false ? false : null,
                 maxResults: 3,
                 maxPages: 2,
@@ -504,18 +669,24 @@ export function createBackgroundWebLearner({ learn = learnFromWeb, save = () => 
               r = { ok: false, error: cleanLine(e?.message || e).slice(0, 200) };
             }
             t.lastRun = nowIso;
+            t.lastQuery = cleanLine(query).slice(0, 120);
+            const kindLabel = expanded ? "심화" : "주제";
             if (r && r.ok) {
               t.lastCount = (r.added || 0) + (r.updated || 0);
               t.lastError = "";
-              recordLearningActivity(state, { at: nowIso, event: "topic", topic: t.topic, added: r.added || 0, updated: r.updated || 0, ok: true, note: r.provider || "" });
-              log("info", `배경 학습(주제): "${cleanLine(t.topic).slice(0, 80)}" · 새로 ${r.added || 0} · 갱신 ${r.updated || 0} (${cleanLine(r.provider || "web")})`);
-              processed.push({ kind: "topic", topic: t.topic, ok: true, added: r.added || 0, updated: r.updated || 0 });
+              if (expanded) t.expansions = Math.min(9999, (Number(t.expansions) || 0) + 1);
+              enqueueTopicExpansion(t, { extraTitles: (Array.isArray(r.entries) ? r.entries : []).map((e) => e?.title).filter(Boolean) });
+              recordLearningActivity(state, {
+                at: nowIso, event: "topic", topic: t.topic, added: r.added || 0, updated: r.updated || 0, ok: true, note: `${r.provider || "web"}${expanded ? " · 심화" : ""}`,
+              });
+              log("info", `배경 학습(${kindLabel}): "${cleanLine(t.topic).slice(0, 80)}"${expanded ? ` ← "${cleanLine(query).slice(0, 60)}"` : ""} · 새로 ${r.added || 0} · 갱신 ${r.updated || 0} (${cleanLine(r.provider || "web")})`);
+              processed.push({ kind: "topic", topic: t.topic, query, expanded, ok: true, added: r.added || 0, updated: r.updated || 0 });
             } else {
               t.lastCount = 0;
               t.lastError = cleanLine(r?.error || "알 수 없는 오류").slice(0, 200);
               recordLearningActivity(state, { at: nowIso, event: "topic", topic: t.topic, added: 0, updated: 0, ok: false, note: t.lastError });
-              log("warn", `배경 학습 실패(주제): "${cleanLine(t.topic).slice(0, 80)}" — ${t.lastError}`);
-              processed.push({ kind: "topic", topic: t.topic, ok: false, error: t.lastError });
+              log("warn", `배경 학습 실패(${kindLabel}): "${cleanLine(t.topic).slice(0, 80)}"${expanded ? ` ← "${cleanLine(query).slice(0, 60)}"` : ""} — ${t.lastError}`);
+              processed.push({ kind: "topic", topic: t.topic, query, expanded, ok: false, error: t.lastError });
             }
             changed = true;
           } else {
@@ -531,7 +702,8 @@ export function createBackgroundWebLearner({ learn = learnFromWeb, save = () => 
             if (r && r.ok) {
               const idx = state.questions.indexOf(q);
               if (idx >= 0) state.questions.splice(idx, 1);
-              addWebTopic(state, q.text, { recency: inferRecency(q.text), publicFlag: null, auto: true, by: "background", now: nowIso, lastRun: nowIso });
+              const resolved = addWebTopic(state, q.text, { recency: inferRecency(q.text), publicFlag: null, auto: true, by: "background", now: nowIso, lastRun: nowIso });
+              if (resolved.ok) enqueueTopicExpansion(resolved.topic, { extraTitles: (Array.isArray(r.entries) ? r.entries : []).map((e) => e?.title).filter(Boolean) });
               recordLearningActivity(state, {
                 at: nowIso, event: "question", topic: q.text, added: r.added || 0, updated: r.updated || 0, ok: true, note: "복습 후보 질문을 웹에서 배움",
               });

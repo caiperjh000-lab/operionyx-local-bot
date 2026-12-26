@@ -93,7 +93,7 @@ function sanitizeLearning(data) {
       at: String(k.at ?? "").slice(0, 40),
       updatedAt: String(k.updatedAt ?? k.at ?? "").slice(0, 40),
     });
-    if (knowledge.length >= 300) break;
+    if (knowledge.length > 1000) knowledge.splice(0, knowledge.length - 1000);
   }
   const questions = [];
   for (const q of Array.isArray(d.questions) ? d.questions : []) {
@@ -118,9 +118,28 @@ function sanitizeLearning(data) {
     const topic = String(t.topic ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
     if (topic.length < 2 || topics.some((x) => x.topic.toLowerCase() === topic.toLowerCase())) continue;
     const auto = t.auto === true;
-    if (auto && autoTopics >= 8) continue;
+    if (auto && autoTopics >= 12) continue;
     if (auto) autoTopics += 1;
     const everyMin = Number.isFinite(Number(t.everyMin)) ? Math.max(15, Math.min(10080, Math.floor(Number(t.everyMin)))) : auto ? 720 : 360;
+    const queue = [];
+    const searched = [];
+    const seenQueries = new Set();
+    for (const q of Array.isArray(t.queue) ? t.queue : []) {
+      const v = String(q ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+      const key = v.toLowerCase();
+      if (v.length < 2 || seenQueries.has(key)) continue;
+      seenQueries.add(key);
+      queue.push(v);
+      if (queue.length >= 24) break;
+    }
+    for (const q of Array.isArray(t.searched) ? t.searched : []) {
+      const v = String(q ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+      const key = v.toLowerCase();
+      if (v.length < 2 || seenQueries.has(key)) continue;
+      seenQueries.add(key);
+      searched.push(v);
+      if (searched.length >= 64) break;
+    }
     topics.push({
       topic,
       recency: ["day", "week", "month", "year"].includes(t.recency) ? t.recency : "",
@@ -132,6 +151,10 @@ function sanitizeLearning(data) {
       lastRun: String(t.lastRun ?? "").slice(0, 40),
       lastCount: Number.isFinite(Number(t.lastCount)) ? Math.max(0, Math.min(9999, Math.floor(Number(t.lastCount)))) : 0,
       lastError: String(t.lastError ?? "").replace(/\s+/g, " ").slice(0, 200),
+      lastQuery: String(t.lastQuery ?? "").replace(/\s+/g, " ").trim().slice(0, 120),
+      expansions: Number.isFinite(Number(t.expansions)) ? Math.max(0, Math.min(9999, Math.floor(Number(t.expansions)))) : 0,
+      queue,
+      searched,
     });
     if (topics.length >= 30) break;
   }
@@ -215,7 +238,7 @@ export function addKnowledge(state, { title, text, source = "", kind = "note", p
     updatedAt: at || new Date().toISOString(),
   };
   state.knowledge.push(entry);
-  if (state.knowledge.length > 300) state.knowledge.splice(0, state.knowledge.length - 300);
+  if (state.knowledge.length > 1000) state.knowledge.splice(0, state.knowledge.length - 1000);
   return { ok: true, index: state.knowledge.length, entry, seq: ++knowledgeSeq };
 }
 
@@ -305,7 +328,7 @@ export function syncKnowledgeFolder(state, dir, { maxFiles = 100, maxFileBytes =
       return true;
     });
   }
-  if (state.knowledge.length > 300) state.knowledge.splice(0, state.knowledge.length - 300);
+  if (state.knowledge.length > 1000) state.knowledge.splice(0, state.knowledge.length - 1000);
   return { added, updated, removed, files: files.length };
 }
 

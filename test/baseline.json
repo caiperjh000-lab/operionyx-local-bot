@@ -710,6 +710,19 @@
         "test/web-learning.test.js › !learn topic·activity 명령: 관심 주제 추가와 즉시 학습, 목록·삭제·활동 보기",
         "test/web-learning.test.js › 배경 학습기: 관심 주제와 복습 질문을 주기적으로 처리하고 결과·실패를 기록한다"
       ]
+    },
+    {
+      "task": "continuous-learning",
+      "tests": [
+        "test/web-learning.test.js › 계속 데이터 쌓기: 심화 질문 대기열과 새 페이지 제목으로 한 주제를 계속 확장한다",
+        "test/web-learning.test.js › 지식 저장 한도: learning.json의 지식은 최대 1000개까지 쌓고 오래된 것부터 정리한다"
+      ]
+    },
+    {
+      "task": "foreign-sources",
+      "tests": [
+        "test/web-learning.test.js › 외국 자료 함께 찾기: 한국어 주제를 영어로 번역해 전 세계 결과를 섞고, 번역 실패·외국 검색 실패도 처리한다"
+      ]
     }
   ],
   "reasons": {

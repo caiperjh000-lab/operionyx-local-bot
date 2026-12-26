@@ -4,12 +4,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { emptyLearning, handleLearningCommand, saveLearning, searchKnowledge, formatKnowledgeContext } from "../learning.js";
+import { emptyLearning, handleLearningCommand, loadLearning, saveLearning, searchKnowledge, formatKnowledgeContext } from "../learning.js";
 import {
-  MAX_AUTO_TOPICS, MAX_WEB_TOPICS, addWebTopic, canonicalSource, createAutoWebLearner, createBackgroundWebLearner, formatLearningActivity,
-  formatWebLearnResult, formatWebTopics, inferRecency, learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, planAutoWebLearning,
-  recordLearningActivity,
+  MAX_AUTO_TOPICS, MAX_WEB_TOPICS, TOPIC_QUEUE_MAX, TOPIC_SEARCHED_MAX, addWebTopic, canonicalSource, createAutoWebLearner, createBackgroundWebLearner,
+  enqueueTopicExpansion, formatLearningActivity, formatWebLearnResult, formatWebTopics, inferRecency, learnFromWeb, parseWebLearnArgs,
+  parseWebTopicArgs, planAutoWebLearning, recordLearningActivity, topicBase,
 } from "../web-learning.js";
+import { searchWeb } from "../web-tools.js";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "op-web-learning-"));
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }));
@@ -39,6 +40,7 @@ test("웹 학습: 페이지를 읽어 저장하고, 실패한 페이지는 검�
   const fetchCalls = [];
   const searchImpl = async (query, opts) => {
     searchCalls.push({ query, ...opts });
+    if (opts.locale === "global") return { provider: "TestSearch", results: [] };
     return { provider: "TestSearch", results: SEARCH_RESULTS };
   };
   const baseFetch = makeFetch();
@@ -50,7 +52,11 @@ test("웹 학습: 페이지를 읽어 저장하고, 실패한 페이지는 검�
     recency: "day", maxResults: 3, maxPages: 2, by: "1", now: fixedNow, searchImpl, fetchPageImpl,
   });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual(searchCalls, [{ query: "테스트 소식", count: 3, recency: "day" }]);
+  assert.deepEqual(searchCalls, [
+    { query: "테스트 소식", count: 3, recency: "day" },
+    { query: "테스트 소식", count: 3, recency: "day", locale: "global" }, // 번역기가 없으면 같은 검색어로 외국 자료도 한 번 더 찾는다
+    { query: "테스트 소식", count: 3, recency: "", locale: "global" }, // 최신순 필터로 외국 자료가 없으면 필터를 풀고 재시도
+  ]);
   assert.deepEqual(fetchCalls.map((c) => c.url), [SEARCH_RESULTS[0].url, SEARCH_RESULTS[1].url]);
   assert.equal(fetchCalls[0].opts.maxChars, 12000);
   assert.equal(r.provider, "TestSearch");
@@ -518,7 +524,13 @@ test("배경 학습기: 관심 주제와 복습 질문을 주기적으로 처리
     "자동 주제": { ok: false, error: "검색 시간 초과" },
   };
   const learner = createBackgroundWebLearner({
-    learn: async (st, query, opts) => { calls.push({ query, ...opts }); return results[query] || { ok: false, error: "예상 밖 질문" }; },
+    learn: async (st, query, opts) => {
+      calls.push({ query, ...opts });
+      if (query.startsWith("수동 주제 ") && query !== "수동 주제") {
+        return { ok: true, added: 1, updated: 0, provider: "TestSearch", entries: [{ title: "수동 주제 심화 기사 | 테스트" }] };
+      }
+      return results[query] || { ok: false, error: "예상 밖 질문" };
+    },
     save: () => { saves += 1; saveLearning(path.join(tmp, "learning-bg.json"), st); },
     log: (level, msg) => { logs.push([level, msg]); },
     now: () => now,
@@ -539,10 +551,15 @@ test("배경 학습기: 관심 주제와 복습 질문을 주기적으로 처리
   assert.equal(manual.lastRun, now.toISOString());
   assert.equal(manual.lastCount, 3);
   assert.equal(manual.lastError, "");
+  assert.equal(manual.lastQuery, "수동 주제");
+  assert.equal(manual.expansions, 0);
+  assert.equal(manual.queue.length, 24, "학습이 성공하면 계속 심화 학습할 검색어를 채워 둔다");
+  assert.ok(manual.queue.some((q) => q.startsWith("수동 주제 ")), "주제에 검색 각도를 붙인 심화 질문");
   assert.ok(!state.questions.some((q) => q.text === "광개토대왕은 언제 즉위했어?"), "질문을 해결하면 복습 후보에서 뺌");
   assert.ok(state.questions.some((q) => q.text === "방금 실패한 질문은 뭐야?"), "최근 시도한 질문은 아직 건너뜀");
   const fromQ = state.topics.find((t) => t.topic === "광개토대왕은 언제 즉위했어?");
   assert.ok(fromQ && fromQ.auto === true && fromQ.lastRun === now.toISOString(), "해결한 질문은 자동 관심 주제로 등록");
+  assert.equal(fromQ.queue.length, 24, "해결한 질문도 계속 심화 학습 대기열을 채운다");
   assert.equal(state.topics.find((t) => t.topic === "자동 주제").lastRun, "2026-12-25T00:00:00.000Z", "1회차에는 아직 처리 전");
   assert.equal(notDue.lastRun, "2026-12-26T02:30:00.000Z");
   assert.equal(state.activity.length, 2);
@@ -554,21 +571,38 @@ test("배경 학습기: 관심 주제와 복습 질문을 주기적으로 처리
   assert.ok(logs.some(([level, msg]) => level === "info" && /배경 학습\(주제\): "수동 주제"/.test(msg)));
   assert.ok(logs.some(([level, msg]) => level === "info" && /배경 학습\(질문 해결\)/.test(msg)));
 
-  // 2회차: 최근 시도한 질문은 건너뛰고, 기한이 된 자동 주제가 실패해도 기록을 남긴다
+  // 2회차: 최근 시도한 질문은 건너뛰고, 기한이 된 자동 주제(실패)와 수동 주제의 심화 질문을 처리한다
   r = await learner.runCycle(state);
-  assert.deepEqual(r.processed.map((p) => [p.kind, p.topic, p.ok]), [["topic", "자동 주제", false]]);
+  assert.deepEqual(
+    r.processed.map((p) => [p.kind, p.topic, p.query, p.expanded, p.ok]),
+    [
+      ["topic", "자동 주제", "자동 주제", false, false],
+      ["topic", "수동 주제", "수동 주제 개념 정리", true, true],
+    ],
+  );
   const auto = state.topics.find((t) => t.topic === "자동 주제");
   assert.equal(auto.lastRun, now.toISOString());
   assert.equal(auto.lastCount, 0);
   assert.equal(auto.lastError, "검색 시간 초과");
+  assert.equal(manual.expansions, 1);
+  assert.equal(manual.lastQuery, "수동 주제 개념 정리");
+  assert.equal(manual.lastCount, 1);
+  assert.equal(manual.lastError, "", "심화 학습 성공으로 이전 오류를 지움");
+  assert.ok(manual.searched.includes("수동 주제 개념 정리"));
+  assert.equal(manual.queue.length, 24, "하나 처리한 뒤 다음 심화 질문으로 대기열을 다시 채움");
+  assert.ok(!manual.queue.includes("수동 주제 개념 정리"), "이미 한 질문은 다시 넣지 않음");
   assert.equal(saves, 2);
-  assert.equal(state.activity.at(-1).ok, false);
+  assert.equal(state.activity.at(-2).ok, false);
+  assert.equal(state.activity.at(-2).event, "topic");
+  assert.match(state.activity.at(-2).note, /검색 시간 초과/);
+  assert.equal(state.activity.at(-1).ok, true);
   assert.equal(state.activity.at(-1).event, "topic");
-  assert.match(state.activity.at(-1).note, /검색 시간 초과/);
+  assert.match(state.activity.at(-1).note, /TestSearch · 심화/);
   assert.ok(logs.some(([level, msg]) => level === "warn" && /배경 학습 실패\(주제\): "자동 주제"/.test(msg)));
+  assert.ok(logs.some(([level, msg]) => level === "info" && /배경 학습\(심화\): "수동 주제" ← "수동 주제 개념 정리"/.test(msg)));
 
-  // 3회차: 할 일이 없으면 아무것도 하지 않고 저장도 안 함
-  r = await learner.runCycle(state);
+  // 할 일이 없으면 아무것도 하지 않고 저장도 안 함
+  r = await learner.runCycle(emptyLearning());
   assert.deepEqual(r.processed, []);
   assert.equal(saves, 2);
 
@@ -640,4 +674,237 @@ test("배경 학습기: 관심 주제와 복습 질문을 주기적으로 처리
   assert.match(eState.topics[0].lastError, /연결 끊김/);
   assert.ok(eLogs.some(([level, msg]) => level === "warn" && /연결 끊김/.test(msg)));
   assert.deepEqual((await throwing.runCycle(emptyLearning())).processed, []);
+});
+
+test("계속 데이터 쌓기: 심화 질문 대기열과 새 페이지 제목으로 한 주제를 계속 확장한다", async () => {
+  assert.equal(topicBase("오늘 비트코인 가격 알려줘"), "비트코인 가격");
+  assert.equal(topicBase("최신 AI 뉴스 알려 주세요?"), "AI 뉴스");
+  assert.equal(topicBase("조선시대"), "조선시대");
+
+  // 대기열: 핵심 주제 + 검색 각도, 새 페이지 제목(사이트 꼬리 제거), 중복 제외, 최대 24개
+  const t = addWebTopic(emptyLearning(), "오늘 비트코인 가격 알려줘", { auto: true, now: NOW, lastRun: NOW }).topic;
+  let added = enqueueTopicExpansion(t, { extraTitles: ["비트코인 반감기란? | 코인뉴스", "홈", "짧", "비트코인 가격 개념 정리"] });
+  assert.equal(added, TOPIC_QUEUE_MAX);
+  assert.equal(t.queue.length, TOPIC_QUEUE_MAX);
+  assert.ok(t.queue.every((q) => !/알려줘|오늘/.test(q)), "정리한 핵심 주제로 검색어를 만든다");
+  assert.ok(t.queue.includes("비트코인 반감기란?"), "새 페이지 제목에서 뽑은 질문이 먼저 들어감");
+  assert.ok(t.queue.includes("비트코인 가격 개념 정리"));
+  assert.equal(new Set(t.queue.map((q) => q.toLowerCase())).size, TOPIC_QUEUE_MAX, "대기열에 중복 없음");
+  assert.equal(enqueueTopicExpansion(t), 0, "가득 차면 더 넣지 않음");
+  // 하나를 처리해 자리가 나면 새 페이지 제목에서 뽑은 질문이 들어온다
+  const firstQuery = t.queue.shift();
+  t.searched.push(firstQuery);
+  const added2 = enqueueTopicExpansion(t, { extraTitles: ["새 페이지 제목 | 사이트", "홈"] });
+  assert.equal(added2, 1);
+  assert.ok(t.queue.includes("새 페이지 제목"), "사이트 이름 꼬리를 뗀 제목이 다음 심화 질문이 됨");
+  // 같은 제목이 또 와도 중복으로 넣지 않는다 (처리한 것은 완료 목록에서 걸러짐)
+  t.queue.splice(t.queue.indexOf("새 페이지 제목"), 1);
+  t.searched.push("새 페이지 제목");
+  enqueueTopicExpansion(t, { extraTitles: ["새 페이지 제목 | 다른 사이트", firstQuery] });
+  assert.ok(!t.queue.includes("새 페이지 제목"));
+  assert.ok(!t.queue.includes(firstQuery));
+  const combined = [...t.queue, ...t.searched].map((q) => q.toLowerCase());
+  assert.equal(new Set(combined).size, combined.length, "대기열과 완료 목록 사이에 중복이 생기지 않음");
+
+  // 배경 학습이 기본 질문 → 심화 질문 순으로 계속 돌면서 서로 다른 출처를 지식으로 쌓는다
+  const state = emptyLearning();
+  addWebTopic(state, "오늘 비트코인 가격 알려줘", { auto: true, now: NOW, lastRun: "2026-12-25T12:00:00.000Z" });
+  let clock = new Date("2026-12-26T03:00:00.000Z");
+  let pageSeq = 0;
+  const queries = [];
+  const learner = createBackgroundWebLearner({
+    learn: async (st, query, opts) => {
+      queries.push({ query, ...opts });
+      const u = `https://news.example.com/${encodeURIComponent(query)}`;
+      return learnFromWeb(st, query, {
+        recency: opts.recency, publicFlag: opts.publicFlag, maxResults: 1, maxPages: 1, by: opts.by, now: () => clock,
+        searchImpl: async (q) => ({ provider: "TestSearch", results: [{ title: `${q} 기사 | 예시`, url: u, snippet: `${q} 요약` }] }),
+        fetchPageImpl: async (url) => {
+          const q = decodeURIComponent(url.split("/").pop());
+          pageSeq += 1;
+          const title = pageSeq === 1 ? "비트코인 시세 분석 | 예시" : `비트코인 심화 주제 ${pageSeq} | 예시`;
+          return { url, title, text: `${q}에 대한 자세한 본문입니다. ${"내용 ".repeat(20)}` };
+        },
+      });
+    },
+    save: () => {},
+    log: () => {},
+    now: () => clock,
+    batchSize: 2,
+  });
+  for (let i = 0; i < 13; i++) {
+    const r = await learner.runCycle(state);
+    assert.equal(r.processed[0].topic, "오늘 비트코인 가격 알려줘");
+    assert.equal(r.processed[0].ok, true);
+    clock = new Date(clock.getTime() + 15 * 60_000);
+  }
+  const topic = state.topics[0];
+  assert.equal(topic.expansions, 12, "기본 학습 1번 뒤 12번의 심화 학습");
+  assert.equal(queries[0].query, "오늘 비트코인 가격 알려줘");
+  assert.equal(queries[1].query, "비트코인 시세 분석", "첫 페이지 제목에서 이어지는 심화 질문");
+  assert.equal(queries[1].recency, "", "심화 질문은 기본 신선도 필터 없이");
+  assert.equal(state.knowledge.length, 13, "질문마다 새 출처가 쌓여 13개");
+  assert.equal(new Set(state.knowledge.map((k) => k.source)).size, 13);
+  assert.ok(state.knowledge.every((k) => k.kind === "web" && k.public === false));
+  assert.equal(topic.queue.length, TOPIC_QUEUE_MAX, "심화 질문이 계속 보충됨");
+  assert.ok(topic.searched.length >= 12);
+  const allQueries = [...topic.queue, ...topic.searched].map((q) => q.toLowerCase());
+  assert.equal(new Set(allQueries).size, allQueries.length, "대기열과 완료 목록 사이에도 중복 없음");
+
+  // 계속 돌면 같은 주제에서 최대 64개 심화 질문까지 확장하고, 그 뒤에는 기본 주기 갱신만 남는다
+  for (let i = 0; i < 80 && topic.queue.length > 0; i++) {
+    await learner.runCycle(state);
+    clock = new Date(clock.getTime() + 15 * 60_000);
+  }
+  assert.equal(topic.queue.length, 0);
+  assert.equal(topic.searched.length, TOPIC_SEARCHED_MAX);
+  assert.equal(topic.expansions, TOPIC_SEARCHED_MAX);
+  assert.ok(topic.searched.some((q) => q.includes("심화 주제")), "새 페이지 제목에서 뽑은 질문도 심화 학습에 들어감");
+  assert.equal(state.knowledge.length, 1 + TOPIC_SEARCHED_MAX, "기본 1개 + 심화 64개 = 서로 다른 출처 65개가 누적");
+  assert.equal(new Set(state.knowledge.map((k) => k.source)).size, 1 + TOPIC_SEARCHED_MAX);
+  // 대기열이 비고 기본 갱신 때가 되면 다시 기본 질문으로 최신 자료를 받아 온다
+  const before = state.knowledge.length;
+  clock = new Date(clock.getTime() + 13 * 3600_000);
+  const later = await learner.runCycle(state);
+  assert.equal(later.processed[0].expanded, false);
+  assert.equal(later.processed[0].query, "오늘 비트코인 가격 알려줘");
+  assert.equal(state.knowledge.length, before, "같은 기본 출처는 새로 쌓지 않고 갱신");
+  assert.equal(topic.expansions, TOPIC_SEARCHED_MAX);
+});
+
+test("지식 저장 한도: learning.json의 지식은 최대 1000개까지 쌓고 오래된 것부터 정리한다", () => {
+  const many = emptyLearning();
+  for (let i = 0; i < 1005; i++) many.knowledge.push({ title: `지식 ${i}`, text: `내용 ${i}`, source: `https://example.com/${i}`, kind: "web", public: false, by: "1", at: NOW, updatedAt: NOW });
+  const file = path.join(tmp, "learning-many.json");
+  saveLearning(file, many);
+  const loaded = loadLearning(file);
+  assert.equal(loaded.knowledge.length, 1000);
+  assert.equal(loaded.knowledge[0].title, "지식 5", "넘친 오래된 지식은 버림");
+  assert.equal(loaded.knowledge.at(-1).title, "지식 1004");
+});
+
+test("외국 자료 함께 찾기: 한국어 주제를 영어로 번역해 전 세계 결과를 섞고, 번역 실패·외국 검색 실패도 처리한다", async () => {
+  const calls = [];
+  const translated = [];
+  const KR = [
+    { title: "비트코인 시세", url: "https://news.kr.example/btc", snippet: "국내 시세" },
+    { title: "비트코인 전망", url: "https://news.kr.example/outlook", snippet: "국내 전망" },
+    { title: "비트코인 차트", url: "https://news.kr.example/chart", snippet: "국내 차트" },
+  ];
+  const FOREIGN = [
+    { title: "Bitcoin price today", url: "https://news.global.example/btc", snippet: "global btc" },
+    { title: "Bitcoin market outlook", url: "https://news.global.example/outlook", snippet: "global outlook" },
+  ];
+  const searchImpl = async (q, opts = {}) => {
+    calls.push({ q, ...opts });
+    if (opts.locale === "global") return { provider: "GlobalSearch", results: FOREIGN };
+    return { provider: "KoreanSearch", results: KR };
+  };
+  const fetchPageImpl = async (url) => ({
+    url,
+    title: url.includes("global") ? "Bitcoin Price Today" : "비트코인 시세",
+    text: `${url} 에 대한 본문입니다. ${"자세한 내용 ".repeat(20)}`,
+  });
+
+  const r = await learnFromWeb(emptyLearning(), "오늘 비트코인 가격", {
+    recency: "day", maxResults: 3, maxPages: 2, by: "1", now: fixedNow, searchImpl, fetchPageImpl,
+    translateImpl: async (q) => { translated.push(q); return '"Bitcoin price today"'; },
+  });
+  assert.equal(r.ok, true);
+  assert.deepEqual(translated, ["오늘 비트코인 가격"], "한국어 주제만 번역해 외국 검색어를 만든다");
+  assert.deepEqual(calls, [
+    { q: "오늘 비트코인 가격", count: 3, recency: "day" },
+    { q: "Bitcoin price today", count: 3, recency: "day", locale: "global" },
+  ]);
+  assert.equal(r.provider, "KoreanSearch + GlobalSearch");
+  assert.equal(r.foreignQuery, "Bitcoin price today");
+  assert.equal(r.originalCount, 2);
+  assert.equal(r.foreignCount, 1);
+  assert.equal(r.added, 3);
+  // 결과 순서: 한국 1 → 외국 1 → 한국 2 (외국 자료가 실제로 포함됨)
+  assert.equal(r.entries.length, 3);
+  assert.deepEqual(r.entries.map((e) => e.source), ["https://news.kr.example/btc", "https://news.global.example/btc", "https://news.kr.example/outlook"]);
+  assert.equal(r.entries[1].title, "Bitcoin Price Today");
+  assert.equal(r.entries[1].kind, "web");
+  const out = formatWebLearnResult(r);
+  assert.match(out, /외국 자료도 함께 검색: "Bitcoin price today" \(1개 포함\)/);
+  assert.match(out, /KoreanSearch \+ GlobalSearch/);
+
+  // 번역 결과가 한국어이거나 번역이 실패하면 원래 검색어로 외국 검색을 시도한다 (locale: global)
+  calls.length = 0;
+  const r2 = await learnFromWeb(emptyLearning(), "서울 날씨", { maxResults: 2, maxPages: 1, maxChars: 1000, now: fixedNow, searchImpl, fetchPageImpl, translateImpl: async () => "서울 날씨" });
+  assert.equal(r2.ok, true);
+  assert.equal(calls[1].q, "서울 날씨");
+  assert.equal(calls[1].locale, "global");
+  assert.ok(r2.foreignCount >= 1);
+  calls.length = 0;
+  const r3 = await learnFromWeb(emptyLearning(), "서울 날씨", { maxResults: 2, maxPages: 1, maxChars: 1000, now: fixedNow, searchImpl, fetchPageImpl, translateImpl: async () => { throw new Error("모델 꺼짐"); } });
+  assert.equal(r3.ok, true);
+  assert.equal(calls[1].q, "서울 날씨");
+  assert.equal(calls[1].locale, "global");
+  assert.ok(r3.foreignCount >= 1);
+
+  // 이미 외국어(한국어 없음) 주제는 번역하지 않고 전 세계 검색을 한 번만 한다
+  calls.length = 0;
+  const r4 = await learnFromWeb(emptyLearning(), "Bitcoin price", { maxResults: 2, maxPages: 1, now: fixedNow, searchImpl, fetchPageImpl, translateImpl: async () => { throw new Error("부르면 안 됨"); } });
+  assert.equal(r4.ok, true);
+  assert.deepEqual(calls, [{ q: "Bitcoin price", count: 2, recency: "", locale: "global" }]);
+  assert.equal(r4.foreignCount, 0);
+  assert.equal(r4.added, 2);
+
+  // 최신순 필터로 외국 자료가 비면 필터를 풀고 한 번 더 찾는다
+  calls.length = 0;
+  let foreignAttempts = 0;
+  const retrySearch = async (q, opts = {}) => {
+    calls.push({ q, ...opts });
+    if (opts.locale === "global") {
+      foreignAttempts += 1;
+      if (opts.recency) return { provider: "GlobalSearch", results: [] };
+      return { provider: "GlobalSearch", results: FOREIGN };
+    }
+    return { provider: "KoreanSearch", results: KR };
+  };
+  const r5 = await learnFromWeb(emptyLearning(), "오늘 비트코인 가격", {
+    recency: "day", maxResults: 3, maxPages: 1, now: fixedNow, searchImpl: retrySearch, fetchPageImpl, translateImpl: async () => "Bitcoin price today",
+  });
+  assert.equal(r5.ok, true);
+  assert.equal(foreignAttempts, 2);
+  assert.deepEqual(calls.map((c) => [c.q, c.locale, c.recency]), [
+    ["오늘 비트코인 가격", undefined, "day"],
+    ["Bitcoin price today", "global", "day"],
+    ["Bitcoin price today", "global", ""],
+  ]);
+  assert.equal(r5.foreignCount, 1);
+
+  // 원래(한국어) 검색이 실패해도 외국 검색 결과가 있으면 학습을 계속한다
+  const r6 = await learnFromWeb(emptyLearning(), "서울 날씨", {
+    maxResults: 2, maxPages: 1, now: fixedNow, fetchPageImpl, translateImpl: async () => "Seoul weather",
+    searchImpl: async (q, opts = {}) => {
+      if (opts.locale !== "global") throw new Error("국내 검색 차단");
+      return { provider: "GlobalSearch", results: FOREIGN };
+    },
+  });
+  assert.equal(r6.ok, true);
+  assert.equal(r6.provider, "GlobalSearch");
+  assert.equal(r6.foreignCount, 2);
+  assert.equal(r6.originalCount, 0);
+
+  // 둘 다 실패하면 오류를 알린다
+  const r7 = await learnFromWeb(emptyLearning(), "서울 날씨", { searchImpl: async () => { throw new Error("검색 차단"); }, translateImpl: async () => "Seoul weather" });
+  assert.equal(r7.ok, false);
+  assert.match(r7.error, /웹 검색에 실패했어요: 검색 차단/);
+
+  // searchWeb의 전 세계 옵션: DuckDuckGo는 kl=us-en을 붙인다
+  const seen = [];
+  const fakeHtml = `<a rel="nofollow" href="//duckduckgo.com/l/?uddg=${encodeURIComponent("https://example.com/global")}&amp;rut=x" class='result-link'>Global Article</a><td class='result-snippet'>summary</td>`;
+  const found = await searchWeb("Bitcoin price", {
+    count: 1, locale: "global",
+    fetchImpl: async (url) => {
+      seen.push(String(url));
+      return { ok: true, status: 200, headers: { get: (n) => (String(n).toLowerCase() === "content-type" ? "text/html; charset=utf-8" : "") }, text: async () => fakeHtml };
+    },
+  });
+  assert.equal(found.provider, "DuckDuckGo");
+  assert.equal(found.results[0].url, "https://example.com/global");
+  assert.equal(new URL(seen[0]).searchParams.get("kl"), "us-en");
 });
