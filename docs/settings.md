@@ -125,8 +125,6 @@ LOCAL_MEMORY_DIR=
 | 말 안 해도 배경 학습 조절 | `AUTO_WEB_LEARN_INTERVAL_MIN=15` (0=끔), `AUTO_WEB_LEARN_BATCH=2` | [배경 학습](usage.md#말을-걸지-않아도-배경-학습) |
 | 실시간 날씨 채널·지역·간격 | `WEATHER_CHANNEL_ID`, `WEATHER_LOCATION=Seoul`, `WEATHER_INTERVAL_HOURS=3` | [실시간 날씨](usage.md#실시간-날씨-자동-전송) |
 | 대구 교통 채널·정류소·역·간격 | `TRANSIT_CHANNEL_ID`, `TRANSIT_BUS_STOPS`, `TRANSIT_SUBWAY_STATIONS`, `TRANSIT_INTERVAL_HOURS=3` | [대구 버스·지하철](usage.md#대구-버스지하철-실시간-자동-전송) |
-| 봇 업데이트 내역 채널·간격 | `UPDATE_CHANNEL_ID`, `UPDATE_INTERVAL_HOURS=3` | [봇 업데이트 내역](usage.md#봇-업데이트-내역-자동-전송) |
-| 로컬 음성 대화 채널·모델·TTS | `VOICE_CHANNEL_ID`, `VOICE_STT_MODEL=Xenova/whisper-small`, `VOICE_STT_CACHE_DIR`, `VOICE_TTS_VOICE=Microsoft Heami Desktop`, `VOICE_TTS_RATE=0` | [로컬 음성 대화](usage.md#로컬-음성-대화-음성-채널) |
 | 자동 모더레이션 켜기 | `AUTOMOD=true`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_TIMEOUT_MIN`, `AUTOMOD_WORD_STRIKES`, `AUTOMOD_WORD_WINDOW_MIN` | [자동 서버 관리](usage.md#자동-서버-관리) |
 | 자동 환영·자동 역할 | `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` | [자동 서버 관리](usage.md#자동-서버-관리) |
 | 진행 상황 알림을 덜 자주 받기 | `PROGRESS_REPORT_SEC=300` (0이면 끔) | [진행 상황 표시](usage.md#진행-상황-표시) |
@@ -149,8 +147,6 @@ LOCAL_MEMORY_DIR=
 | 학습 | `KNOWLEDGE_DIR`, `AUTO_WEB_LEARN`, `AUTO_WEB_LEARN_INTERVAL_MIN`, `AUTO_WEB_LEARN_BATCH` | 지식으로 읽을 글·코드 파일 폴더(비우면 `STATE_DIR/knowledge`), 소유자 질문의 실시간 웹 검색·학습(기본 `true`), 말을 걸지 않아도 도는 배경 학습 간격(기본 15분, 0=끔)과 한 번에 처리할 개수(기본 2). 학습 상태는 `STATE_DIR/learning.json`, 명령은 소유자 전용 |
 | 날씨 | `WEATHER_CHANNEL_ID`, `WEATHER_LOCATION`, `WEATHER_INTERVAL_HOURS` | 실시간 날씨를 보낼 디스코드 채널(비우면 끔), 지역(기본 `Seoul`), 전송 간격(1~24시간, 기본 3). 출처 Open-Meteo, API 키 없음 |
 | 교통 | `TRANSIT_CHANNEL_ID`, `TRANSIT_BUS_STOPS`, `TRANSIT_SUBWAY_STATIONS`, `TRANSIT_INTERVAL_HOURS` | 대구 버스·지하철 실시간 카드를 보낼 디스코드 채널(비우면 자동 전송 끔), 보낼 버스 정류소(`표시이름=정류소ID`, 최대 5개), 지하철 역(`표시이름=역ID`, 여러 호선은 `+`, 최대 5개), 전송 간격(1~24시간, 기본 3). 출처 대구광역시 버스정보시스템(BIS), API 키 없음. `!버스`·`!지하철` 검색 명령은 채널 설정 없이도 동작 |
-| 업데이트 | `UPDATE_CHANNEL_ID`, `UPDATE_INTERVAL_HOURS` | 봇 업데이트 내역(로컬 git 커밋) 카드를 보낼 디스코드 채널(비우면 자동 전송 끔), 정기 전송 간격(1~24시간, 기본 3). 새 커밋은 1분 안에 바로 알리고, 새 커밋이 없어도 정기 간격마다 최근 업데이트를 보여 줌. 상태는 `STATE_DIR/updates.json` |
-| 음성 | `VOICE_CHANNEL_ID`, `VOICE_STT_MODEL`, `VOICE_STT_CACHE_DIR`, `VOICE_TTS_VOICE`, `VOICE_TTS_RATE` | 봇이 접속해 듣고 답할 음성 채널(비우면 끔), 로컬 Whisper 모델 이름(기본 `Xenova/whisper-small`), 모델 캐시 폴더(비우면 `BOT_DIR/voice-models`), Windows TTS 음성(기본 `Microsoft Heami Desktop`), 말하기 속도(-10~10, 기본 0). 클라우드 API 없이 로컬에서만 동작하며 `ALLOWED_USER_IDS`만 인식·답변 |
 | 권한 | `PERMISSION_MODE`, `ALLOWED_TOOLS`, `DENY_RULES`, `MINIMAL_TOOLS` | 오너가 쓸 수 있는 도구(파일·셸·`WebSearch`/`WebFetch`)와 금지 규칙 |
 | 실행 | `MODEL`, `MAX_TURNS`, `TIMEOUT_SEC`, `DAILY_RUN_LIMIT`, `CLAUDE_EXTRA_ARGS` | 모델, 한 번에 쓸 최대 턴 수, 시간 제한, 하루 실행 한도, 추가 실행 옵션 |
 | 알림 | `PROGRESS`, `PROGRESS_INTRO`, `PROGRESS_REPORT_SEC`, `REPORT_GUIDE`, `SHOW_USAGE` | 상태 메시지, 첫 마디, 작업 진행 상황 간격, 결과 보고 지침(안전 지침도 들어 있어 켜 두는 것을 권장), 사용량 표시 |

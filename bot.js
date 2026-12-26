@@ -81,11 +81,6 @@ import {
   planBusTrip, planSubwayTrip, subwayStationCard, subwayStationReport, subwayTripCard, transitBucketKey, transitCard,
   TRANSIT_DEFAULT_INTERVAL_HOURS,
 } from "./transit.js";
-import { fetchUpdateReport, updateBucketKey, updateCard, UPDATE_DEFAULT_INTERVAL_HOURS } from "./updates.js";
-import {
-  createVoiceBrain, createWhisperTranscriber, createWindowsTts, startVoiceBot,
-  VOICE_DEFAULT_STT_MODEL, VOICE_DEFAULT_TTS_VOICE,
-} from "./voice.js";
 import {
   addWebTopic, createAutoWebLearner, createBackgroundWebLearner, enqueueTopicExpansion, formatLearningActivity, formatWebLearnResult, formatWebTopics,
   learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, recordLearningActivity,
@@ -532,20 +527,6 @@ if (TRANSIT_CHANNEL_ID && !TRANSIT_BUS_STOPS.length && !TRANSIT_SUBWAY_STATIONS.
   fail("TRANSIT_CHANNEL_ID를 쓰려면 TRANSIT_BUS_STOPS 또는 TRANSIT_SUBWAY_STATIONS에 하나 이상 지정해야 합니다.");
 }
 const TRANSIT_FILE = path.join(STATE_DIR, "transit.json");
-// ── 봇 업데이트 내역 (로컬 git 커밋, 지정한 채널에 몇 시간마다 자동 전송) ──
-const UPDATE_CHANNEL_ID = str("UPDATE_CHANNEL_ID");
-const UPDATE_INTERVAL_HOURS = int("UPDATE_INTERVAL_HOURS", UPDATE_DEFAULT_INTERVAL_HOURS, { min: 1, max: 24 });
-const UPDATE_FILE = path.join(STATE_DIR, "updates.json");
-// ── 로컬 음성 대화 (지정한 음성 채널에서만 듣고 답함: Whisper STT + Basalt/Qwen4 + Windows TTS) ──
-const VOICE_CHANNEL_ID = str("VOICE_CHANNEL_ID");
-const VOICE_STT_MODEL = str("VOICE_STT_MODEL", VOICE_DEFAULT_STT_MODEL) || VOICE_DEFAULT_STT_MODEL;
-const VOICE_STT_CACHE_DIR = str("VOICE_STT_CACHE_DIR")
-  ? path.resolve(CONFIG_DIR, expandHome(str("VOICE_STT_CACHE_DIR")))
-  : path.join(BOT_DIR, "voice-models");
-const VOICE_TTS_VOICE = str("VOICE_TTS_VOICE", VOICE_DEFAULT_TTS_VOICE) || VOICE_DEFAULT_TTS_VOICE;
-const VOICE_TTS_RATE = int("VOICE_TTS_RATE", 0, { min: -10, max: 10 });
-if (VOICE_STT_MODEL.length > 120 || /[\x00-\x1f\x7f]/.test(VOICE_STT_MODEL)) fail("VOICE_STT_MODEL은 제어 문자 없는 120자 이하의 모델 이름이어야 합니다.");
-if (VOICE_TTS_VOICE.length > 120 || /[\x00-\x1f\x7f]/.test(VOICE_TTS_VOICE)) fail("VOICE_TTS_VOICE는 제어 문자 없는 120자 이하의 음성 이름이어야 합니다.");
 
 if (!TOKEN) fail("DISCORD_BOT_TOKEN이 비어 있습니다. `npm run setup`을 실행하면 물음에 답하면서 설정할 수 있습니다 (또는 .env에 봇 토큰을 직접 넣으세요).");
 
@@ -748,7 +729,7 @@ const ENV_FILE = path.join(CONFIG_DIR, ".env");
 {
   const fixed = tightenFiles([
     ENV_FILE,
-    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "updates.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
+    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
   ]);
   if (fixed.length) {
     console.warn(`[보안] 다른 사용자가 읽을 수 있던 파일의 권한을 '나만 읽기'로 좁혔습니다: ${fixed.map((f) => path.basename(f)).join(", ")}`);
@@ -948,8 +929,6 @@ const backgroundWebLearner = createBackgroundWebLearner({
 const weatherState = loadJson(WEATHER_FILE, {});
 // 마지막으로 교통 정보를 보낸 시간 구간(transit.json)도 기억해 같은 구간에 중복 발송하지 않는다.
 const transitState = loadJson(TRANSIT_FILE, {});
-// 마지막으로 보낸 업데이트 구간과 커밋(updates.json)을 기억해 새 커밋만 골라 알린다.
-const updateState = loadJson(UPDATE_FILE, {});
 // 복원 직후처럼 지식 폴더가 새로 만들어졌을 뿐일 때는 learning.json에 남은 파일 자료를 지우지 않는다.
 let knowledgeFolderReady = fs.existsSync(KNOWLEDGE_DIR);
 const syncKnowledgeNow = () => {
@@ -4476,8 +4455,6 @@ export function settingsSummary() {
     `  학습             금지어 +${learning.words.length} · 도메인 +${learning.domains.length} · 지식 ${learning.knowledge.length}개(공개 ${learning.knowledge.filter((k) => k.public).length}) · FAQ ${learning.faq.length} · 취향 ${learning.preferences.length} · 관심 주제 ${learning.topics.length} · 자동 웹 학습 ${AUTO_WEB_LEARN ? `켬(배경 ${BACKGROUND_WEB_LEARN_MIN ? `${BACKGROUND_WEB_LEARN_MIN}분마다` : "끔"})` : "끔"} · 지식 폴더 ${KNOWLEDGE_DIR}`,
     `  날씨             ${WEATHER_CHANNEL_ID ? `켬 (${WEATHER_LOCATION}, ${WEATHER_INTERVAL_HOURS}시간마다)` : "끔"}`,
     `  교통             ${TRANSIT_CHANNEL_ID ? `켬 (정류소 ${TRANSIT_BUS_STOPS.length}개 · 역 ${TRANSIT_SUBWAY_STATIONS.length}개, ${TRANSIT_INTERVAL_HOURS}시간마다)` : "끔"}`,
-    `  업데이트         ${UPDATE_CHANNEL_ID ? `켬 (${UPDATE_INTERVAL_HOURS}시간마다)` : "끔"}`,
-    `  음성 대화        ${VOICE_CHANNEL_ID ? `켬 (로컬 Whisper ${VOICE_STT_MODEL} · TTS ${VOICE_TTS_VOICE})` : "끔"}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
     `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)}`,
@@ -5211,7 +5188,6 @@ async function start() {
       GatewayIntentBits.GuildMessages,
       GatewayIntentBits.MessageContent,
       GatewayIntentBits.DirectMessages,
-      GatewayIntentBits.GuildVoiceStates,
       ...(needsMemberEvents ? [GatewayIntentBits.GuildMembers] : []),
     ],
     partials: [Partials.Channel], // DM을 받으려면 필요
@@ -5222,7 +5198,6 @@ async function start() {
     failIfNotExists: false,
   });
   let closing = false; // 끄는 중 (종료 신호를 받은 뒤)
-  let voiceBot = null; // 음성 대화 연결 (VOICE_CHANNEL_ID가 있을 때만)
   const autoModSpam = new AutoModSpam({ limit: AUTOMOD_SPAM_COUNT, windowMs: AUTOMOD_SPAM_WINDOW_SEC * 1000 });
   const autoModWordStrikes = new AutoModStrikes({ max: AUTOMOD_WORD_STRIKES, windowMs: AUTOMOD_WORD_WINDOW_MIN * 60_000 });
 
@@ -5493,34 +5468,6 @@ async function start() {
     log.info(`스케줄러 시작 (${TIMEZONE})`);
     console.log(settingsSummary());
     showPresence();
-    // 로컬 음성 대화: 지정한 음성 채널 하나에만 접속해 허용된 사용자의 말을 듣고 답한다.
-    if (VOICE_CHANNEL_ID) {
-      void (async () => {
-        try {
-          const transcriber = createWhisperTranscriber({ model: VOICE_STT_MODEL, cacheDir: VOICE_STT_CACHE_DIR });
-          // 첫 발화에서 모델을 읽느라 늦어지지 않게 미리 준비해 둔다.
-          void transcriber
-            .load()
-            .then(() => log.info("음성 인식 모델 준비 완료"))
-            .catch((e) => log.warn(`음성 인식 모델을 불러오지 못했어요: ${e?.message || e}`));
-          const brain = createVoiceBrain({ baseUrl: LOCAL_BASE_URL, model: LOCAL_MODEL, apiKey: LOCAL_API_KEY });
-          const tts = createWindowsTts({ voice: VOICE_TTS_VOICE, rate: VOICE_TTS_RATE });
-          voiceBot = await startVoiceBot({
-            client: c,
-            channelId: VOICE_CHANNEL_ID,
-            transcriber,
-            brain,
-            tts,
-            isAllowedUser: (userId) => ALLOWED_USER_IDS.has(String(userId)),
-            allowedUserIds: ALLOWED_USER_IDS,
-            log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
-          });
-          log.info(`음성 대화 시작: ${voiceBot.channel.name} (로컬 Whisper ${VOICE_STT_MODEL} · TTS ${VOICE_TTS_VOICE})`);
-        } catch (e) {
-          log.warn(`음성 대화를 시작하지 못했어요: ${e?.message || e}`);
-        }
-      })();
-    }
     // 슬래시(/) 명령어 등록. 모든 서버와 DM에서 보인다 (바뀐 내용이 디스코드에 보이기까지 조금 걸릴 수 있음).
     c.application.commands
       .set(slashCommands())
@@ -5623,41 +5570,6 @@ async function start() {
       setTimeout(sendTransitUpdate, 4000).unref?.();
       setInterval(sendTransitUpdate, 60_000).unref?.();
       log.info(`실시간 교통: 정류소 ${TRANSIT_BUS_STOPS.length}개 · 역 ${TRANSIT_SUBWAY_STATIONS.length}개 · ${TRANSIT_INTERVAL_HOURS}시간마다 자동 전송`);
-    }
-
-    // 봇 업데이트 내역: 1분마다 git 기록을 확인해 새 커밋이 생기면 바로, 아니면 UPDATE_INTERVAL_HOURS시간 구간마다 최근 내역을 보낸다.
-    if (UPDATE_CHANNEL_ID) {
-      let updateSending = false;
-      const sendUpdateNotice = async () => {
-        if (closing || updateSending) return;
-        const key = updateBucketKey(new Date(), UPDATE_INTERVAL_HOURS, TIMEZONE);
-        updateSending = true;
-        try {
-          const report = await fetchUpdateReport({ cwd: BOT_DIR, previousHash: updateState.lastHash || "" });
-          const hasNew = report.newCommits.length > 0;
-          const due = updateState.lastKey !== key;
-          if (!hasNew && !due) return;
-          if (!report.commits.length) throw new Error("표시할 업데이트 내역이 없습니다.");
-          const channel = await client.channels.fetch(UPDATE_CHANNEL_ID).catch(() => null);
-          if (!channel || typeof channel.send !== "function") {
-            log.warn(`업데이트 채널을 찾지 못했어요: ${UPDATE_CHANNEL_ID}`);
-            return;
-          }
-          await sendOut((payload) => channel.send(payload), updateCard(report, { intervalHours: UPDATE_INTERVAL_HOURS }), { embed: canEmbed(channel) });
-          updateState.lastKey = key;
-          updateState.lastHash = report.commits[0].hash;
-          updateState.sentAt = new Date().toISOString();
-          trySave(UPDATE_FILE, updateState);
-          log.info(`업데이트 내역 전송: ${hasNew ? `새 ${report.newCommits.length}건` : "최근 내역"} · 최신 ${report.commits[0].hash} (${key})`);
-        } catch (e) {
-          log.warn(`업데이트 내역을 보내지 못했어요: ${e?.message || e}`);
-        } finally {
-          updateSending = false;
-        }
-      };
-      setTimeout(sendUpdateNotice, 5000).unref?.();
-      setInterval(sendUpdateNotice, 60_000).unref?.();
-      log.info(`봇 업데이트 내역: 1분마다 새 커밋 확인 · ${UPDATE_INTERVAL_HOURS}시간마다 정기 전송`);
     }
 
     setInterval(() => {
@@ -5933,11 +5845,6 @@ async function start() {
     if (closing) return;
     closing = true;
     setStopping(); // 하던 작업을 멈춘 자리에, 같은 채널에서 기다리던 작업이 새로 시작되지 않게
-    try {
-      voiceBot?.destroy();
-    } catch {
-      /* 음성 연결 정리 실패는 무시 */
-    }
     setTimeout(() => (flushResets(), process.exit(0)), 10_000).unref(); // 어떤 경우에도 10초 안에는 끈다
     log.info(`종료 신호(${sig}): ${running.size ? `하던 작업 ${running.size}개를 멈추고 ` : ""}봇을 끕니다.`);
     try {
