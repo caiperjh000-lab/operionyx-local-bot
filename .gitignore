@@ -12,6 +12,10 @@ lock.json
 audit.log.1
 usage.json
 audit.log
+learning.json
+learning.json.tmp-*
+learning-export-*.jsonl
+knowledge/
 *.tmp
 *.broken-*
 logs/

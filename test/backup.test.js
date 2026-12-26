@@ -38,7 +38,7 @@ function makeSource(root) {
   fs.mkdirSync(path.join(ws, "node_modules", "pkg"), { recursive: true });
   fs.mkdirSync(path.join(ws, ".discord-attachments"), { recursive: true });
   fs.mkdirSync(path.join(mem, "notes"), { recursive: true });
-  fs.mkdirSync(state, { recursive: true });
+  fs.mkdirSync(path.join(state, "knowledge", "notes"), { recursive: true });
   fs.writeFileSync(
     path.join(bot, ".env"),
     [
@@ -48,6 +48,8 @@ function makeSource(root) {
       "WORKING_DIR=ws",
       "LOCAL_MEMORY_DIR=mem",
       "STATE_DIR=state",
+      // 다른 운영체제의 절대 경로: 복원할 때 기본값(STATE_DIR/knowledge)으로 되돌려야 한다
+      `KNOWLEDGE_DIR=${isWin ? "/srv/learn" : "'C:\\learn'"}`,
       "CUSTOM='값 유지'",
       "",
     ].join("\n"),
@@ -59,9 +61,10 @@ function makeSource(root) {
   fs.writeFileSync(path.join(ws, "node_modules", "pkg", "index.js"), "skip\n");
   fs.writeFileSync(path.join(ws, ".discord-attachments", "img.png"), "skip\n");
   fs.writeFileSync(path.join(mem, "notes", "a.md"), "memory\n");
-  for (const f of ["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "audit.log", "audit.log.1"]) {
+  for (const f of ["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "audit.log", "audit.log.1"]) {
     fs.writeFileSync(path.join(state, f), `${f}\n`);
   }
+  fs.writeFileSync(path.join(state, "knowledge", "notes", "learn.md"), "학습 지식\n");
   fs.writeFileSync(path.join(state, "not-whitelisted.txt"), "state whitelist\n");
   // 작업 폴더 밖을 가리키는 링크는 백업에서 건너뛰어야 한다 (POSIX에서만 만들 수 있는 환경이 많아 윈도우에서는 생략)
   if (!isWin) {
@@ -98,6 +101,8 @@ test("백업 만들기·검사·목록: .env는 담기지만 화면에 찍지 �
     assert.ok(names.includes("manifest.json"));
     assert.ok(names.includes("config/.env"));
     assert.ok(names.includes("state/sessions.json"));
+    assert.ok(names.includes("state/learning.json"));
+    assert.ok(names.includes("state/knowledge/notes/learn.md"), "지식 폴더의 원본 파일도 백업");
     assert.ok(names.includes("state/audit.log.1"));
     assert.ok(names.includes("memory/notes/a.md"));
     assert.ok(names.includes("workspace/hello.txt"));
@@ -162,6 +167,7 @@ test("복원: 새 봇 폴더에 풀고 경로를 바꿔 쓰며, --force 없이�
     assert.match(envText, /^WORKING_DIR=out-ws$/m);
     assert.match(envText, /^LOCAL_MEMORY_DIR=out-mem$/m);
     assert.match(envText, /^STATE_DIR=out-state$/m);
+    assert.match(envText, /^KNOWLEDGE_DIR=$/m, "다른 운영체제 절대 경로인 지식 폴더는 기본값으로 되돌림");
     assert.ok(envText.includes(`DISCORD_BOT_TOKEN=${SECRET}`), "토큰은 그대로 보존");
     assert.ok(envText.includes("CUSTOM='값 유지'"), "다른 설정 줄은 그대로");
     if (!isWin) assert.equal(fs.statSync(path.join(dst, ".env")).mode & 0o777, 0o600, ".env는 600 권한");
@@ -170,6 +176,8 @@ test("복원: 새 봇 폴더에 풀고 경로를 바꿔 쓰며, --force 없이�
     assert.equal(fs.readFileSync(path.join(dst, "out-ws", "sub", `${"아주 긴 이름 ".repeat(8)}끝.txt`), "utf8"), "긴 이름 내용\n");
     assert.equal(fs.readFileSync(path.join(dst, "out-mem", "notes", "a.md"), "utf8"), "memory\n");
     assert.equal(fs.readFileSync(path.join(dst, "out-state", "sessions.json"), "utf8"), "sessions.json\n");
+    assert.equal(fs.readFileSync(path.join(dst, "out-state", "learning.json"), "utf8"), "learning.json\n");
+    assert.equal(fs.readFileSync(path.join(dst, "out-state", "knowledge", "notes", "learn.md"), "utf8"), "학습 지식\n");
     assert.equal(fs.existsSync(path.join(dst, "out-state", "not-whitelisted.txt")), false);
     assert.equal(fs.existsSync(path.join(dst, "out-ws", "node_modules")), false);
     assert.equal(fs.existsSync(path.join(dst, "out-ws", "link-file.txt")), false);
@@ -350,6 +358,24 @@ test("손상된 백업·내용이 바뀐 백업·허용 범위를 벗어난 경�
     assert.equal(r.status, 1, r.out);
     assert.equal(fs.existsSync(path.join(root, "evil.txt")), false);
     assert.equal(fs.existsSync(path.join(dst, "evil.txt")), false);
+    assert.deepEqual(fs.readdirSync(dst), []);
+
+    // state/knowledge 안에서도 상위 폴더로 빠져나가는 경로는 거부한다
+    const knowledgeTraversal = path.join(root, "knowledge-traversal.tar.gz");
+    const badKnowledgeManifest = {
+      ...baseManifest,
+      includes: { env: false, state: true, memory: false, workspace: false },
+      files: [{ path: "state/knowledge/../evil.txt", type: "file", size: 5, sha256: sha256("HELLO") }],
+    };
+    await writeTarGz(knowledgeTraversal, [
+      { path: "manifest.json", type: "file", data: JSON.stringify(badKnowledgeManifest), mode: 0o600, mtime },
+      { path: "state/knowledge/../evil.txt", type: "file", data: Buffer.from("HELLO"), mode: 0o600, mtime },
+    ]);
+    r = run(["verify", knowledgeTraversal]);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /허용 범위|올바르지/);
+    r = run(["restore", knowledgeTraversal, "--bot-dir", dst, "--no-install"]);
+    assert.equal(r.status, 1, r.out);
     assert.deepEqual(fs.readdirSync(dst), []);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

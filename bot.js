@@ -70,6 +70,11 @@ import {
   SUPPORTED_LOCAL_TOOLS,
 } from "./local-agent.js";
 import { AutoModSpam, AutoModStrikes, enforceAutoMod, handleServerAdmin, renderWelcome } from "./server-admin.js";
+import {
+  LEARNING_FILE_NAME, addKnowledge, exportLearningDataset, formatFaqForPrompt, formatKnowledgeContext, formatPreferencesForPrompt,
+  getLearnedRules, handleLearningCommand, hasKnowledgeFor, loadLearning, recordOpenQuestion, saveLearning, syncKnowledgeFolder,
+} from "./learning.js";
+import { executeWebTool, validateWebToolInput } from "./web-tools.js";
 
 requireNode(); // Node.js가 너무 오래됐으면 이유를 알려주고 끝낸다
 
@@ -155,7 +160,7 @@ function expandHome(p) {
 
 // .env에 윈도우 경로를 큰따옴표로 감싸 적으면 경로 안의 \n 이 줄바꿈으로 바뀐다 ("C:\Users\nick\new-app"의 \n 두 군데).
 // 그대로 두면 엉뚱한 폴더 이름으로 알 수 없는 오류가 나므로, 여기서 이유를 알려준다.
-for (const name of ["WORKING_DIR", "STATE_DIR", "CLAUDE_BIN", "LOCAL_MEMORY_DIR"]) {
+for (const name of ["WORKING_DIR", "STATE_DIR", "CLAUDE_BIN", "LOCAL_MEMORY_DIR", "KNOWLEDGE_DIR"]) {
   // eslint-disable-next-line no-control-regex
   if (/[\x00-\x1f]/.test((E[name] ?? "").trim())) {
     fail(
@@ -170,7 +175,10 @@ const ALLOWED_USER_IDS = ids("ALLOWED_USER_IDS");
 // 서버 관리 명령(!서버·!공지·!역할·!킥 등)을 쓸 수 있는 사람. 비우면 ALLOWED_USER_IDS를 그대로 쓴다.
 // ALLOWED_USER_IDS에 여러 명을 두더라도 여기 없는 사람은 서버를 관리할 수 없다.
 const SERVER_ADMIN_USER_SET = ids("SERVER_ADMIN_USER_IDS");
-const SERVER_ADMIN_IDS = SERVER_ADMIN_USER_SET.size ? SERVER_ADMIN_USER_SET : ALLOWED_USER_IDS;
+// ALLOWED_USER_IDS 밖의 ID는 관리자로 인정하지 않는다 (잘못 적어도 조용히 권한이 열리지 않게).
+const SERVER_ADMIN_IDS = SERVER_ADMIN_USER_SET.size
+  ? new Set([...SERVER_ADMIN_USER_SET].filter((id) => ALLOWED_USER_IDS.has(id)))
+  : ALLOWED_USER_IDS;
 const ALLOWED_CHANNEL_IDS = ids("ALLOWED_CHANNEL_IDS");
 // 다른 사용자(ALLOWED_USER_IDS에 없는 사람)도 도구 없는 기본 대화만 할 수 있게 한다 (AGENT_BACKEND=local 전용)
 export const GUEST_CHAT = bool("GUEST_CHAT", false);
@@ -502,8 +510,10 @@ if (!["acceptEdits", "auto"].includes(PERMISSION_MODE)) {
 if (ALLOWED_USER_IDS.size === 0) {
   fail("ALLOWED_USER_IDS가 비어 있습니다. `npm run setup`을 실행하거나, .env에 본인 디스코드 사용자 ID를 넣으세요.");
 }
-if (SERVER_ADMIN_USER_SET.size && [...SERVER_ADMIN_USER_SET].some((id) => !ALLOWED_USER_IDS.has(id))) {
-  fail("SERVER_ADMIN_USER_IDS에는 ALLOWED_USER_IDS에 있는 사용자 ID만 넣을 수 있습니다 (서버 관리자는 봇 허용 사용자 안에서 고르세요).");
+if (SERVER_ADMIN_USER_SET.size && SERVER_ADMIN_IDS.size !== SERVER_ADMIN_USER_SET.size) {
+  console.warn(
+    "[경고] SERVER_ADMIN_USER_IDS에 ALLOWED_USER_IDS에 없는 사용자 ID가 있어 무시합니다. 서버 관리자는 ALLOWED_USER_IDS에 있는 사람만 지정할 수 있어요.",
+  );
 }
 if (REVIEW_ROUNDS < 1) fail("REVIEW_ROUNDS는 1 이상이어야 합니다.");
 if (FINAL_FIX_ROUNDS < 1) fail("FINAL_FIX_ROUNDS는 1 이상이어야 합니다.");
@@ -682,7 +692,7 @@ const ENV_FILE = path.join(CONFIG_DIR, ".env");
 {
   const fixed = tightenFiles([
     ENV_FILE,
-    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
+    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
   ]);
   if (fixed.length) {
     console.warn(`[보안] 다른 사용자가 읽을 수 있던 파일의 권한을 '나만 읽기'로 좁혔습니다: ${fixed.map((f) => path.basename(f)).join(", ")}`);
@@ -781,6 +791,47 @@ export function replaceFile(tmp, file, { tries = 5, waitMs = 60 } = {}) {
 }
 
 // sessions[channel] = { id: 세션ID, runs: 실행 횟수, carry: 이전 세션 요약 }
+// 학습(관리 규칙·FAQ·대화 취향·지식 자료) 저장소. 소유자만 바꿀 수 있고 STATE_DIR/learning.json에 남는다.
+const LEARNING_FILE = path.join(STATE_DIR, LEARNING_FILE_NAME);
+const KNOWLEDGE_DIR = str("KNOWLEDGE_DIR") ? path.resolve(CONFIG_DIR, expandHome(str("KNOWLEDGE_DIR"))) : path.join(STATE_DIR, "knowledge");
+const learning = loadLearning(LEARNING_FILE);
+const saveLearningState = () => saveLearning(LEARNING_FILE, learning);
+const learningRedact = (s) => redactText(String(s));
+// 복원 직후처럼 지식 폴더가 새로 만들어졌을 뿐일 때는 learning.json에 남은 파일 자료를 지우지 않는다.
+let knowledgeFolderReady = fs.existsSync(KNOWLEDGE_DIR);
+const syncKnowledgeNow = () => {
+  const r = syncKnowledgeFolder(learning, KNOWLEDGE_DIR, { pruneMissing: knowledgeFolderReady });
+  if (!r.missing && r.files > 0) knowledgeFolderReady = true;
+  if (!r.missing && (r.added || r.updated || r.removed)) saveLearningState();
+  return r;
+};
+try {
+  fs.mkdirSync(KNOWLEDGE_DIR, { recursive: true });
+  const firstSync = syncKnowledgeNow();
+  if (firstSync.added || firstSync.updated || firstSync.removed) {
+    log.info(`지식 폴더 동기화: 파일 ${firstSync.files}개 (새로 ${firstSync.added}, 갱신 ${firstSync.updated}, 삭제 ${firstSync.removed})`);
+  }
+} catch (e) {
+  log.warn(`지식 폴더를 준비하지 못했어요 (${KNOWLEDGE_DIR}): ${e?.message || e}`);
+}
+const learnedPromptExtras = ({ query = "", includeFaq = true, includePrefs = true, publicOnly = false } = {}) => {
+  const opts = { redact: learningRedact };
+  const parts = [];
+  if (includeFaq) {
+    const faq = formatFaqForPrompt(learning, opts);
+    if (faq) parts.push(faq);
+  }
+  if (query) {
+    const knowledge = formatKnowledgeContext(learning, query, { publicOnly, redact: learningRedact, limit: 4 });
+    if (knowledge) parts.push(knowledge);
+  }
+  if (includePrefs) {
+    const prefs = formatPreferencesForPrompt(learning, opts);
+    if (prefs) parts.push(prefs);
+  }
+  return parts.join("\n\n");
+};
+
 export const sessions = loadJson(SESSIONS_FILE, {});
 for (const [k, v] of Object.entries(sessions)) {
   if (typeof v === "string") sessions[k] = { id: v, runs: 0 };
@@ -2090,7 +2141,7 @@ async function runOnceLocal(cid, prompt, opts, ctx) {
   const activeTools = isSummary ? { names: [] } : resolveTools({ tools, disallowed, canAsk, permissionMode });
 
   const { memoryIndex, memoryFiles } = localMemoryContext(useMemory);
-  const systemPrompt = buildLocalSystemPrompt({
+  const baseSystemPrompt = buildLocalSystemPrompt({
     workingDir: WORKING_DIR,
     guide: guide && !isSummary ? guideText() : "",
     readOnly: isReadOnly,
@@ -2102,6 +2153,9 @@ async function runOnceLocal(cid, prompt, opts, ctx) {
     enabledTools: activeTools.names,
     timezone: TIMEZONE,
   });
+  // 소유자가 학습한 서버 FAQ·대화 취향은 오너 작업과 예약 작업에만 넣는다 (리뷰어·중재자 판단은 그대로).
+  const learnedExtra = ["work", "schedule"].includes(role) ? learnedPromptExtras({ query: input, includeFaq: true, includePrefs: true, publicOnly: false }) : "";
+  const systemPrompt = learnedExtra ? `${baseSystemPrompt}\n\n${learnedExtra}` : baseSystemPrompt;
   const prior = resume && Array.isArray(sess.local?.messages) ? sess.local.messages : [];
   const messages = [{ role: "system", content: systemPrompt }, ...prior.map((m) => ({ ...m })), { role: "user", content: input }];
 
@@ -3230,6 +3284,24 @@ export async function execute(cid, text, post, { scheduled = false } = {}) {
   } else {
     const { text: result, rec } = await runClaude(cid, text, { resume, model, role });
     await post(result + usageLine(rec) + (resume ? contextHint(cid) : ""), "owner", { ping: true });
+    if (role === "work") noteOpenQuestion(text, result);
+  }
+}
+
+// 대화에서 답을 못 한 질문을 복습 후보로 모은다 (스스로 학습하지 않고, 소유자가 !학습 복습에서 확인·삭제).
+const OPEN_QUESTION_RE = /(?:\?|？|(?:뭐|뭔|무슨|왜|어떻게|어디|언제|누가|누구|몇|인가|일까|인지|한가|할까|될까|있나|없나|맞나|아닌가)(?:요|까|지)?)\s*$/;
+const UNSURE_RE = /(?:모르겠|모릅니다|알 수 없|확실하지 않|정보가 없|정보를 찾지 못|답변할 수 없|말씀드리기 어렵|확인이 필요|cannot (?:answer|determine|verify)|don't know|not sure|no information)/i;
+function noteOpenQuestion(question, answer) {
+  const q = String(question ?? "").trim();
+  if (!q || q.length > 300 || q.includes("```") || !OPEN_QUESTION_RE.test(q) || !UNSURE_RE.test(String(answer ?? ""))) return;
+  if (hasKnowledgeFor(learning, q)) return;
+  try {
+    if (recordOpenQuestion(learning, q)) {
+      saveLearningState();
+      log.info(`복습 후보 질문 기록: ${R(q).slice(0, 100)}`);
+    }
+  } catch (e) {
+    log.warn(`복습 후보를 저장하지 못함: ${e?.message || e}`);
   }
 }
 
@@ -3766,6 +3838,8 @@ const KO_COMMANDS = {
   // 서버 관리 (소유자 전용)
   서버: "!server", 공지: "!announce", 채널잠금: "!channellock", 슬로우: "!slowmode", 역할: "!role",
   타임아웃: "!timeout", 킥: "!kick", 밴: "!ban",
+  // 학습 (소유자 전용)
+  학습: "!learn", 금지어: "!banword", 차단도메인: "!bandomain", 지식: "!knowledge",
 };
 const KO_SUBCOMMANDS = {
   "!schedule": { 목록: "list", 삭제: "del" },
@@ -3774,6 +3848,14 @@ const KO_SUBCOMMANDS = {
   "!server": { 멤버: "members", 채널: "channels", 역할: "roles" },
   "!channellock": { 잠금: "lock", 해제: "unlock" },
   "!role": { 부여: "add", 회수: "remove", 삭제: "remove", 목록: "list" },
+  "!learn": {
+    금지어: "word", 도메인: "domain", 적용: "apply", 삭제: "del", 목록: "list", 취향: "pref",
+    자료: "doc", 동기화: "sync", URL: "url", url: "url", 링크: "url", 찾기: "search", 질문: "search", 정정: "fix",
+    복습: "review", 내보내기: "export",
+  },
+  "!banword": { 추가: "add", 삭제: "del", 목록: "list" },
+  "!bandomain": { 추가: "add", 삭제: "del", 목록: "list" },
+  "!knowledge": { 추가: "add", 삭제: "del", 목록: "list", 찾기: "find" },
 };
 
 /** 한국어 느낌표 명령을 영어 명령으로 바꾼다. 해당 없으면 그대로 돌려준다. */
@@ -3980,6 +4062,15 @@ const HELP_CARD = new Card({
         "`!타임아웃 @멤버 10분 사유` · `!킥 @멤버 사유` · `!밴 @멤버 사유`\n" +
         "서버 관리 명령은 소유자만 쓸 수 있고, 사유는 감사 로그에 남아요.",
     },
+    {
+      name: "🧠 학습",
+      value:
+        "`!학습` 현황 · `배워: 내용` · `정정: 내용` 대화로 가르치기\n" +
+        "`!학습 자료 [공개] 추가 제목 | 내용` · `!학습 자료 목록|공개 번호|삭제 번호` · `!학습 동기화`\n" +
+        "`!학습 URL [공개] https://...` · `!학습 찾기 검색어` · `!학습 복습` · `!학습 내보내기`\n" +
+        "`!금지어 추가|삭제|목록` · `!차단도메인 추가|삭제|목록` · `!지식 추가 질문 | 답변` · `!학습 취향 내용`\n" +
+        "학습 명령은 소유자만 쓸 수 있고, 학습한 금지어·차단 도메인은 바로 자동 관리에 적용돼요.",
+    },
     ...(GUEST_CHAT ? [{ name: "💬 다른 사용자", value: "멘션·DM·`/작업`으로 누구나 도구 없는 기본 대화를 할 수 있어요. 서버 관리·파일·기억은 소유자만 써요." }] : []),
     {
       name: "💬 대화",
@@ -4147,6 +4238,7 @@ export function settingsSummary() {
     `  쓸 수 있는 사람  ${ALLOWED_USER_IDS.size}명 · 서버 관리자 ${SERVER_ADMIN_IDS.size}명 · 멘션 없이 답할 채널 ${ALLOWED_CHANNEL_IDS.size ? `${ALLOWED_CHANNEL_IDS.size}개` : "없음 (DM과 멘션만)"}`,
     `  게스트 대화      ${GUEST_CHAT ? `켬 (도구 없는 기본 대화${GUEST_CHANNEL_IDS.size ? `, 채널 ${GUEST_CHANNEL_IDS.size}개` : ""}, 하루 ${GUEST_DAILY_LIMIT || "무제한"}회)` : "끔"}`,
     `  자동 관리        자동 모더레이션 ${AUTOMOD ? `켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 차단 도메인 ${AUTOMOD_BLOCKED_DOMAINS.length}개 · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 금지어 ${AUTOMOD_WORD_STRIKES || "타임아웃 없음"}회/${AUTOMOD_WORD_WINDOW_MIN}분 · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)` : "끔"} · 환영 ${WELCOME_CHANNEL_ID ? "켬" : "끔"} · 자동 역할 ${AUTO_ROLE_IDS.size ? `${AUTO_ROLE_IDS.size}개` : "없음"}`,
+    `  학습             금지어 +${learning.words.length} · 도메인 +${learning.domains.length} · 지식 ${learning.knowledge.length}개(공개 ${learning.knowledge.filter((k) => k.public).length}) · FAQ ${learning.faq.length} · 취향 ${learning.preferences.length} · 지식 폴더 ${KNOWLEDGE_DIR}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
     `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)}`,
@@ -4255,8 +4347,10 @@ async function runGuestChat(key, prompt) {
         .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
         .slice(-GUEST_HISTORY_MAX_MESSAGES)
     : [];
+  // 게스트에게는 공개 지식과 FAQ만 준다 (소유자 대화 취향·비공개 자료는 전달하지 않음).
+  const guestExtra = learnedPromptExtras({ query: prompt, includeFaq: true, includePrefs: false, publicOnly: true });
   const messages = [
-    { role: "system", content: GUEST_SYSTEM_PROMPT },
+    { role: "system", content: guestExtra ? `${GUEST_SYSTEM_PROMPT}\n\n${guestExtra}` : GUEST_SYSTEM_PROMPT },
     ...prior.map((m) => ({ role: m.role, content: m.content })),
     { role: "user", content: prompt },
   ];
@@ -4424,6 +4518,70 @@ export async function handleMessage(msg) {
       audit: (line) => log.info(line),
     });
     if (adminOut !== null) return msg.reply(R(adminOut));
+  }
+
+  // ── 대화로 가르치기: "배워: ..." · "알아둬: ..." · "학습: ..." · "정정: ..." ──
+  {
+    const teach = /^(배워|알아둬|학습|정정)\s*[:：]\s*([\s\S]+)$/.exec(text);
+    if (teach) {
+      if (!SERVER_ADMIN_IDS.has(String(msg.authorId))) return msg.reply("⛔ 대화로 가르치기는 지정된 관리자만 쓸 수 있어요.");
+      const body = teach[2].trim();
+      if (!body) return msg.reply("배울 내용을 적어 주세요. 예: `배워: 대한민국 수도는 서울이다`");
+      if (redactText(body) !== body) return msg.reply("⚠️ 비밀값처럼 보이는 내용은 학습할 수 없어요.");
+      const title = `${teach[1] === "정정" ? "정정: " : ""}${body.replace(/\s+/g, " ").slice(0, 60)}`;
+      const res = addKnowledge(learning, { title, text: body, source: "대화 학습", kind: "chat", public: false, by: String(msg.authorId ?? ""), at: new Date().toISOString() });
+      if (!res.ok) return msg.reply(`⚠️ ${res.error}`);
+      try {
+        saveLearningState();
+      } catch (e) {
+        log.error("학습 저장 실패", e);
+        learning.knowledge.splice(res.index - 1, 1);
+        return msg.reply("⚠️ 학습 내용을 저장하지 못했어요. 상태 폴더 권한과 디스크 공간을 확인하세요.");
+      }
+      log.info(`대화 학습: user=${msg.authorId} doc=${res.index}`);
+      return msg.reply(R(`📚 대화에서 배웠어요 (#${res.index}, 비공개): **${title.replace(/`/g, "ˋ")}**\n질문하면 이 내용을 찾아 답해요. 공개로 바꾸려면 \`!학습 자료 공개 ${res.index}\`를 보내세요.`));
+    }
+  }
+
+  // ── 학습 명령 (소유자 전용: 관리 규칙·FAQ·대화 취향·지식 자료) ──
+  {
+    const learnOut = await handleLearningCommand(text, {
+      allowed: SERVER_ADMIN_IDS.has(String(msg.authorId)),
+      authorId: msg.authorId,
+      state: learning,
+      save: saveLearningState,
+      redact: learningRedact,
+      referenced: msg.referenced ?? null,
+      wordsBase: AUTOMOD_WORDS,
+      domainsBase: AUTOMOD_BLOCKED_DOMAINS,
+      syncKnowledge: syncKnowledgeNow,
+      exportDataset: () => {
+        const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+        const file = path.join(STATE_DIR, `learning-export-${stamp}.jsonl`);
+        const r = exportLearningDataset(learning, file, { redact: learningRedact });
+        if (r.ok) log.info(`학습 데이터셋 내보내기: 예시 ${r.examples}개`);
+        return r;
+      },
+      fetchUrl: async (url) => {
+        const input = { url, max_chars: 30000 };
+        const bad = validateWebToolInput("WebFetch", input);
+        if (bad) throw new Error(bad);
+        const out = await executeWebTool("WebFetch", input);
+        const textOut = String(out ?? "");
+        if (!textOut.trim() || /^Error:/i.test(textOut.trim())) throw new Error(textOut.trim().slice(0, 200) || "URL을 읽지 못했어요");
+        return textOut;
+      },
+    });
+    if (learnOut !== null) {
+      // 목록이 길어 디스코드 2,000자 제한을 넘을 수 있으니, 비밀값을 먼저 가린 뒤 나눠 보낸다.
+      const parts = chunk(R(String(learnOut)));
+      for (let i = 0; i < parts.length; i++) {
+        if (i === 0) await msg.reply(parts[i]);
+        else if (typeof msg.send === "function") await msg.send(parts[i]);
+        else await msg.reply(parts[i]);
+      }
+      return;
+    }
   }
 
   if (text === "!reset" || text === "!reset all") {
@@ -4971,6 +5129,17 @@ async function start() {
       .set(slashCommands())
       .then((cmds) => log.info(`슬래시 명령어 ${cmds.size}개 등록 (/도움말, /검토 …)`))
       .catch((e) => log.warn(`슬래시 명령어를 등록하지 못했어요 (느낌표 명령어는 그대로 됩니다): ${e.message}`));
+    // 지식 폴더에 파일을 추가하면 10분마다 자동으로 다시 읽는다 (필요하면 !학습 동기화로 즉시 반영).
+    setInterval(() => {
+      if (closing) return;
+      try {
+        const r = syncKnowledgeNow();
+        if (r.added || r.updated || r.removed) log.info(`지식 폴더 자동 동기화: 파일 ${r.files}개 (새로 ${r.added}, 갱신 ${r.updated}, 삭제 ${r.removed})`);
+      } catch (e) {
+        log.warn(`지식 폴더 자동 동기화 실패: ${e?.message || e}`);
+      }
+    }, 10 * 60_000).unref?.();
+
     setInterval(() => {
       if (closing) return; // 끄는 중에는 예약 작업을 새로 시작하지 않는다 (오늘 실행한 것으로 표시하지도 않는다)
       const batch = Symbol("batch"); // 같은 시각에 걸린 예약들은 한 묶음으로 차례로 실행
@@ -5003,13 +5172,14 @@ async function start() {
       // 자동 모더레이션: 서버 채널의 모든 일반 메시지를 살펴보고, 걸리면 지우고(설정 시) 타임아웃한다.
       if (AUTOMOD && message.guild) {
         try {
+          const learnedRules = getLearnedRules(learning);
           const acted = await enforceAutoMod(message, {
             enabled: true,
-            words: AUTOMOD_WORDS,
+            words: [...AUTOMOD_WORDS, ...learnedRules.words],
             blockInvites: AUTOMOD_BLOCK_INVITES,
             blockLinks: AUTOMOD_BLOCK_LINKS,
             allowedLinks: AUTOMOD_ALLOWED_LINKS,
-            blockedDomains: AUTOMOD_BLOCKED_DOMAINS,
+            blockedDomains: [...AUTOMOD_BLOCKED_DOMAINS, ...learnedRules.domains],
             blockIpLinks: AUTOMOD_BLOCK_IP_LINKS,
             // 소유자(ALLOWED_USER_IDS)도 자동 모더레이션 예외가 아니다
             ownerIds: ALLOWED_USER_IDS,
@@ -5052,13 +5222,24 @@ async function start() {
       }
 
       const member = message.guild ? message.member ?? (await message.guild.members.fetch(message.author.id).catch(() => null)) : null;
+      const msgText = message.content.replace(new RegExp(`<@!?${client.user.id}>`, "g"), "").trim();
+      let referenced = null;
+      if (message.reference?.messageId && /^!(?:학습|learn)(?:\s|$)/.test(msgText)) {
+        try {
+          const ref = await message.channel.messages?.fetch?.(message.reference.messageId);
+          if (ref) referenced = { content: ref.content || "", authorId: ref.author?.id || "" };
+        } catch {
+          referenced = null;
+        }
+      }
       await handleMessage({
-        text: message.content.replace(new RegExp(`<@!?${client.user.id}>`, "g"), "").trim(),
+        text: msgText,
         channelId: message.channelId,
         authorId: message.author.id,
         guild: message.guild ?? null,
         channel: message.channel ?? null,
         member,
+        referenced,
         attachments: [...message.attachments.values()].map((a) => ({
           name: a.name,
           size: a.size,

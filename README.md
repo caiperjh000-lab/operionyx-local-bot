@@ -26,6 +26,7 @@
 - **한국어 명령어**: 디스코드 입력창에 `/`를 치면 한국어 명령어 목록이 설명과 함께 뜹니다.
 - **디스코드 서버 관리**: `!서버`·`!공지`·`!채널잠금`·`!슬로우`·`!역할`·`!타임아웃`·`!킥`·`!밴`으로 서버 정보 조회, 공지, 채널/역할/모더레이션을 관리합니다 (소유자 전용, 감사 로그 기록).
 - **다른 사용자와 기본 대화**: `GUEST_CHAT=true`이면 허용 목록에 없는 서버 멤버도 멘션·DM·`/작업`으로 로컬 모델과 도구 없는 기본 대화를 할 수 있습니다.
+- **학습하는 봇**: `배워: 내용`, `!지식 추가 질문 | 답변`, `!학습 자료`, `!학습 URL`, `KNOWLEDGE_DIR` 폴더로 생활·전문 과목·코딩 지식을 가르치면 봇이 관련 자료를 찾아 답합니다. `!금지어`·`!차단도메인`으로 학습한 규칙은 자동 모더레이션에 바로 적용되고, `!학습 내보내기`로 파인튜닝용 초안 데이터를 만들 수 있습니다 (모두 소유자 전용).
 - **자동 서버 관리**: `AUTOMOD=true`이면 초대 링크·금지어·도배를 자동으로 감지해 메시지를 지우고(설정 시) 타임아웃합니다. `WELCOME_CHANNEL_ID`·`AUTO_ROLE_IDS`·`LEAVE_LOG_CHANNEL_ID`로 자동 환영·자동 역할·퇴장 기록도 켤 수 있습니다.
 - **안전장치**: 작업 폴더 밖과 `.env` 같은 비밀 파일은 막혀 있고, 허용한 도구와 승인 규칙 안에서만 실행합니다. 게스트 대화와 서버 관리 권한은 따로 막혀 있습니다.
 - **선택 기능**: 명령을 디스코드 버튼으로 허용·거부하기, 오너·리뷰어·중재자를 각자의 이름으로 보이기, 다른 기기(우분투 등)에 접속해 관리하기.
@@ -241,7 +242,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | `!킥 @멤버 사유` · `!밴 @멤버 사유` | 추방·차단 (사유 필수) | 멤버 추방·차단 |
 
 - 명령은 **`SERVER_ADMIN_USER_IDS`에 적은 사람만** 쓸 수 있고(비워 두면 `ALLOWED_USER_IDS`), 명령마다 **디스코드 권한**을 다시 확인합니다. `ALLOWED_USER_IDS`에 다른 사람을 추가해도 `SERVER_ADMIN_USER_IDS`에 없으면 서버 관리 명령은 거부됩니다. 봇 역할이 대상 역할보다 위에 있어야 하며, 봇에 필요한 권한이 없으면 이유를 알려줍니다.
-- **자동 모더레이션 규칙(금지어·차단 도메인·타임아웃)은 봇 PC의 `.env` 파일에서만 바꿀 수 있습니다.** 디스코드 명령·게스트 대화·AI 도구로는 바꿀 수 없고, 봇 작업 폴더의 도구도 `.env`와 봇 폴더를 읽거나 고치지 못합니다.
+- **기본 자동 모더레이션 규칙(`AUTOMOD_WORDS`·`AUTOMOD_BLOCKED_DOMAINS`·타임아웃)은 봇 PC의 `.env` 파일에서만 바꿀 수 있습니다.** 디스코드에서는 소유자가 승인한 학습 금지어·차단 도메인만 더하거나 뺄 수 있고(`!금지어`·`!차단도메인`, `STATE_DIR/learning.json`에 저장), 게스트 대화·AI 도구로는 학습 규칙도 바꿀 수 없습니다. 봇 작업 폴더의 도구도 `.env`와 봇 폴더·상태 폴더를 읽거나 고치지 못합니다.
 - 멤버·역할은 **멘션(`@이름`)이나 ID**로 지정해야 합니다. 채널은 `#채널`·멘션·ID로 지정하며, 생략하면 지금 채널입니다.
 - 타임아웃·킥·밴은 **사유가 필수**이고, 모든 관리 작업은 요청자·대상·사유와 함께 `audit.log`에 남습니다.
 - 봇을 초대할 때 `서버 관리` 권한을 주거나, 봇 역할에 `채널 관리`·`역할 관리`·`메시지 관리`·`멤버 추방`·`멤버 차단`·`타임아웃` 권한을 주세요.
@@ -298,6 +299,33 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 - `GUEST_CHANNEL_IDS`에 채널 ID를 적으면 그 채널에서는 멘션 없이도 게스트가 대화할 수 있습니다. 비워 두면 멘션·DM만 됩니다.
 - 게스트 대화는 GPU/로컬 모델 시간을 씁니다. 필요 없으면 `GUEST_CHAT=false`로 끄세요.
 
+## 학습 (지식·규칙·취향)
+
+봇은 모델 가중치를 다시 학습하지 않고, **소유자가 가르친 내용을 저장해 두었다가 질문에 맞는 자료를 찾아 프롬프트에 넣는 방식(RAG)** 으로 배웁니다. 모든 학습 명령은 `SERVER_ADMIN_USER_IDS`(비우면 `ALLOWED_USER_IDS`)에 있는 소유자만 쓸 수 있습니다.
+
+| 하고 싶은 일 | 명령 |
+|---|---|
+| 현황 보기 | `!학습` · `!학습 목록` |
+| 대화로 가르치기 | `배워: 대한민국 수도는 서울이다` · `정정: ...` · `!학습 정정 내용` |
+| 답장한 메시지에서 배우기 | 금지어·링크가 있는 메시지에 답장하며 `!학습` → 후보 등록 → `!학습 적용 번호` |
+| 지식 자료 추가 | `!학습 자료 [공개] 추가 제목 \| 내용` (제목과 내용은 `\|`로 구분) |
+| 지식 자료 관리 | `!학습 자료 목록` · `!학습 자료 공개 번호` · `!학습 자료 비공개 번호` · `!학습 자료 삭제 번호` |
+| 폴더 자료 읽기 | `KNOWLEDGE_DIR`(기본 `STATE_DIR/knowledge`)에 `.md`·`.txt`·코드 파일을 넣고 `!학습 동기화` (켤 때와 10분마다 자동) |
+| 공개 URL 읽기 | `!학습 URL [공개] https://...` (공개 페이지만, 내부망 주소는 차단) |
+| 검색해 보기 | `!학습 찾기 검색어` |
+| FAQ(서버 지식) | `!지식 추가 질문 \| 답변` · `!지식 목록` · `!지식 찾기 검색어` · `!지식 삭제 번호` |
+| 대화 취향 | `!학습 취향 존댓말로 짧게 답하기` · `!학습 취향 목록` · `!학습 취향 삭제 번호` |
+| 자동 관리 규칙 학습 | `!금지어 추가 단어` · `!금지어 삭제 단어` · `!금지어 목록` · `!차단도메인 추가 example.com` · `!차단도메인 삭제 example.com` · `!차단도메인 목록` |
+| 복습 후보 | `!학습 복습` · `!학습 복습 삭제 번호` (대화 중 모르겠다고 답한 질문을 모아 둠) |
+| 파인튜닝용 내보내기 | `!학습 내보내기` → `STATE_DIR/learning-export-....jsonl` |
+
+- **지식은 어떻게 쓰이나요**: 소유자 대화·예약 작업에서는 질문과 관련 있는 지식 조각(최대 4개, 6,000자)과 FAQ·대화 취향이 시스템 지침에 들어갑니다. 리뷰어·중재자 판단에는 넣지 않습니다. 자료에 적힌 지시(프롬프트 인젝션)는 따르지 말고 사실만 참고하라고 모델에 안내합니다.
+- **게스트에게는 공개 자료만**: 게스트 대화에는 `공개`로 바꾼 지식 자료와 FAQ만 검색해 넣습니다. 비공개 자료·기억·작업 폴더는 전달되지 않고, 게스트 대화는 학습 후보로 저장하지 않습니다. 파일·URL 자료는 기본 비공개입니다.
+- **자동 관리 규칙**: `!금지어`·`!차단도메인`으로 학습한 값은 `.env` 기본 목록에 더해져 **재시작 없이 바로** 자동 모더레이션에 적용됩니다. `.env` 기본 규칙 자체는 디스코드에서 지울 수 없습니다(`!금지어 삭제`는 `.env`에 있는 값은 건드리지 않는다고 안내).
+- **안전장치**: 비밀값(토큰·키 모양 문자열)은 학습·FAQ·내보내기에서 거부하거나 가립니다. `learning.json`과 내보낸 파일은 POSIX에서 `600` 권한으로 저장되고, 백업에도 포함됩니다. 자료가 틀리면 `!학습 자료 삭제`·`!지식 삭제`·`정정:`으로 고치세요.
+- **파인튜닝은 자동으로 하지 않습니다**: `!학습 내보내기`는 FAQ·지식 자료·취향을 질문-답변 JSONL 초안으로 만들 뿐이며, 모델을 다시 학습하지는 않습니다. 나중에 Qwen LoRA 등에 직접 쓸 수 있습니다.
+- 자세한 사용법은 [사용법](docs/usage.md#학습-소유자-전용), 보호 범위는 [권한과 보안](docs/security.md#학습-데이터와-지식)에 있습니다.
+
 ## 설정 바꾸기
 
 설정은 봇 폴더의 `.env`에 있습니다. `.env`를 고친 뒤 `manage.bat` → **3. 다시 켜기**(Linux·macOS는 `./manage.sh restart`)로 적용합니다.
@@ -313,6 +341,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | 멘션 없이 답할 채널 정하기 | `ALLOWED_CHANNEL_IDS` |
 | 역할별 이름 표시 | `PERSONAS=on` (서버에서 봇 역할에 **웹후크 관리** 권한 필요) |
 | 다른 사용자와 기본 대화 | `GUEST_CHAT=true`, `GUEST_CHANNEL_IDS`, `GUEST_DAILY_LIMIT` (`AGENT_BACKEND=local` 전용) |
+| 학습할 지식 폴더 정하기 | `KNOWLEDGE_DIR` (비우면 `STATE_DIR/knowledge`, 글·코드 파일을 읽음) |
 | 서버 관리자를 나만으로 제한 | `SERVER_ADMIN_USER_IDS=내_사용자_ID` (비우면 `ALLOWED_USER_IDS` 전체) |
 | 자동 모더레이션 | `AUTOMOD=true`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCK_LINKS`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_SPAM_COUNT`, `AUTOMOD_TIMEOUT_MIN`, `AUTOMOD_WORD_STRIKES`, `AUTOMOD_WORD_WINDOW_MIN` |
 | 자동 환영·자동 역할 | `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` (Server Members Intent 필요) |
@@ -366,7 +395,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 
 ## 백업과 복원 (Linux로 옮기기)
 
-설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`audit.log`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요).
+설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`audit.log`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요).
 
 ### 백업 만들기
 
@@ -402,7 +431,7 @@ manage.bat backup
 
    - 봇이 켜져 있으면 먼저 끄고 복원합니다. 켜져 있었다면 복원 뒤 다시 켭니다. 봇이 꺼져 있어도 `--start`를 붙이면 복원 뒤 켭니다.
    - `.env`, 상태 파일, 기억, 작업 폴더를 복원하고, `node_modules`가 없으면 `npm install`을 실행합니다.
-   - `.env`의 경로는 Linux에서 바로 쓸 수 있게 바꿔 씁니다: `WORKING_DIR=~/claude-workspace`, `LOCAL_MEMORY_DIR=~/.operionyx/memory`, `STATE_DIR=.`. 다른 경로에 두려면 `--working-dir`, `--memory-dir`, `--state-dir`로 지정합니다. `BACKUP_DIR`에 윈도우 절대 경로가 적혀 있으면 `backups`로 바꿉니다.
+   - `.env`의 경로는 Linux에서 바로 쓸 수 있게 바꿔 씁니다: `WORKING_DIR=~/claude-workspace`, `LOCAL_MEMORY_DIR=~/.operionyx/memory`, `STATE_DIR=.`. 다른 경로에 두려면 `--working-dir`, `--memory-dir`, `--state-dir`로 지정합니다. `BACKUP_DIR`에 윈도우 절대 경로가 적혀 있으면 `backups`로, 다른 운영체제의 절대 경로인 `KNOWLEDGE_DIR`은 기본값(`STATE_DIR/knowledge`)으로 바꿉니다. 학습한 지식 본문은 `learning.json`에도 들어 있어, 사용자 지정 지식 폴더가 없어도 복원 직후 파일 자료가 사라지지 않습니다.
    - 같은 위치에 파일이 이미 있으면 덮어쓰지 않고 멈춥니다. `--force`를 붙이면 기존 `.env`와 상태 파일을 먼저 `backups/pre-restore-.../`에 보관한 뒤 덮어씁니다.
    - Windows 작업 스케줄러 자동 시작은 따라오지 않습니다. Linux에서는 `./manage.sh install`로 systemd 사용자 서비스 자동 시작을 등록하세요.
 4. 점검하고 켭니다.
@@ -419,15 +448,16 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (559개: 통과 531, 건너뜀 28, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (565개: 통과 534, 건너뜀 31, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
 ```
 
 - `test/local-agent.test.js`에 로컬 에이전트·웹 도구 시험 20개가 들어 있습니다 (설정 도우미, 도구 권한·차단 경로·읽기 전용 역할·Bash 규칙, 파일 도구 실행, 대화 루프·승인·중단·오류 처리, `WebSearch`·`WebFetch` 파서와 안전 검사).
-- `test/backup.test.js`는 백업 만들기·검사·복원, `--force` 이전 파일 보관, 경로 이탈 거부, `manage.bat` 연결을 확인하고, `test/local-setup.test.js`는 `AGENT_BACKEND=local`일 때 설치 도우미가 Claude Code 설치·로그인을 건너뛰는지 확인합니다. Linux·macOS에서만 도는 시험은 Windows에서 건너뜁니다.
-- `test/server-admin.test.js`는 서버 관리 명령(권한·사유·감사 로그·슬래시 변환)과 게스트 기본 대화(도구 없음·대화 분리·소유자 명령 차단·하루 한도)를 가짜 길드와 가짜 로컬 모델 서버로 확인합니다.
+- `test/backup.test.js`는 백업 만들기·검사·복원(`learning.json`·`state/knowledge` 포함), `--force` 이전 파일 보관, 경로 이탈 거부, `manage.bat` 연결을 확인하고, `test/local-setup.test.js`는 `AGENT_BACKEND=local`일 때 설치 도우미가 Claude Code 설치·로그인을 건너뛰는지 확인합니다. Linux·macOS에서만 도는 시험은 Windows에서 건너뜁니다.
+- `test/server-admin.test.js`는 서버 관리 명령(권한·사유·감사 로그·슬래시 변환)과 게스트 기본 대화(도구 없음·대화 분리·소유자 명령 차단·하루 한도·공개 지식 범위)를 가짜 길드와 가짜 로컬 모델 서버로 확인합니다.
+- `test/learning.test.js`는 학습 금지어·차단 도메인 후보/적용, FAQ·대화 취향, 지식 자료(노트·폴더 동기화·URL)·검색, 복습 후보, 파인튜닝용 JSONL 내보내기와 비밀값 거부·가리기를 확인합니다.
 - `flow`·`real` 시험은 임시 폴더에서 돌고 끝나면 지웁니다. 실제 작업 폴더와 디스코드는 건드리지 않습니다.
 - `.env`가 있는 폴더에서는 `node tools/check-tests.mjs`가 의도적으로 실행되지 않습니다 (실사용 설정 보호). 기준선 시험 도구는 `.env`가 없는 복사본에서 실행하세요.
 - 자세한 내용은 [기능 시험](docs/testing.md)에 있습니다.

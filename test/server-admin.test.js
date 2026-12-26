@@ -30,6 +30,7 @@ const server = http.createServer(async (req, res) => {
     requests.push({ url: req.url, body });
     const users = (body.messages || []).filter((m) => m.role === "user");
     const last = String(users.at(-1)?.content ?? "");
+    const answer = last.includes("광개토대왕") ? "죄송하지만 잘 모르겠어요. 확실하지 않습니다." : `게스트 응답: ${last}`;
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
       JSON.stringify({
@@ -37,7 +38,7 @@ const server = http.createServer(async (req, res) => {
         object: "chat.completion",
         created: 1,
         model: body.model || "qwen4",
-        choices: [{ index: 0, message: { role: "assistant", content: `게스트 응답: ${last}` }, finish_reason: "stop" }],
+        choices: [{ index: 0, message: { role: "assistant", content: answer }, finish_reason: "stop" }],
         usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
       }),
     );
@@ -400,6 +401,65 @@ test("봇 handleMessage: 소유자는 서버 관리 명령을 쓰고, 게스트�
   assert.match(ownerOut.join("\n"), /테스트 서버/);
   assert.equal(requests.length, 0, "서버 정보 명령은 모델을 부르지 않음");
 
+  // 학습 명령 (소유자 전용): 학습 저장소에 저장되고 바로 적용된다
+  const learn = async (text) => {
+    const said = [];
+    await bot.handleMessage({
+      text,
+      channelId: "c1",
+      authorId: "1",
+      guild: g.guild,
+      channel: g.channel,
+      member: ownerMember,
+      attachments: [],
+      reply: async (t) => void said.push(String(t)),
+      send: async (t) => void said.push(String(t)),
+      typing: () => () => {},
+    });
+    return said.join("\n");
+  };
+  assert.match(await learn("!지식 추가 공개 규칙 | 욕설 금지, 서로 존중하기"), /기억했어요 \(#1\)/);
+  assert.match(await learn("!학습 자료 추가 조선시대 | 조선은 1392년에 세워졌고 한양에 도읍했다."), /지식 자료로 기억했어요 \(#1, 비공개\)/);
+  assert.match(await learn("!학습 자료 공개 조선시대 안내 | 조선은 1392년에 세워졌다."), /#2, 공개/);
+  assert.match(await learn("!학습 자료 목록"), /조선시대/);
+  assert.match(await learn("!학습 찾기 조선 1392"), /1392/);
+  assert.match(await learn("배워: 고구려는 기원전 37년에 세워졌다."), /대화에서 배웠어요/);
+  assert.match(await learn("!학습 복습"), /복습 후보 질문/);
+  assert.match(await learn("!학습 내보내기"), /파인튜닝용 데이터셋을 내보냈어요/);
+  assert.ok(fs.readdirSync(state).some((n) => /^learning-export-.*\.jsonl$/.test(n)), "내보낸 데이터셋 파일");
+  assert.match(await learn("!금지어 추가 학습용욕설"), /학습 금지어에 추가했어요/);
+  assert.match(await learn("!금지어 목록"), /학습용욕설/);
+  assert.match(await learn("!금지어 삭제 학습용욕설"), /뺐어요/);
+  assert.match(await learn("!차단도메인 추가 evil-learn.example"), /추가했어요/);
+  assert.match(await learn("!차단도메인 삭제 evil-learn.example"), /뺐어요/);
+  assert.match(await learn("!학습 취향 존댓말로 짧게 답하기"), /대화 취향으로 기억/);
+  // 게스트(비소유자)는 학습 명령을 쓸 수 없다
+  const guestTry = [];
+  await bot.handleMessage({
+    text: "!금지어 추가 해킹",
+    channelId: "c1",
+    authorId: "u2",
+    guild: g.guild,
+    channel: g.channel,
+    member: g.target,
+    attachments: [],
+    reply: async (t) => void guestTry.push(String(t)),
+    send: async (t) => void guestTry.push(String(t)),
+    typing: () => () => {},
+  });
+  assert.match(guestTry.join("\n"), /소유자만/);
+
+  // 소유자 대화에는 FAQ·대화 취향이 들어가고, 모르겠다고 답한 질문은 복습 후보로 모인다
+  requests.length = 0;
+  const ownerSaid = [];
+  await bot.execute("c-learn", "광개토대왕은 몇 년도에 즉위했나?", async (t) => void ownerSaid.push(String(t)));
+  assert.match(ownerSaid.join("\n"), /모르겠어요/);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].body.messages[0].content, /욕설 금지, 서로 존중하기/, "오너 프롬프트에 FAQ");
+  assert.match(requests[0].body.messages[0].content, /존댓말로 짧게 답하기/, "오너 프롬프트에 대화 취향");
+  assert.match(await learn("!학습 복습"), /광개토대왕/);
+  assert.match(await learn("!학습 복습 삭제 1"), /뺐어요/);
+
   // 슬래시 명령 → 텍스트 변환
   const opt = (vals) => (k) => vals[k] ?? "";
   assert.equal(bot.slashToText("서버관리", opt({}), "정보"), "!server");
@@ -645,6 +705,24 @@ test("자동 모더레이션 실행: 메시지 삭제·타임아웃·안내와 �
 });
 
 test("게스트 기본 대화: 도구 없이 로컬 모델과 대화하고, 기록을 섞지 않으며, 소유자 명령은 막는다", async () => {
+  // 소유자가 공개한 FAQ·지식은 게스트 프롬프트에 들어가고, 비공개 자료는 들어가지 않는다
+  const addOwner = async (text) => {
+    const said = [];
+    await bot.handleMessage({
+      text,
+      channelId: "c1",
+      authorId: "1",
+      attachments: [],
+      reply: async (t) => void said.push(String(t)),
+      send: async (t) => void said.push(String(t)),
+      typing: () => () => {},
+    });
+    return said.join("\n");
+  };
+  assert.match(await addOwner("!지식 추가 공개 규칙 | 욕설 금지, 서로 존중하기"), /기억했어요/);
+  assert.match(await addOwner("!학습 자료 공개 수도 안내 | 대한민국 수도는 서울이다."), /공개/);
+  assert.match(await addOwner("!학습 자료 추가 비밀 메모 | 프로젝트 내부 코드는 공개 금지"), /비공개/);
+  assert.match(await addOwner("!학습 취향 비밀 취향 메모"), /대화 취향으로 기억/);
   const out = [];
   const send = async (text, authorId = "u2", channelId = "gch", attachments = []) => {
     out.length = 0;
@@ -673,14 +751,20 @@ test("게스트 기본 대화: 도구 없이 로컬 모델과 대화하고, 기�
   assert.equal(body1.messages.at(-1).content, "안녕하세요");
   assert.ok(!JSON.stringify(body1).includes(ws), "작업 폴더 경로를 프롬프트에 넣지 않음");
 
-  // 두 번째 대화는 같은 사용자·채널의 앞 대화를 이어받는다
+  // 두 번째 대화는 같은 사용자·채널의 앞 대화를 이어받고, 공개 지식·FAQ를 참고 자료로 받는다
   requests.length = 0;
-  const second = await send("내 이름은 민수야");
-  assert.match(second, /게스트 응답: 내 이름은 민수야/);
+  const second = await send("대한민국 수도가 뭐야?");
+  assert.match(second, /게스트 응답: 대한민국 수도가 뭐야\?/);
   assert.equal(requests.length, 1);
   const msgs = requests[0].body.messages;
   assert.ok(msgs.some((m) => m.role === "assistant" && m.content === "게스트 응답: 안녕하세요"), "이전 답을 기억");
   assert.ok(msgs.filter((m) => m.role === "user").length >= 2);
+  assert.match(msgs[0].content, /욕설 금지, 서로 존중하기/, "공개 FAQ");
+  assert.match(msgs[0].content, /대한민국 수도는 서울이다/, "공개 지식 검색");
+  assert.doesNotMatch(msgs[0].content, /프로젝트 내부 코드는 공개 금지/, "비공개 지식은 게스트에게 안 감");
+  assert.doesNotMatch(msgs[0].content, /비밀 취향 메모/, "소유자 대화 취향은 게스트에게 안 감");
+  assert.doesNotMatch(msgs[0].content, /도구 스키마|작업 폴더 경로/);
+  assert.equal(requests[0].body.tools, undefined);
 
   // 다른 사용자·다른 채널의 기록은 섞이지 않는다
   requests.length = 0;

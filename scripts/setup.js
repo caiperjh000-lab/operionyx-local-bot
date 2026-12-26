@@ -217,6 +217,7 @@ export const ITEMS = [
   ["자동 관리", "WELCOME_MESSAGE", "환영 문구. {user}·{name}·{server}를 쓸 수 있음"],
   ["자동 관리", "AUTO_ROLE_IDS", "새 멤버에게 자동으로 줄 역할 ID (쉼표로 구분, Server Members Intent 필요)"],
   ["자동 관리", "LEAVE_LOG_CHANNEL_ID", "멤버가 나갔을 때 기록할 채널 ID (Server Members Intent 필요)"],
+  ["학습", "KNOWLEDGE_DIR", "지식으로 읽을 글·코드 파일 폴더 (비우면 STATE_DIR/knowledge)"],
   ["기본", "WORKING_DIR", "Claude가 작업할 폴더. 봇 폴더와 달라야 하고, 홈 폴더 전체는 안 됨"],
   ["기본", "ALLOWED_CHANNEL_IDS", "멘션 없이 써도 되는 채널 ID. 비우면 DM과 멘션만 받음"],
   ["기본", "MODEL", "쓸 모델 (opus, sonnet, haiku 등). 비우면 Claude Code 기본값"],

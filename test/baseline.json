@@ -681,6 +681,17 @@
         "test/server-admin.test.js › 자동 모더레이션 탐지: 금지어·초대 링크·허용/차단 링크와 도배 횟수",
         "test/server-admin.test.js › 자동 모더레이션 실행: 메시지 삭제·타임아웃·안내와 권한 있는 멤버 예외"
       ]
+    },
+    {
+      "task": "learning",
+      "tests": [
+        "test/learning.test.js › 정규화: 금지어·도메인",
+        "test/learning.test.js › 학습 후보: 추가·적용·삭제, 금지어/도메인 직접 추가·삭제",
+        "test/learning.test.js › 서버 지식(FAQ)과 대화 취향: 추가·목록·검색·삭제, 비밀값 거부",
+        "test/learning.test.js › 지식 자료: 노트·공개 전환·검색, 폴더 동기화, URL 학습",
+        "test/learning.test.js › 저장·불러오기: learning.json에 남고 깨진 값은 정리한다",
+        "test/learning.test.js › 복습 후보 질문과 파인튜닝용 데이터셋 내보내기"
+      ]
     }
   ],
   "reasons": {

@@ -107,6 +107,7 @@ LOCAL_MEMORY_DIR=
 - **대화 기록**: Claude Code 세션 대신 `STATE_DIR/sessions.json`의 `local.messages`에 저장합니다. `!요약`·`!초기화`·자동 압축도 같은 방식으로 동작합니다.
 - **샌드박스**: `SANDBOX=true`는 Claude Code 전용이라 로컬 백엔드에서는 켤 수 없습니다. `ALLOWED_TOOLS`와 `APPROVALS`로 실행 범위를 제한하세요.
 - **다른 사용자 기본 대화(게스트)**: `GUEST_CHAT=true`이면 `ALLOWED_USER_IDS`에 없는 사용자도 도구·파일·기억·서버 관리 없이 로컬 모델과 기본 대화만 할 수 있습니다(멘션·DM·`/작업`, `GUEST_CHANNEL_IDS` 채널). `GUEST_DAILY_LIMIT`(기본 30, 0=무제한)으로 하루 횟수를 제한합니다. `AGENT_BACKEND=local`에서만 켤 수 있습니다. 자세한 내용은 [다른 사용자와 기본 대화](usage.md#다른-사용자와-기본-대화-게스트)를 보세요.
+- **학습(지식 폴더)**: `KNOWLEDGE_DIR`은 봇이 읽어 지식으로 저장할 글·코드 파일 폴더입니다. 비우면 `STATE_DIR/knowledge`를 쓰고, 봇을 켤 때와 10분마다 자동으로 다시 읽습니다. 학습 상태(`learning.json`)는 `STATE_DIR`에 저장되며, `!학습`·`!금지어`·`!차단도메인`·`!지식` 명령은 소유자만 쓸 수 있습니다. 자세한 내용은 [학습](usage.md#학습-소유자-전용)을 보세요.
 - **확인**: `npm run selftest`가 `LOCAL_BASE_URL/v1/models`에 연결해 서버 상태와 모델 이름을 확인합니다.
 
 ## 자주 바꾸는 설정
@@ -119,6 +120,7 @@ LOCAL_MEMORY_DIR=
 | 모든 작업에 검토 붙이기 | `REVIEW_MODE=always` | [검토 안내](review.md) |
 | 멘션 없이 답할 채널 정하기 | `ALLOWED_CHANNEL_IDS=채널 ID` | [사용법](usage.md#일-시키기) |
 | 다른 사용자와 기본 대화 열기 | `GUEST_CHAT=true`, `GUEST_CHANNEL_IDS`, `GUEST_DAILY_LIMIT` | [다른 사용자와 기본 대화](usage.md#다른-사용자와-기본-대화-게스트) |
+| 지식 폴더 바꾸기 | `KNOWLEDGE_DIR=폴더 경로` (비우면 `STATE_DIR/knowledge`) | [학습](usage.md#학습-소유자-전용) |
 | 자동 모더레이션 켜기 | `AUTOMOD=true`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_TIMEOUT_MIN`, `AUTOMOD_WORD_STRIKES`, `AUTOMOD_WORD_WINDOW_MIN` | [자동 서버 관리](usage.md#자동-서버-관리) |
 | 자동 환영·자동 역할 | `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` | [자동 서버 관리](usage.md#자동-서버-관리) |
 | 진행 상황 알림을 덜 자주 받기 | `PROGRESS_REPORT_SEC=300` (0이면 끔) | [진행 상황 표시](usage.md#진행-상황-표시) |
@@ -138,6 +140,7 @@ LOCAL_MEMORY_DIR=
 | 기본 | `ALLOWED_CHANNEL_IDS`, `GUEST_CHAT`, `GUEST_CHANNEL_IDS`, `GUEST_DAILY_LIMIT`, `WORKING_DIR`, `TIMEZONE`, `STATE_DIR`, `AGENT_BACKEND`, `CLAUDE_BIN` | 멘션 없이 쓸 채널, 다른 사용자 기본 대화(도구 없음, 로컬 백엔드 전용)와 채널·하루 한도, 작업 폴더, 시간대, 상태 파일 위치, 에이전트 백엔드, Claude Code 실행 파일 |
 | 자동 관리 | `AUTOMOD`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCK_LINKS`, `AUTOMOD_ALLOWED_LINKS`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_SPAM_COUNT`, `AUTOMOD_SPAM_WINDOW_SEC`, `AUTOMOD_TIMEOUT_MIN`, `AUTOMOD_WORD_STRIKES`, `AUTOMOD_WORD_WINDOW_MIN`, `AUTOMOD_LOG_CHANNEL_ID`, `AUTOMOD_NOTICE`, `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` | 자동 모더레이션(금지어 누적→삭제/타임아웃, 초대 링크·차단 도메인·IP 링크·링크·도배 → 삭제/타임아웃, 소유자도 예외 아님·관리자는 예외)과 자동 환영·자동 역할·퇴장 기록. 환영·역할을 쓰려면 Server Members Intent 필요 |
 | 로컬 모델 | `LOCAL_BASE_URL`, `LOCAL_MODEL`, `LOCAL_API_KEY`, `LOCAL_CONTEXT_WINDOW`, `LOCAL_MEMORY_DIR` | `AGENT_BACKEND=local`일 때 쓸 서버 주소·모델·키·컨텍스트 크기·기억 폴더 |
+| 학습 | `KNOWLEDGE_DIR` | 지식으로 읽을 글·코드 파일 폴더 (비우면 `STATE_DIR/knowledge`). 학습 상태는 `STATE_DIR/learning.json`, 명령은 소유자 전용 |
 | 권한 | `PERMISSION_MODE`, `ALLOWED_TOOLS`, `DENY_RULES`, `MINIMAL_TOOLS` | 오너가 쓸 수 있는 도구(파일·셸·`WebSearch`/`WebFetch`)와 금지 규칙 |
 | 실행 | `MODEL`, `MAX_TURNS`, `TIMEOUT_SEC`, `DAILY_RUN_LIMIT`, `CLAUDE_EXTRA_ARGS` | 모델, 한 번에 쓸 최대 턴 수, 시간 제한, 하루 실행 한도, 추가 실행 옵션 |
 | 알림 | `PROGRESS`, `PROGRESS_INTRO`, `PROGRESS_REPORT_SEC`, `REPORT_GUIDE`, `SHOW_USAGE` | 상태 메시지, 첫 마디, 작업 진행 상황 간격, 결과 보고 지침(안전 지침도 들어 있어 켜 두는 것을 권장), 사용량 표시 |

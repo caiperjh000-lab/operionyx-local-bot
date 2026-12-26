@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseEnv } from "node:util";
 
-export const STATE_FILES = ["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "audit.log", "audit.log.1"];
+export const STATE_FILES = ["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "audit.log", "audit.log.1"];
 export const STATE_FILE_SET = new Set(STATE_FILES);
 
 export function expandHome(p) {
@@ -80,8 +80,10 @@ export function validateArchivePath(raw, { allowManifest = false } = {}) {
     return raw;
   }
   if (top === "state") {
-    if (rest.length !== 1 || !STATE_FILE_SET.has(rest[0])) throw new Error("백업 안의 상태 파일 경로가 허용 범위를 벗어났습니다");
-    return raw;
+    if (rest.length === 1 && STATE_FILE_SET.has(rest[0])) return raw;
+    // 지식 폴더(STATE_DIR/knowledge)의 파일·하위 폴더는 state/knowledge/… 로만 허용한다
+    if (rest[0] === "knowledge" && rest.length >= 2) return raw;
+    throw new Error("백업 안의 상태 파일 경로가 허용 범위를 벗어났습니다");
   }
   if (top === "memory" || top === "workspace") {
     if (rest.length === 0) throw new Error("백업 안의 경로가 허용 범위를 벗어났습니다");

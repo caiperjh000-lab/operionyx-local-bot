@@ -269,6 +269,12 @@ export async function createBackup(opts = {}) {
       }
       await collector.addFile(abs, `state/${name}`, st, 0o600);
     }
+    // 기본 지식 폴더(STATE_DIR/knowledge)의 원본 파일도 함께 담는다. 학습 내용은 learning.json에도 있어서
+    // 복원 뒤 지식 폴더가 비어 있어도 파일 자료가 곧바로 사라지지 않는다.
+    await walkTree(path.join(paths.stateDir, "knowledge"), "state/knowledge", collector, {
+      privateTree: true,
+      excludeDirs: [paths.backupDir, outDir, paths.stateDir],
+    });
   }
   if (include.memory) {
     await walkTree(paths.memoryDir, "memory", collector, { privateTree: true, excludeDirs: [paths.backupDir, outDir] });
@@ -659,6 +665,13 @@ export async function restoreBackup(archivePath, opts = {}) {
       const posixAbs = backupRaw.startsWith("/") && !/^\/[A-Za-z]:/.test(backupRaw);
       if ((process.platform !== "win32" && winAbs) || (process.platform === "win32" && posixAbs)) updates.BACKUP_DIR = "backups";
     }
+    // 다른 운영체제의 절대 경로로 적힌 지식 폴더는 기본(STATE_DIR/knowledge)으로 되돌린다 (학습 내용은 learning.json에 있음)
+    const knowledgeRaw = envString(archiveEnv, "KNOWLEDGE_DIR", "");
+    if (knowledgeRaw) {
+      const winAbs = isWindowsAbsPath(knowledgeRaw);
+      const posixAbs = knowledgeRaw.startsWith("/") && !/^\/[A-Za-z]:/.test(knowledgeRaw);
+      if ((process.platform !== "win32" && winAbs) || (process.platform === "win32" && posixAbs)) updates.KNOWLEDGE_DIR = "";
+    }
     effectiveEnv = parseEnvText(rewriteEnvText(archiveEnvText, updates));
     envWillBeWritten = true;
   } else if (existingEnvText !== null) {
@@ -682,6 +695,7 @@ export async function restoreBackup(archivePath, opts = {}) {
     STATE_DIR: envString(effectiveEnv, "STATE_DIR", ""),
     LOCAL_MEMORY_DIR: envString(effectiveEnv, "LOCAL_MEMORY_DIR", ""),
     BACKUP_DIR: envString(effectiveEnv, "BACKUP_DIR", ""),
+    KNOWLEDGE_DIR: envString(effectiveEnv, "KNOWLEDGE_DIR", ""),
   };
   for (const [name, val] of Object.entries(eff)) {
     if (!val) continue;

@@ -41,6 +41,23 @@ test("한국어 느낌표 명령을 영어 명령으로 바꾼다", () => {
   assert.equal(n("!기기"), "!hosts");
   assert.equal(n("!기기 추가 서버 me@1.2.3.4"), "!host add 서버 me@1.2.3.4");
   assert.equal(n("!기기 삭제 서버"), "!host del 서버");
+  // 학습 명령
+  assert.equal(n("!학습"), "!learn");
+  assert.equal(n("!학습 금지어 시발"), "!learn word 시발");
+  assert.equal(n("!학습 적용 전체"), "!learn apply 전체");
+  assert.equal(n("!학습 자료 추가 제목 | 내용"), "!learn doc 추가 제목 | 내용");
+  assert.equal(n("!학습 자료 공개 1"), "!learn doc 공개 1");
+  assert.equal(n("!학습 동기화"), "!learn sync");
+  assert.equal(n("!학습 취향 존댓말로"), "!learn pref 존댓말로");
+  assert.equal(n("!학습 URL https://example.com/a"), "!learn url https://example.com/a");
+  assert.equal(n("!학습 찾기 조선"), "!learn search 조선");
+  assert.equal(n("!학습 정정 수도는 서울"), "!learn fix 수도는 서울");
+  assert.equal(n("!학습 복습"), "!learn review");
+  assert.equal(n("!학습 내보내기"), "!learn export");
+  assert.equal(n("!금지어 추가 시발"), "!banword add 시발");
+  assert.equal(n("!차단도메인 삭제 bad.example"), "!bandomain del bad.example");
+  assert.equal(n("!지식 추가 규칙 | 존중"), "!knowledge add 규칙 | 존중");
+  assert.equal(n("!지식 찾기 규칙"), "!knowledge find 규칙");
 });
 
 test("해당 없는 글은 그대로 둔다", () => {
