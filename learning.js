@@ -87,7 +87,7 @@ function sanitizeLearning(data) {
       title,
       text,
       source: String(k.source ?? "").slice(0, 500),
-      kind: ["note", "url", "file", "chat"].includes(k.kind) ? k.kind : "note",
+      kind: ["note", "url", "file", "chat", "web", "search"].includes(k.kind) ? k.kind : "note",
       public: k.public === true,
       by: String(k.by ?? "").slice(0, 32),
       at: String(k.at ?? "").slice(0, 40),
@@ -165,11 +165,11 @@ export function addKnowledge(state, { title, text, source = "", kind = "note", p
     title: t,
     text: body,
     source: String(source ?? "").slice(0, 500),
-    kind: ["note", "url", "file", "chat"].includes(kind) ? kind : "note",
+    kind: ["note", "url", "file", "chat", "web", "search"].includes(kind) ? kind : "note",
     public: isPublic === true,
     by: String(by ?? "").slice(0, 32),
     at: at || new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    updatedAt: at || new Date().toISOString(),
   };
   state.knowledge.push(entry);
   if (state.knowledge.length > 300) state.knowledge.splice(0, state.knowledge.length - 300);
@@ -308,10 +308,10 @@ export function searchKnowledge(state, query, { publicOnly = false, limit = 4 } 
   for (const k of s.knowledge) {
     if (publicOnly && !k.public) continue;
     const source = k.kind === "faq" ? k.source : k.source || k.title;
-    chunksOf(k.text).forEach((chunk) => docs.push({ title: k.title, source, text: chunk, public: k.public }));
+    chunksOf(k.text).forEach((chunk) => docs.push({ title: k.title, source, text: chunk, public: k.public, kind: k.kind, at: k.updatedAt || k.at || "" }));
   }
   if (publicOnly) {
-    for (const f of s.faq) chunksOf(`${f.question}\n${f.answer}`).forEach((chunk) => docs.push({ title: `FAQ: ${f.question}`, source: "FAQ", text: chunk, public: true }));
+    for (const f of s.faq) chunksOf(`${f.question}\n${f.answer}`).forEach((chunk) => docs.push({ title: `FAQ: ${f.question}`, source: "FAQ", text: chunk, public: true, kind: "faq", at: "" }));
   }
   if (!docs.length) return [];
   const scored = docs.map((d) => {
@@ -352,7 +352,8 @@ export function formatKnowledgeContext(state, query, { publicOnly = false, redac
   let used = lines.join("\n").length;
   let n = 0;
   for (const h of hits) {
-    const block = `[자료 ${n + 1}] ${oneLine(h.title, 120)}${h.source ? ` (출처: ${oneLine(h.source, 200)})` : ""}\n${promptBlock(h.text, 1200)}`;
+    const when = h.at ? ` · 수집: ${oneLine(h.at, 20).slice(0, 10)}` : "";
+    const block = `[자료 ${n + 1}] ${oneLine(h.title, 120)}${h.source ? ` (출처: ${oneLine(h.source, 200)}${when})` : ""}\n${promptBlock(h.text, 1200)}`;
     const safe = redact(block);
     if (used + safe.length + 2 > maxChars) break;
     lines.push(safe);
@@ -531,7 +532,8 @@ export async function handleLearningCommand(text, ctx = {}) {
         `\n📝 승인 대기 후보:\n${formatPending(state)}`,
         "\n명령: `!학습 금지어 단어` · `!학습 도메인 도메인` · `!학습 적용 번호|전체` · `!학습 삭제 번호`",
         "`!금지어 추가|삭제|목록` · `!차단도메인 추가|삭제|목록` · `!지식 추가 질문 | 답변` · `!지식 목록` · `!지식 삭제 번호`",
-        "`!학습 자료 추가 제목 | 내용` · `!학습 자료 목록` · `!학습 자료 삭제 번호` · `!학습 자료 공개 번호` · `!학습 동기화` · `!학습 URL https://...` · `!학습 찾기 검색어`",
+        "`!학습 자료 추가 제목 | 내용` · `!학습 자료 목록` · `!학습 자료 삭제 번호` · `!학습 자료 공개 번호` · `!학습 동기화` · `!학습 URL https://...`",
+        "`!학습 웹 [공개] [오늘|이번 주|이번 달|최신] 검색어` 실시간 웹 검색·학습 · `검색해서 배워: 검색어` · `!학습 찾기 검색어`",
         "`!학습 취향 내용` · `!학습 취향 목록` · `!학습 취향 삭제 번호` · `!학습 정정 내용` · `!학습 복습` · `!학습 내보내기`",
         "대화에서 가르치기: `배워: 내용` · `정정: 내용` (답장한 메시지를 가르치려면 그 메시지에 답장하며 `!학습`)",
       ].join("\n");
@@ -647,6 +649,27 @@ export async function handleLearningCommand(text, ctx = {}) {
       if (!res.ok) return `⚠️ ${res.error}`;
       if (!save()) return saveFail;
       return `📚 URL 자료를 ${isPublic ? "공개" : "비공개"}로 기억했어요 (#${res.index}): **${mdInline(res.entry.title)}** (${res.entry.text.length}자)\n출처: ${mdInline(url, 200)}`;
+    }
+    if (sub === "web" || sub === "웹") {
+      const parsed = typeof ctx.parseWebLearn === "function"
+        ? ctx.parseWebLearn(rest0)
+        : { topic: rest0.trim(), publicFlag: null, recency: "" };
+      if (!parsed.topic) {
+        return "쓰는 법: `!학습 웹 [공개] [오늘|이번 주|이번 달|최신] 검색어`\n예: `!학습 웹 최신 대한민국 환율` · `!학습 웹 공개 오늘 비트코인 가격`\n실시간으로 검색하고 상위 페이지를 읽어 지식으로 저장한 뒤, 질문에 답할 때 참고합니다.";
+      }
+      if (parsed.topic.length > 200) return "검색어는 200자 이하로 적어 주세요.";
+      if (typeof ctx.webLearn !== "function") return "웹 학습 기능을 쓸 수 없어요.";
+      let r;
+      try {
+        r = await ctx.webLearn(parsed.topic, { recency: parsed.recency, publicFlag: parsed.publicFlag });
+      } catch (e) {
+        return `❌ 웹에서 배우지 못했어요: ${oneLine(e?.message || e, 200)}`;
+      }
+      if (!r) return "웹 학습 결과를 받지 못했어요.";
+      if (r.ok === false) return `❌ 웹에서 배우지 못했어요: ${oneLine(r.error || "알 수 없는 오류", 200)}`;
+      if ((r.added || r.updated) && !save()) return saveFail;
+      if (typeof ctx.formatWebLearn === "function") return ctx.formatWebLearn(r);
+      return `🌐 실시간 웹 학습 완료: 새로 ${r.added || 0}개 · 갱신 ${r.updated || 0}개`;
     }
     if (sub === "search" || sub === "찾기" || sub === "질문") {
       const q = rest0.trim();

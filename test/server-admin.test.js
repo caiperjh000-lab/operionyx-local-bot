@@ -76,6 +76,7 @@ Object.assign(process.env, {
   GUEST_CHAT: "true",
   GUEST_CHANNEL_IDS: "",
   GUEST_DAILY_LIMIT: "10",
+  AUTO_WEB_LEARN: "false", // 시험에서 실제 인터넷 검색을 하지 않도록 (자동 웹 학습은 web-learning.test.js에서 시험)
   TOTP_SECRET: "",
   REMOTE: "false",
   SANDBOX: "false",

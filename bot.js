@@ -75,6 +75,7 @@ import {
   getLearnedRules, handleLearningCommand, hasKnowledgeFor, loadLearning, recordOpenQuestion, saveLearning, syncKnowledgeFolder,
 } from "./learning.js";
 import { executeWebTool, validateWebToolInput } from "./web-tools.js";
+import { createAutoWebLearner, formatWebLearnResult, learnFromWeb, parseWebLearnArgs } from "./web-learning.js";
 
 requireNode(); // Node.js가 너무 오래됐으면 이유를 알려주고 끝낸다
 
@@ -794,9 +795,28 @@ export function replaceFile(tmp, file, { tries = 5, waitMs = 60 } = {}) {
 // 학습(관리 규칙·FAQ·대화 취향·지식 자료) 저장소. 소유자만 바꿀 수 있고 STATE_DIR/learning.json에 남는다.
 const LEARNING_FILE = path.join(STATE_DIR, LEARNING_FILE_NAME);
 const KNOWLEDGE_DIR = str("KNOWLEDGE_DIR") ? path.resolve(CONFIG_DIR, expandHome(str("KNOWLEDGE_DIR"))) : path.join(STATE_DIR, "knowledge");
+// 실시간 웹 학습: 소유자 질문에 최신 정보가 필요하거나 모르는 질문이면 웹을 검색·읽어 지식으로 저장한다.
+const AUTO_WEB_LEARN = bool("AUTO_WEB_LEARN", true);
 const learning = loadLearning(LEARNING_FILE);
 const saveLearningState = () => saveLearning(LEARNING_FILE, learning);
 const learningRedact = (s) => redactText(String(s));
+const webLearnAndSave = async (query, opts = {}) => {
+  const r = await learnFromWeb(learning, query, opts);
+  if (r.ok && (r.added || r.updated)) {
+    try {
+      saveLearningState();
+    } catch (e) {
+      log.error("웹 학습 저장 실패", e);
+      return { ...r, ok: false, error: "학습 내용을 저장하지 못했어요. 상태 폴더 권한과 디스크 공간을 확인하세요." };
+    }
+  }
+  return r;
+};
+const autoWebLearner = createAutoWebLearner({
+  learn: (state, query, opts) => learnFromWeb(state, query, opts),
+  save: saveLearningState,
+  log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
+});
 // 복원 직후처럼 지식 폴더가 새로 만들어졌을 뿐일 때는 learning.json에 남은 파일 자료를 지우지 않는다.
 let knowledgeFolderReady = fs.existsSync(KNOWLEDGE_DIR);
 const syncKnowledgeNow = () => {
@@ -2153,6 +2173,15 @@ async function runOnceLocal(cid, prompt, opts, ctx) {
     enabledTools: activeTools.names,
     timezone: TIMEZONE,
   });
+  // 실시간 웹 학습: 최신 정보가 필요하거나 모르는 질문이면 웹을 검색·읽어 지식을 갱신한 뒤 프롬프트를 만든다.
+  // 소유자 일반 대화(role=work)에서만 자동으로 하고, 게스트·리뷰어·중재자·예약 작업에서는 하지 않는다.
+  if (role === "work" && AUTO_WEB_LEARN) {
+    try {
+      await autoWebLearner(learning, input);
+    } catch (e) {
+      log.warn(`실시간 웹 학습 처리 오류: ${e?.message || e}`);
+    }
+  }
   // 소유자가 학습한 서버 FAQ·대화 취향은 오너 작업과 예약 작업에만 넣는다 (리뷰어·중재자 판단은 그대로).
   const learnedExtra = ["work", "schedule"].includes(role) ? learnedPromptExtras({ query: input, includeFaq: true, includePrefs: true, publicOnly: false }) : "";
   const systemPrompt = learnedExtra ? `${baseSystemPrompt}\n\n${learnedExtra}` : baseSystemPrompt;
@@ -3851,7 +3880,7 @@ const KO_SUBCOMMANDS = {
   "!learn": {
     금지어: "word", 도메인: "domain", 적용: "apply", 삭제: "del", 목록: "list", 취향: "pref",
     자료: "doc", 동기화: "sync", URL: "url", url: "url", 링크: "url", 찾기: "search", 질문: "search", 정정: "fix",
-    복습: "review", 내보내기: "export",
+    복습: "review", 내보내기: "export", 웹: "web",
   },
   "!banword": { 추가: "add", 삭제: "del", 목록: "list" },
   "!bandomain": { 추가: "add", 삭제: "del", 목록: "list" },
@@ -4065,9 +4094,9 @@ const HELP_CARD = new Card({
     {
       name: "🧠 학습",
       value:
-        "`!학습` 현황 · `배워: 내용` · `정정: 내용` 대화로 가르치기\n" +
+        "`!학습` 현황 · `배워: 내용` · `정정: 내용` · `검색해서 배워: 검색어` 대화로 가르치기\n" +
         "`!학습 자료 [공개] 추가 제목 | 내용` · `!학습 자료 목록|공개 번호|삭제 번호` · `!학습 동기화`\n" +
-        "`!학습 URL [공개] https://...` · `!학습 찾기 검색어` · `!학습 복습` · `!학습 내보내기`\n" +
+        "`!학습 URL [공개] https://...` · `!학습 웹 [공개] [오늘|최신] 검색어` · `!학습 찾기 검색어` · `!학습 복습` · `!학습 내보내기`\n" +
         "`!금지어 추가|삭제|목록` · `!차단도메인 추가|삭제|목록` · `!지식 추가 질문 | 답변` · `!학습 취향 내용`\n" +
         "학습 명령은 소유자만 쓸 수 있고, 학습한 금지어·차단 도메인은 바로 자동 관리에 적용돼요.",
     },
@@ -4238,7 +4267,7 @@ export function settingsSummary() {
     `  쓸 수 있는 사람  ${ALLOWED_USER_IDS.size}명 · 서버 관리자 ${SERVER_ADMIN_IDS.size}명 · 멘션 없이 답할 채널 ${ALLOWED_CHANNEL_IDS.size ? `${ALLOWED_CHANNEL_IDS.size}개` : "없음 (DM과 멘션만)"}`,
     `  게스트 대화      ${GUEST_CHAT ? `켬 (도구 없는 기본 대화${GUEST_CHANNEL_IDS.size ? `, 채널 ${GUEST_CHANNEL_IDS.size}개` : ""}, 하루 ${GUEST_DAILY_LIMIT || "무제한"}회)` : "끔"}`,
     `  자동 관리        자동 모더레이션 ${AUTOMOD ? `켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 차단 도메인 ${AUTOMOD_BLOCKED_DOMAINS.length}개 · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 금지어 ${AUTOMOD_WORD_STRIKES || "타임아웃 없음"}회/${AUTOMOD_WORD_WINDOW_MIN}분 · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)` : "끔"} · 환영 ${WELCOME_CHANNEL_ID ? "켬" : "끔"} · 자동 역할 ${AUTO_ROLE_IDS.size ? `${AUTO_ROLE_IDS.size}개` : "없음"}`,
-    `  학습             금지어 +${learning.words.length} · 도메인 +${learning.domains.length} · 지식 ${learning.knowledge.length}개(공개 ${learning.knowledge.filter((k) => k.public).length}) · FAQ ${learning.faq.length} · 취향 ${learning.preferences.length} · 지식 폴더 ${KNOWLEDGE_DIR}`,
+    `  학습             금지어 +${learning.words.length} · 도메인 +${learning.domains.length} · 지식 ${learning.knowledge.length}개(공개 ${learning.knowledge.filter((k) => k.public).length}) · FAQ ${learning.faq.length} · 취향 ${learning.preferences.length} · 자동 웹 학습 ${AUTO_WEB_LEARN ? "켬" : "끔"} · 지식 폴더 ${KNOWLEDGE_DIR}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
     `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)}`,
@@ -4543,6 +4572,30 @@ export async function handleMessage(msg) {
     }
   }
 
+  // ── 실시간 웹 학습: "검색해서 배워: ..." · "웹에서 찾아: ..." · "알아봐: ..." ──
+  {
+    const webTeach = /^(검색해서\s*배워|웹에서\s*찾아|알아봐)\s*[:：]\s*([\s\S]+)$/.exec(text);
+    if (webTeach) {
+      if (!SERVER_ADMIN_IDS.has(String(msg.authorId))) return msg.reply("⛔ 웹 학습은 지정된 관리자만 쓸 수 있어요.");
+      const parsed = parseWebLearnArgs(webTeach[2]);
+      if (!parsed.topic) return msg.reply("검색해서 배울 주제를 적어 주세요. 예: `검색해서 배워: 오늘 환율`");
+      if (parsed.topic.length > 200) return msg.reply("검색어는 200자 이하로 적어 주세요.");
+      const stop = typeof msg.typing === "function" ? msg.typing() : () => {};
+      let out;
+      try {
+        const r = await webLearnAndSave(parsed.topic, { recency: parsed.recency, publicFlag: parsed.publicFlag, by: String(msg.authorId ?? "") });
+        out = r.ok ? formatWebLearnResult(r) : `❌ 웹에서 배우지 못했어요: ${String(r.error || "알 수 없는 오류").slice(0, 200)}`;
+        if (r.ok) log.info(`실시간 웹 학습(명령): user=${msg.authorId} 새로=${r.added} 갱신=${r.updated}`);
+      } catch (e) {
+        log.warn(`웹 학습 실패: ${e?.message || e}`);
+        out = "❌ 웹에서 배우지 못했어요. 잠시 뒤 다시 시도해 주세요.";
+      } finally {
+        stop();
+      }
+      return msg.reply(R(out));
+    }
+  }
+
   // ── 학습 명령 (소유자 전용: 관리 규칙·FAQ·대화 취향·지식 자료) ──
   {
     const learnOut = await handleLearningCommand(text, {
@@ -4555,6 +4608,9 @@ export async function handleMessage(msg) {
       wordsBase: AUTOMOD_WORDS,
       domainsBase: AUTOMOD_BLOCKED_DOMAINS,
       syncKnowledge: syncKnowledgeNow,
+      parseWebLearn: parseWebLearnArgs,
+      formatWebLearn: formatWebLearnResult,
+      webLearn: (topic, opts = {}) => learnFromWeb(learning, topic, { ...opts, by: String(msg.authorId ?? "") }),
       exportDataset: () => {
         const stamp = new Date().toISOString().replace(/[:.]/g, "-");
         const file = path.join(STATE_DIR, `learning-export-${stamp}.jsonl`);

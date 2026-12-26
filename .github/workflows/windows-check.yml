@@ -56,7 +56,7 @@ jobs:
         shell: bash
         run: |
           node --version
-          for f in bot.js security.js remote.js local-agent.js ui.js version.js scripts/setup.js scripts/run-logged.cjs tools/selftest.mjs tools/real-claude-smoke.mjs tools/fake-bin.mjs tools/fake-discord.mjs tools/check-tests.mjs tools/check-tests-lib.mjs tools/check-tests-reporter.mjs tools/argv-case.mjs tools/check-fixtures.mjs tools/fake-claude-session.cjs tools/sanitize-stream.mjs tools/capture-stream-sample.mjs tools/backup.mjs tools/backup-core.mjs tools/backup-env.mjs tools/backup-tar.mjs server-admin.js learning.js; do
+          for f in bot.js security.js remote.js local-agent.js ui.js version.js scripts/setup.js scripts/run-logged.cjs tools/selftest.mjs tools/real-claude-smoke.mjs tools/fake-bin.mjs tools/fake-discord.mjs tools/check-tests.mjs tools/check-tests-lib.mjs tools/check-tests-reporter.mjs tools/argv-case.mjs tools/check-fixtures.mjs tools/fake-claude-session.cjs tools/sanitize-stream.mjs tools/capture-stream-sample.mjs tools/backup.mjs tools/backup-core.mjs tools/backup-env.mjs tools/backup-tar.mjs server-admin.js learning.js web-learning.js; do
             node --check "$f"
           done
       # Node 25.5 이상은 시험이 스스로 묶는다 (tools/fake-bin.mjs). 그보다 낮은 윈도우에서만 여기서 가짜 Claude 셋을 묶어

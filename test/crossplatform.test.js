@@ -152,7 +152,7 @@ function runCopy(args, env = {}) {
   const dir = path.join(tmp, "pm2 봇");
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir);
-    for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "web-tools.js", "server-admin.js", "learning.js", "ui.js", "version.js", "package.json"]) fs.copyFileSync(path.join(repo, f), path.join(dir, f));
+    for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "web-tools.js", "server-admin.js", "learning.js", "web-learning.js", "ui.js", "version.js", "package.json"]) fs.copyFileSync(path.join(repo, f), path.join(dir, f));
   }
   const base = { ...process.env, ...env };
   delete base.pm_exec_path;
