@@ -998,3 +998,30 @@ test("스니펫 지식 정리: 오래되거나 많은 검색 요약을 지우고
   assert.equal(webState.knowledge[0].text, bodyBefore);
   assert.equal(webState.knowledge[0].updatedAt, "2026-12-27T00:00:00.000Z");
 });
+
+test("웹 학습 관련성 검사: 사용자 질문과 무관한 검색 결과는 저장하지 않는다", async () => {
+  const state = emptyLearning();
+  const r = await learnFromWeb(state, "최신 인공지능 기능 코딩", {
+    requireRelevance: true, maxResults: 3, maxPages: 1, now: fixedNow,
+    searchImpl: async () => ({
+      provider: "T",
+      results: [
+        { title: "벳맨", url: "https://junk.example/1", snippet: "먹튀검증" },
+        { title: "인공지능 코딩 입문", url: "https://good.example/ai", snippet: "인공지능 기능과 코딩 기초" },
+      ],
+    }),
+    fetchPageImpl: async (u) => ({ url: u, title: "인공지능 코딩 입문", text: "인공지능 기능과 코딩을 설명하는 긴 본문입니다. ".repeat(5) }),
+  });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(state.knowledge.length, 1);
+  assert.equal(state.knowledge[0].source, "https://good.example/ai");
+  assert.ok(!state.knowledge.some((k) => k.source.includes("junk")));
+
+  const bad = await learnFromWeb(emptyLearning(), "리눅스 러너", {
+    requireRelevance: true,
+    searchImpl: async () => ({ provider: "T", results: [{ title: "ONLY WEBHARD", url: "https://junk.example/2", snippet: "게임" }] }),
+    fetchPageImpl: async () => { throw new Error("부르면 안 됨"); },
+  });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /관련 있는 검색 결과/);
+});

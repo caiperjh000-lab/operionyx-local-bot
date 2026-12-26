@@ -83,7 +83,7 @@ import {
 } from "./transit.js";
 import { fetchUpdateReport, updateBucketKey, updateCard, UPDATE_DEFAULT_INTERVAL_HOURS } from "./updates.js";
 import {
-  addWebTopic, createAutoWebLearner, createBackgroundWebLearner, enqueueTopicExpansion, formatLearningActivity, formatWebLearnResult, formatWebTopics,
+  addWebTopic, createAutoWebLearner, createBackgroundWebLearner, formatLearningActivity, formatWebLearnResult, formatWebTopics,
   isNoisyAutoTopic, learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, pruneSearchOnlyKnowledge, recordLearningActivity,
 } from "./web-learning.js";
 
@@ -865,8 +865,8 @@ const LEARNING_FILE = path.join(STATE_DIR, LEARNING_FILE_NAME);
 const KNOWLEDGE_DIR = str("KNOWLEDGE_DIR") ? path.resolve(CONFIG_DIR, expandHome(str("KNOWLEDGE_DIR"))) : path.join(STATE_DIR, "knowledge");
 // 실시간 웹 학습: 소유자 질문에 최신 정보가 필요하거나 모르는 질문이면 웹을 검색·읽어 지식으로 저장한다.
 const AUTO_WEB_LEARN = bool("AUTO_WEB_LEARN", true);
-// 말을 걸지 않아도 도는 배경 웹 학습: 0이면 끔, 그 밖에는 이 간격(분)마다 관심 주제·복습 질문을 학습한다.
-const BACKGROUND_WEB_LEARN_MIN = int("AUTO_WEB_LEARN_INTERVAL_MIN", 15, { min: 0, max: 1440 });
+// 말을 걸지 않아도 도는 배경 웹 학습: 기본은 끔(0). 켤 때만 이 간격(분)마다 관심 주제·복습 질문을 학습한다.
+const BACKGROUND_WEB_LEARN_MIN = int("AUTO_WEB_LEARN_INTERVAL_MIN", 0, { min: 0, max: 1440 });
 const BACKGROUND_WEB_LEARN_BATCH = int("AUTO_WEB_LEARN_BATCH", 2, { min: 1, max: 5 });
 if (BACKGROUND_WEB_LEARN_MIN > 0 && BACKGROUND_WEB_LEARN_MIN < 5) fail("AUTO_WEB_LEARN_INTERVAL_MIN은 0(배경 학습 끔) 또는 5 이상이어야 합니다.");
 // 학습 보고: 지정한 채널에 최근 배운 지식·활동 요약 카드를 정기적으로 보낸다.
@@ -887,10 +887,6 @@ if (noisyAutoTopics.length || prunedSearchOnly) {
   } catch (e) {
     log.warn(`학습 정리 저장 실패: ${e?.message || e}`);
   }
-}
-// 예전 버전에서 만든 관심 주제에도 심화 질문 대기열을 채워, 다음 배경 주기부터 바로 데이터가 쌓이게 한다.
-for (const t of learning.topics) {
-  if ((!Array.isArray(t.queue) || t.queue.length === 0) && (!Array.isArray(t.searched) || t.searched.length === 0)) enqueueTopicExpansion(t);
 }
 const learningRedact = (s) => redactText(String(s));
 // 한국어 검색어를 짧은 영어 검색어로 바꿔 외국 자료도 함께 찾는다 (로컬 모델이 있을 때만, 결과는 캐시).
@@ -928,28 +924,15 @@ async function translateSearchQuery(query) {
     return null;
   }
 }
-// 웹 학습이 성공하면 같은 주제를 관심 주제로 자동 등록해, 나중에 말을 걸지 않아도 백그라운드에서 다시 배우게 한다.
-const rememberWebTopic = (query, r, opts = {}) => {
+// 웹 학습은 사용자가 직접 말한 질문·명령에서만 하고, 관심 주제 자동 등록·심화 질문 확장은 하지 않는다.
+const rememberWebTopic = (query, r) => {
   const at = (r && r.at) || new Date().toISOString();
-  const res = addWebTopic(learning, query, {
-    recency: (r && r.recency) || opts.recency || "",
-    publicFlag: opts.publicFlag ?? null,
-    auto: true,
-    by: opts.by ?? "",
-    now: at,
-    lastRun: at,
-  });
-  if (res && res.ok) {
-    // 배운 주제를 계속 심화 학습하도록 다음 검색어를 대기열에 채운다 (검색 각도 + 새 페이지 제목).
-    enqueueTopicExpansion(res.topic, { extraTitles: (Array.isArray(r.entries) ? r.entries : []).map((e) => e?.title).filter(Boolean) });
-    r.topic = { added: res.added, topic: res.topic.topic, everyMin: res.topic.everyMin, auto: res.topic.auto, queue: res.topic.queue.length };
-  }
   recordLearningActivity(learning, { at, event: "web", topic: query, added: r.added || 0, updated: r.updated || 0, ok: true, note: r.provider || "" });
   return r;
 };
 const webLearnWithTopic = async (query, opts = {}) => {
-  const r = await learnFromWeb(learning, query, { ...opts, translateImpl: translateSearchQuery });
-  return r.ok ? rememberWebTopic(query, r, opts) : r;
+  const r = await learnFromWeb(learning, query, { ...opts, translateImpl: translateSearchQuery, requireRelevance: true });
+  return r.ok ? rememberWebTopic(query, r) : r;
 };
 const webLearnAndSave = async (query, opts = {}) => {
   const r = await webLearnWithTopic(query, opts);
@@ -967,9 +950,10 @@ const autoWebLearner = createAutoWebLearner({
   learn: (state, query, opts) => webLearnWithTopic(query, opts),
   save: saveLearningState,
   log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
+  by: [...ALLOWED_USER_IDS][0] || "auto",
 });
 const backgroundWebLearner = createBackgroundWebLearner({
-  learn: (state, query, opts) => learnFromWeb(state, query, { ...opts, translateImpl: translateSearchQuery }),
+  learn: (state, query, opts) => learnFromWeb(state, query, { ...opts, translateImpl: translateSearchQuery, requireRelevance: true }),
   save: saveLearningState,
   log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
   batchSize: BACKGROUND_WEB_LEARN_BATCH,

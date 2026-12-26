@@ -15,6 +15,34 @@ const cleanText = (v) =>
     .trim();
 const inline = (s, max = 200) => cleanLine(s).slice(0, max).replace(/`/g, "ˋ");
 
+// 검색 결과가 질문과 관련 있는지 확인할 때 쓰는 흔한 지시어·시간 표현 (주제 핵심 낱말만 남긴다).
+const RELEVANCE_STOP = new Set([
+  "오늘", "어제", "지금", "현재", "실시간", "최신", "최근", "요즘", "이번", "금주", "금월", "올해", "내년",
+  "알려줘", "알려", "주세요", "뭐야", "뭔가요", "뭔지", "무엇", "대해", "대한", "관련", "관련된", "관한",
+  "검색", "검색해서", "찾아줘", "찾아", "배워", "배우", "학습", "웹", "웹에서", "정보", "설명", "설명해",
+  "정리", "정리해", "해줘", "하고", "있는", "하는", "그리고", "그럼", "좀", "수", "것", "등", "및", "위해", "통해",
+  "어떤", "어떻게", "언제", "어디", "누가", "왜", "몇", "인가요", "일까요", "있나요", "없나요",
+  "the", "and", "for", "with", "what", "is", "are", "how", "why", "who", "when", "where", "please", "tell", "me", "about",
+  "latest", "recent", "today", "news", "info", "information", "search", "find", "learn", "learned",
+]);
+
+function relevanceTerms(query) {
+  const out = [];
+  for (const raw of String(query ?? "").toLowerCase().match(/[a-z0-9가-힣]{2,}/g) || []) {
+    if (RELEVANCE_STOP.has(raw) || out.includes(raw)) continue;
+    out.push(raw);
+  }
+  return out;
+}
+
+/** 검색 결과의 제목·요약·주소에 질문의 핵심 낱말이 하나라도 있어야 관련 있다고 본다. */
+export function isRelevantWebResult(query, result) {
+  const terms = Array.isArray(query) ? query : relevanceTerms(query);
+  if (!terms.length) return true;
+  const hay = cleanLine(`${result?.title ?? ""} ${result?.snippet ?? ""} ${result?.url ?? ""}`).toLowerCase();
+  return terms.some((t) => hay.includes(String(t).toLowerCase()));
+}
+
 /** 같은 페이지인지 비교할 때 쓰는 주소 (해시·끝 슬래시 제거). */
 export function canonicalSource(raw) {
   const s = String(raw ?? "").trim();
@@ -139,6 +167,7 @@ export async function learnFromWeb(
     fetchPageImpl = fetchWebPage,
     translateImpl = null,
     includeForeign = true,
+    requireRelevance = false,
   } = {},
 ) {
   const topic = cleanLine(rawTopic).slice(0, 200);
@@ -151,6 +180,10 @@ export async function learnFromWeb(
   const hasKorean = /[가-힣]/.test(topic);
   const validResults = (found) =>
     (Array.isArray(found?.results) ? found.results : []).filter((r) => r && typeof r.url === "string" && /^https?:\/\//i.test(r.url)).slice(0, count);
+  const filteredResults = (found, query) => {
+    const list = validResults(found);
+    return requireRelevance ? list.filter((r) => isRelevantWebResult(query, r)) : list;
+  };
   const runSearch = async (query, opts) => {
     try {
       return { found: await searchImpl(query, opts), error: null };
@@ -186,20 +219,26 @@ export async function learnFromWeb(
       foreignQuery = translated || topic;
       let fr = await runSearch(foreignQuery, { count, recency, locale: "global" });
       // 최신순 필터를 걸었을 때 외국 자료가 없으면 필터를 풀고 한 번 더 찾는다
-      if (recency && (!fr.found || !validResults(fr.found).length)) {
+      if (recency && (!fr.found || !filteredResults(fr.found, foreignQuery).length)) {
         const retry = await runSearch(foreignQuery, { count, recency: "", locale: "global" });
-        if (retry.found && validResults(retry.found).length) fr = retry;
+        if (retry.found && filteredResults(retry.found, foreignQuery).length) fr = retry;
       }
       foreign = fr.found;
       foreignError = fr.error;
     }
   }
-  const originalResults = validResults(original);
-  const foreignResults = validResults(foreign);
+  const originalResults = filteredResults(original, topic);
+  const foreignResults = filteredResults(foreign, foreignQuery || topic);
   if (!originalResults.length && !foreignResults.length) {
     const failed = !original && !foreign ? originalError || foreignError : originalError && !foreign ? originalError : foreignError && !original ? foreignError : null;
     if (failed) return { ok: false, error: `웹 검색에 실패했어요: ${cleanLine(failed?.message || failed).slice(0, 200)}`, query: topic, provider: "" };
-    return { ok: false, error: "검색 결과를 찾지 못했어요.", query: topic, provider: original?.provider || foreign?.provider || "" };
+    const hadAny = validResults(original).length + validResults(foreign).length > 0;
+    return {
+      ok: false,
+      error: requireRelevance && hadAny ? "질문과 관련 있는 검색 결과를 찾지 못했어요." : "검색 결과를 찾지 못했어요.",
+      query: topic,
+      provider: original?.provider || foreign?.provider || "",
+    };
   }
   // 원래 언어 결과와 외국어 검색 결과를 번갈아 합쳐 한국 자료와 외국 자료를 함께 쓰게 한다. 같은 URL은 한 번만.
   const results = [];
@@ -379,6 +418,7 @@ export function createAutoWebLearner({
   now = () => Date.now(),
   cooldownMs = 10 * 60_000,
   maxCache = 200,
+  by = "auto",
 } = {}) {
   const last = new Map();
   const running = new Set();
@@ -397,7 +437,7 @@ export function createAutoWebLearner({
     if (prev !== undefined && nowMs - prev < cooldownMs) return null;
     running.add(key);
     try {
-      const r = await learn(state, p.query, { recency: p.recency || "", publicFlag: null, maxResults: 3, maxPages: 2, by: "auto" });
+      const r = await learn(state, p.query, { recency: p.recency || "", publicFlag: null, maxResults: 3, maxPages: 2, by: cleanLine(by).slice(0, 32) || "auto" });
       if (r && r.ok) {
         last.delete(key);
         last.set(key, typeof now === "function" ? Number(now()) : Date.now());

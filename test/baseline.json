@@ -796,6 +796,12 @@
       "tests": [
         "test/learning.test.js › 학습 보고 카드: 기간 안에 새로 배운 지식·FAQ·활동과 현재 학습 현황을 보여 준다"
       ]
+    },
+    {
+      "task": "web-learning-relevance",
+      "tests": [
+        "test/web-learning.test.js › 웹 학습 관련성 검사: 사용자 질문과 무관한 검색 결과는 저장하지 않는다"
+      ]
     }
   ],
   "reasons": {
