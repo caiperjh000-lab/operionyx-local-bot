@@ -11,7 +11,7 @@ export const VOICE_DEFAULT_STT_MODEL = "Xenova/whisper-small";
 export const VOICE_DEFAULT_TTS_VOICE = "Microsoft Heami Desktop";
 export const VOICE_SILENCE_MS = 900;
 export const VOICE_MAX_UTTERANCE_MS = 30_000;
-export const VOICE_VAD_RMS = 220;
+export const VOICE_VAD_RMS = 450;
 export const VOICE_END_SILENCE_MS = 800;
 export const VOICE_MIN_SPEECH_MS = 250;
 export const VOICE_SAMPLE_RATE = 48_000;
@@ -516,6 +516,7 @@ export async function startVoiceBot({
   const active = new Map();
   const maxBytes = Math.floor((48_000 * 2 * 2 * maxUtteranceMs) / 1000);
   const bytesPerSec = 48_000 * 4; // 48kHz 스테레오 16-bit = 초당 192,000 bytes
+  let noiseFloor = 300; // 조용한 구간의 음량을 조금씩 익혀 배경 소음보다 큰 소리만 말로 본다
   const onSpeakingStart = (rawUserId) => {
     const userId = String(rawUserId);
     if (!userId || (client.user?.id && userId === String(client.user.id))) return;
@@ -527,6 +528,9 @@ export async function startVoiceBot({
     let totalBytes = 0;
     let firstLoud = -1;
     let lastLoud = -1;
+    let peakRms = 0;
+    let loudSum = 0;
+    let loudCount = 0;
     let finished = false;
     let maxTimer = null;
     let silenceTimer = null;
@@ -555,7 +559,8 @@ export async function startVoiceBot({
         const padBefore = Math.round(bytesPerSec * 0.15);
         const padAfter = Math.round(bytesPerSec * 0.25);
         const pcm = all.subarray(Math.max(0, firstLoud - padBefore), Math.min(all.length, lastLoud + padAfter));
-        log("info", `음성 수신 완료 (말한 구간 ${(speechMs / 1000).toFixed(1)}초)`);
+        const avgLoud = loudCount ? Math.round(loudSum / loudCount) : 0;
+        log("info", `음성 수신 완료 (말한 구간 ${(speechMs / 1000).toFixed(1)}초 · 음량 평균 ${avgLoud} 최대 ${Math.round(peakRms)})`);
         try {
           session.enqueueUtterance(pcm48kStereoTo16kFloat(pcm));
         } catch (e) {
@@ -586,15 +591,22 @@ export async function startVoiceBot({
         sumSq += v * v;
       }
       const rms = samples ? Math.sqrt(sumSq / samples) : 0;
-      if (rms >= vadRms) {
+      const threshold = Math.max(vadRms, noiseFloor * 1.7);
+      if (rms >= threshold) {
         if (firstLoud < 0) {
           firstLoud = start;
-          session.bargeIn(); // 실제로 말소리가 감지됐을 때만 재생·처리 중인 답변을 멈춘다 (끼어들기)
+          // 봇이 실제로 말하고 있을 때만 끼어들기로 재생을 멈춘다. (인식·생성 중 반복 발화로 답이 사라지지 않게)
+          if (player.state?.status === AudioPlayerStatus.Playing) session.bargeIn();
         }
         lastLoud = totalBytes;
+        peakRms = Math.max(peakRms, rms);
+        loudSum += rms;
+        loudCount++;
         if (silenceTimer) clearTimeout(silenceTimer);
         silenceTimer = setTimeout(() => finish(true), endSilenceMs);
         silenceTimer.unref?.();
+      } else {
+        noiseFloor = noiseFloor * 0.95 + rms * 0.05;
       }
       if (totalBytes >= maxBytes) finish(true);
     });
