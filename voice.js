@@ -439,7 +439,7 @@ export async function createOpusPcmDecoder() {
  * 1단계(질문→답변)와 2단계(계속 듣기·말 끊기·대화 맥락)를 함께 제공한다.
  */
 export async function startVoiceBot({
-  client, channelId, transcriber, brain, tts, isAllowedUser, log = () => {},
+  client, channelId, transcriber, brain, tts, isAllowedUser, allowedUserIds = [], log = () => {},
   silenceMs = VOICE_SILENCE_MS, maxUtteranceMs = VOICE_MAX_UTTERANCE_MS,
   vadRms = VOICE_VAD_RMS, endSilenceMs = VOICE_END_SILENCE_MS, minSpeechMs = VOICE_MIN_SPEECH_MS,
 }) {
@@ -523,77 +523,66 @@ export async function startVoiceBot({
   });
 
   const receiver = connection.receiver;
-  const active = new Map();
+  const listeners = new Map();
   const maxBytes = Math.floor((48_000 * 2 * 2 * maxUtteranceMs) / 1000);
   const bytesPerSec = 48_000 * 4; // 48kHz 스테레오 16-bit = 초당 192,000 bytes
-  let noiseFloor = 180; // 조용한 구간의 음량을 조금씩 익혀 배경 소음보다 큰 소리만 말로 본다
-  const onSpeakingStart = (rawUserId) => {
+  const maxPreRollBytes = Math.round(bytesPerSec * 0.3);
+
+  // 사용자별 스트림을 한 번만 구독해 계속 듣는다.
+  // (Discord speaking 이벤트는 연속 패킷이 오면 다시 오지 않을 수 있어 그것에만 기대면 몇 번 듣고 멈춘다)
+  const setupListener = (rawUserId) => {
     const userId = String(rawUserId);
-    if (!userId || (client.user?.id && userId === String(client.user.id))) return;
+    if (!userId || listeners.has(userId)) return;
+    if (client.user?.id && userId === String(client.user.id)) return;
     if (typeof isAllowedUser === "function" && !isAllowedUser(userId)) return;
-    if (active.has(userId)) return; // 이미 듣고 있는 스트림이 있으면 그대로 이어 모은다
-    const stream = receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: silenceMs } });
+    const stream = receiver.subscribe(userId, { end: { behavior: EndBehaviorType.Manual } });
     const decoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
-    const chunks = [];
+    let noiseFloor = 180; // 조용한 구간의 음량을 조금씩 익혀 배경 소음보다 큰 소리만 말로 본다
+    let capturing = false;
+    let chunks = [];
+    let preRoll = [];
+    let preRollBytes = 0;
     let totalBytes = 0;
     let firstLoud = -1;
     let lastLoud = -1;
     let peakRms = 0;
     let loudSum = 0;
     let loudCount = 0;
-    let finished = false;
-    let maxTimer = null;
     let silenceTimer = null;
-    const finish = (destroyStream = false) => {
-      if (finished) return;
-      finished = true;
-      if (maxTimer) clearTimeout(maxTimer);
-      if (silenceTimer) clearTimeout(silenceTimer);
-      active.delete(userId);
-      if (destroyStream) {
-        try {
-          stream.destroy();
-        } catch {
-          /* 무시 */
-        }
+    const finishCapture = () => {
+      if (silenceTimer) {
+        clearTimeout(silenceTimer);
+        silenceTimer = null;
       }
-      try {
-        receiver.subscriptions?.delete?.(userId);
-      } catch {
-        /* 무시 */
-      }
+      if (!capturing) return;
+      capturing = false;
       const all = Buffer.concat(chunks);
       const speechBytes = firstLoud >= 0 ? Math.max(0, lastLoud - firstLoud) : 0;
       const speechMs = (speechBytes / bytesPerSec) * 1000;
+      const avgLoud = loudCount ? Math.round(loudSum / loudCount) : 0;
+      const peak = Math.round(peakRms);
       if (speechMs >= minSpeechMs) {
         const padBefore = Math.round(bytesPerSec * 0.15);
         const padAfter = Math.round(bytesPerSec * 0.25);
         const pcm = all.subarray(Math.max(0, firstLoud - padBefore), Math.min(all.length, lastLoud + padAfter));
-        const avgLoud = loudCount ? Math.round(loudSum / loudCount) : 0;
-        log("info", `음성 수신 완료 (말한 구간 ${(speechMs / 1000).toFixed(1)}초 · 음량 평균 ${avgLoud} 최대 ${Math.round(peakRms)})`);
+        log("info", `음성 수신 완료 (말한 구간 ${(speechMs / 1000).toFixed(1)}초 · 음량 평균 ${avgLoud} 최대 ${peak})`);
         try {
           session.enqueueUtterance(pcm48kStereoTo16kFloat(pcm));
         } catch (e) {
           log("warn", `음성 처리 오류: ${e?.message || e}`);
         }
       } else {
-        log("info", `음성 수신 오디오가 너무 짧음 (${all.length} bytes, 말한 구간 ${Math.round(speechMs)}ms, 최대 음량 ${Math.round(peakRms)})`);
+        log("info", `음성 수신 오디오가 너무 짧음 (${all.length} bytes, 말한 구간 ${Math.round(speechMs)}ms, 최대 음량 ${peak})`);
       }
+      chunks = [];
+      totalBytes = 0;
+      firstLoud = -1;
+      lastLoud = -1;
+      peakRms = 0;
+      loudSum = 0;
+      loudCount = 0;
     };
-    active.set(userId, { stream, finish });
-    maxTimer = setTimeout(() => finish(true), maxUtteranceMs);
-    maxTimer.unref?.();
-    stream.on("error", (e) => {
-      log("warn", `음성 수신 오류: ${e?.message || e}`);
-      finish();
-    });
-    stream.on("end", () => finish(false));
-    stream.on("close", () => finish(false));
     decoder.on("data", (chunk) => {
-      if (finished) return;
-      const start = totalBytes;
-      chunks.push(chunk);
-      totalBytes += chunk.length;
       let sumSq = 0;
       const samples = Math.floor(chunk.length / 2);
       for (let i = 0; i < samples; i++) {
@@ -602,29 +591,71 @@ export async function startVoiceBot({
       }
       const rms = samples ? Math.sqrt(sumSq / samples) : 0;
       const threshold = Math.max(vadRms, noiseFloor * 1.5);
-      if (rms >= threshold) {
-        if (firstLoud < 0) {
-          firstLoud = start;
-          // 봇이 실제로 말하고 있을 때만 끼어들기로 재생을 멈춘다. (인식·생성 중 반복 발화로 답이 사라지지 않게)
+      if (!capturing) {
+        if (rms >= threshold) {
+          capturing = true;
+          chunks = [...preRoll, chunk];
+          totalBytes = preRollBytes + chunk.length;
+          firstLoud = preRollBytes;
+          lastLoud = totalBytes;
+          preRoll = [];
+          preRollBytes = 0;
+          peakRms = rms;
+          loudSum = rms;
+          loudCount = 1;
+          // 봇이 실제로 말하고 있을 때만 끼어들기로 재생을 멈춘다.
           if (player.state?.status === AudioPlayerStatus.Playing) session.bargeIn();
+          silenceTimer = setTimeout(finishCapture, endSilenceMs);
+          silenceTimer.unref?.();
+        } else {
+          noiseFloor = noiseFloor * 0.95 + rms * 0.05;
+          preRoll.push(chunk);
+          preRollBytes += chunk.length;
+          while (preRollBytes > maxPreRollBytes && preRoll.length > 1) preRollBytes -= preRoll.shift().length;
         }
+        return;
+      }
+      chunks.push(chunk);
+      totalBytes += chunk.length;
+      if (rms >= threshold) {
         lastLoud = totalBytes;
         peakRms = Math.max(peakRms, rms);
         loudSum += rms;
         loudCount++;
+        if (player.state?.status === AudioPlayerStatus.Playing) session.bargeIn();
         if (silenceTimer) clearTimeout(silenceTimer);
-        silenceTimer = setTimeout(() => finish(true), endSilenceMs);
+        silenceTimer = setTimeout(finishCapture, endSilenceMs);
         silenceTimer.unref?.();
-      } else {
-        noiseFloor = noiseFloor * 0.95 + rms * 0.05;
       }
-      if (totalBytes >= maxBytes) finish(true);
+      if (totalBytes >= maxBytes) finishCapture();
     });
-    decoder.on("error", (e) => {
-      log("warn", `음성 디코딩 오류: ${e?.message || e}`);
-      finish();
-    });
+    decoder.on("error", (e) => log("warn", `음성 디코딩 오류: ${e?.message || e}`));
+    stream.on("error", (e) => log("warn", `음성 수신 오류: ${e?.message || e}`));
     stream.pipe(decoder);
+    listeners.set(userId, {
+      stream,
+      decoder,
+      destroy() {
+        if (silenceTimer) clearTimeout(silenceTimer);
+        try {
+          stream.destroy();
+        } catch {
+          /* 무시 */
+        }
+        try {
+          decoder.destroy();
+        } catch {
+          /* 무시 */
+        }
+      },
+    });
+  };
+  const allowedList = allowedUserIds && typeof allowedUserIds[Symbol.iterator] === "function" ? [...allowedUserIds] : [];
+  for (const id of allowedList) setupListener(id);
+  // 목록에 없는 사용자도 speaking 이벤트가 오면 허용 여부를 확인한 뒤 한 번만 구독한다.
+  const onSpeakingStart = (rawUserId) => {
+    const userId = String(rawUserId);
+    if (!listeners.has(userId)) setupListener(userId);
   };
   receiver.speaking.on("start", onSpeakingStart);
   connection.on("error", (e) => log("warn", `음성 연결 오류: ${e?.message || e}`));
@@ -643,19 +674,14 @@ export async function startVoiceBot({
       } catch {
         /* 무시 */
       }
-      for (const entry of [...active.values()]) {
+      for (const entry of listeners.values()) {
         try {
-          entry.stream.destroy();
-        } catch {
-          /* 무시 */
-        }
-        try {
-          entry.finish();
+          entry.destroy();
         } catch {
           /* 무시 */
         }
       }
-      active.clear();
+      listeners.clear();
       try {
         player.stop(true);
       } catch {

@@ -5512,6 +5512,7 @@ async function start() {
             brain,
             tts,
             isAllowedUser: (userId) => ALLOWED_USER_IDS.has(String(userId)),
+            allowedUserIds: ALLOWED_USER_IDS,
             log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
           });
           log.info(`음성 대화 시작: ${voiceBot.channel.name} (로컬 Whisper ${VOICE_STT_MODEL} · TTS ${VOICE_TTS_VOICE})`);
