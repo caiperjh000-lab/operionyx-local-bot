@@ -159,6 +159,19 @@ AUTOMOD_LOG_CHANNEL_ID=
 - **정확한 자료만**: 실제 `git log`에 있는 커밋만 표시하며 커밋을 지어내지 않습니다. git을 실행할 수 없거나 저장소가 아니면 카드를 보내지 않고 로그에 경고를 남긴 뒤 다음 확인(1분 뒤)에 다시 시도합니다. 커밋하지 않은 변경은 git 기록에 없으므로 카드에 나오지 않습니다.
 - 봇에 해당 채널의 **메시지 보내기** 권한이 필요하고, 카드(임베드) 권한이 없으면 같은 내용을 글로 보냅니다.
 
+## 로컬 음성 대화 (음성 채널)
+
+`.env`의 `VOICE_CHANNEL_ID`에 음성 채널 ID를 넣으면 봇이 **그 음성 채널 하나에만** 접속해 말로 묻고 답합니다. 현재 운용 설정은 `OPERIONYX HQ` 서버의 `06 — VOICE` 카테고리 아래 **`🔊・봇-음성대화`** 음성 채널입니다. 클라우드 API·유료 키 없이 로컬에서만 동작합니다.
+
+- **사용법**: `🔊・봇-음성대화` 음성 채널에 들어가서 평소처럼 말하면 됩니다. 봇이 무음(기본 0.9초)을 기준으로 발화를 자르고, 한국어로 답을 읽어 줍니다.
+- **1단계**: 질문 하나 → 로컬 Whisper 한국어 인식 → Basalt/Qwen4 답변 → Windows 내장 한국어 TTS(`Microsoft Heami Desktop`) 재생.
+- **2단계**: 채널에 있는 동안 계속 듣고, 봇이 말하는 중에 다시 말하면 재생을 멈추고 새 질문을 처리합니다(끼어들기). 최근 대화 맥락(기본 4턴)을 메모리에서 이어 가고 답변은 1~3문장으로 짧게 말합니다.
+- **허용 사용자만**: `ALLOWED_USER_IDS`에 있는 사람의 말만 인식·답변합니다. 오디오는 저장하지 않고, 대화 맥락은 메모리에만 두며 재시작하면 사라집니다. 로그에는 질문 내용 대신 글자 수만 남깁니다.
+- **비용 없음(로컬 전용)**: Whisper 모델(`@huggingface/transformers`, 기본 `Xenova/whisper-small`)은 처음 한 번만 Hugging Face에서 무료로 내려받아 `VOICE_STT_CACHE_DIR`에 캐시하고, 이후에는 로컬에서 추론합니다. TTS는 Windows에 설치된 한국어 음성(`Microsoft Heami Desktop`)을 쓰고, LLM은 기존 Basalt/Qwen4 서버를 그대로 씁니다. 유료 키·클라우드 API가 필요 없습니다.
+- **한계**: 로컬 CPU 추론이라 답변까지 몇 초 걸릴 수 있고, 기본 Whisper small 모델은 한국어 고유명사·숫자를 조금 잘못 알아들을 수 있습니다. 더 큰 모델(`VOICE_STT_MODEL`)로 바꾸면 정확도는 오르지만 느려집니다. 봇은 서버 음성 채널에만 접속할 수 있고 DM 통화는 지원하지 않습니다.
+- **설정**: `VOICE_CHANNEL_ID`, `VOICE_STT_MODEL`(기본 `Xenova/whisper-small`), `VOICE_STT_CACHE_DIR`(비우면 봇 폴더 `voice-models`), `VOICE_TTS_VOICE`(기본 `Microsoft Heami Desktop`), `VOICE_TTS_RATE`(-10~10, 기본 0). 음성 기능을 끄려면 `VOICE_CHANNEL_ID`를 비우고 봇을 다시 켭니다.
+- 봇에 음성 채널의 **연결(Connect)·말하기(Speak)·채널 보기** 권한이 필요합니다. 봇은 상대 음성을 받기 위해 `selfDeaf: false`로 접속하며, 자기 목소리는 Discord가 다시 보내지 않습니다.
+
 ## 다른 사용자와 기본 대화 (게스트)
 
 `.env`에 `GUEST_CHAT=true`를 넣으면 `ALLOWED_USER_IDS`에 없는 사용자도 **로컬 모델과 도구 없는 기본 대화**를 할 수 있습니다 (`AGENT_BACKEND=local` 전용).

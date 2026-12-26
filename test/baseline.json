@@ -761,6 +761,17 @@
         "test/weather-commands.test.js › !날씨(/날씨): 지정한 지역과 설정 지역의 실시간 날씨를 명령 카드로 보여 준다",
         "test/weather-commands.test.js › !교통(/교통): 설정한 정류소·역의 대구 실시간 교통 카드를 보여 준다"
       ]
+    },
+    {
+      "task": "voice",
+      "tests": [
+        "test/voice.test.js › 음성 오디오 변환: WAV 읽기·무음 자르기·48kHz 스테레오 PCM·16kHz 모노 변환",
+        "test/voice.test.js › 말로 읽기 좋은 글: 마크다운·이모지·URL을 정리하고 길이를 제한한다",
+        "test/voice.test.js › Whisper 인식기: 처음 한 번만 모델을 불러오고 한국어로 인식하며 실패하면 다시 시도한다",
+        "test/voice.test.js › 로컬 모델 두뇌: 짧은 대화 맥락을 이어 가고 실패·빈 답변은 오류로 알린다",
+        "test/voice.test.js › Windows TTS 호출: 한국어 텍스트를 base64로 안전하게 넘기고 WAV를 Discord PCM으로 바꾼다",
+        "test/voice.test.js › 음성 대화 세션: 인식→답변→합성→재생, 말 끼어들기, 실패 처리"
+      ]
     }
   ],
   "reasons": {

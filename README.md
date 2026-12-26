@@ -31,6 +31,7 @@
 - **실시간 날씨**: `WEATHER_CHANNEL_ID`를 정하면 지정한 채널에 현재 날씨·오늘/내일 예보·다음 시간대 날씨를 `WEATHER_INTERVAL_HOURS`(기본 3시간)마다 자동으로 보냅니다 (Open-Meteo, API 키 불필요). `/날씨 [지역]`·`!날씨 [지역]`으로 바로 조회할 수도 있습니다.
 - **대구 버스·지하철 실시간**: `!버스 동대구역`·`!버스 156`·`!지하철 동대구역`·`!버스 출발 -> 도착`·`!지하철 출발역 -> 도착역`으로 실시간 도착·버스 위치·경로를 보고, `TRANSIT_CHANNEL_ID`를 정하면 지정한 채널에 `TRANSIT_INTERVAL_HOURS`(기본 3시간)마다 자동으로 보냅니다 (대구광역시 버스정보시스템 BIS, API 키 불필요). `/날씨`·`/버스`·`/지하철`·`/교통` 슬래시 명령과 `!교통`으로도 바로 조회합니다.
 - **봇 업데이트 내역**: `UPDATE_CHANNEL_ID`를 정하면 이 봇의 로컬 git 커밋 기록(새 업데이트와 최근 업데이트 내역)을 지정한 채널에 `UPDATE_INTERVAL_HOURS`(기본 3시간)마다 자동으로 보냅니다.
+- **로컬 음성 대화**: `VOICE_CHANNEL_ID`를 정하면 봇이 그 음성 채널 하나에만 접속해 말로 묻고 답합니다. 로컬 Whisper(한국어 STT) → Basalt/Qwen4 → Windows 내장 한국어 TTS로 처리하며, 클라우드 API나 유료 키 없이 동작합니다.
 - **안전장치**: 작업 폴더 밖과 `.env` 같은 비밀 파일은 막혀 있고, 허용한 도구와 승인 규칙 안에서만 실행합니다. 게스트 대화와 서버 관리 권한은 따로 막혀 있습니다.
 - **선택 기능**: 명령을 디스코드 버튼으로 허용·거부하기, 오너·리뷰어·중재자를 각자의 이름으로 보이기, 다른 기기(우분투 등)에 접속해 관리하기.
 
@@ -352,6 +353,28 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 - **아직 커밋하지 않은 변경**은 git 기록에 없으므로 카드에 나오지 않습니다. 커밋한 뒤 다음 확인 때 새 업데이트로 나옵니다.
 - 간격을 바꾸려면 `.env`의 `UPDATE_INTERVAL_HOURS`를 고치고 봇을 다시 켭니다. 자동 전송만 끄려면 `UPDATE_CHANNEL_ID`를 비우세요.
 
+## 로컬 음성 대화 (음성 채널)
+
+`VOICE_CHANNEL_ID`를 지정하면 봇이 그 **음성 채널 하나에만** 접속해 허용된 사용자(`ALLOWED_USER_IDS`)의 말을 듣고 답합니다. 이 저장소의 운용 설정은 `OPERIONYX HQ` 서버의 `06 — VOICE` 카테고리 아래 **`🔊・봇-음성대화`** 음성 채널입니다. 클라우드 API·유료 키 없이 로컬에서만 동작합니다.
+
+- **동작 방식**: Discord 음성 수신 → 로컬 Whisper(`@huggingface/transformers`, 기본 `Xenova/whisper-small`) 한국어 음성 인식 → 로컬 Basalt/Qwen4(`LOCAL_BASE_URL`·`LOCAL_MODEL`) 답변 → Windows 내장 TTS(`Microsoft Heami Desktop` 한국어 음성) → Discord 재생.
+- **1단계(질문→답변)**: 음성 채널에서 말하면 무음(기본 0.9초)을 기준으로 발화를 자르고, 인식→답변→읽어 주기를 한 번에 처리합니다.
+- **2단계(계속 듣기·끼어들기·맥락)**: 채널에 있는 동안 계속 듣고, 봇이 답하는 중에 다시 말하면 재생을 멈추고 새 질문을 처리합니다. 최근 대화 맥락(기본 4턴, 메모리만)을 이어 가며, 답변은 1~3문장으로 짧게 말하도록 지시합니다.
+- **허용된 사용자만**: `ALLOWED_USER_IDS`에 없는 사용자의 말은 구독·인식·답변하지 않습니다. 오디오는 파일로 저장하지 않고, 대화 맥락은 봇 메모리에만 두며 재시작하면 사라집니다. 로그에는 질문 내용이 아니라 글자 수만 남깁니다.
+- **비용 없음(로컬 전용)**: Whisper 모델은 처음 음성 인식을 할 때 Hugging Face에서 **한 번만 무료로 내려받아** `VOICE_STT_CACHE_DIR`에 보관하고, 이후에는 인터넷 없이 로컬 추론합니다. TTS는 Windows에 설치된 한국어 음성(`Microsoft Heami Desktop`)을 사용하고, LLM은 기존 Basalt/Qwen4 서버를 그대로 씁니다. 유료 API 키가 필요 없습니다.
+- **한계**: 로컬 CPU 추론이라 답변까지 몇 초(인식 1~3초 + 답변 생성 + 합성) 걸릴 수 있습니다. 모델을 더 크게 바꾸면 정확도는 오르지만 느려집니다. Discord 봇은 서버 음성 채널에만 접속할 수 있고 DM 통화는 지원하지 않습니다. 첫 모델 다운로드와 Windows TTS 실행에는 인터넷/Windows 환경이 각각 한 번 필요합니다.
+
+| 설정 | 기본값 | 하는 일 |
+|---|---|---|
+| `VOICE_CHANNEL_ID` | (비어 있음) | 봇이 접속해 듣고 답할 음성 채널 ID. 비우면 음성 대화 끔 |
+| `VOICE_STT_MODEL` | `Xenova/whisper-small` | 로컬 Whisper 모델 이름 (`@huggingface/transformers`) |
+| `VOICE_STT_CACHE_DIR` | `BOT_DIR/voice-models` | 모델 캐시 폴더 (운용 설정은 `G:\ai\models\whisper`) |
+| `VOICE_TTS_VOICE` | `Microsoft Heami Desktop` | Windows SAPI TTS 음성 이름 (한국어) |
+| `VOICE_TTS_RATE` | `0` | TTS 말하기 속도 (-10~10) |
+
+- 봇에 음성 채널의 **연결(Connect)·말하기(Speak)·채널 보기** 권한이 있어야 하고, 봇은 귀를 막지 않은 상태(`selfDeaf: false`)로 접속합니다.
+- 음성 기능을 끄려면 `VOICE_CHANNEL_ID`를 비우고 봇을 다시 켭니다.
+
 ## 다른 사용자와 기본 대화 (게스트)
 
 `.env`에 `GUEST_CHAT=true`를 넣으면 `ALLOWED_USER_IDS`에 없는 다른 사용자도 로컬 모델과 **기본적인 대화**를 할 수 있습니다 (`AGENT_BACKEND=local` 전용).
@@ -419,6 +442,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | 실시간 날씨 채널·지역·간격 | `WEATHER_CHANNEL_ID`, `WEATHER_LOCATION=Seoul`, `WEATHER_INTERVAL_HOURS=3` (1~24) |
 | 대구 교통 채널·정류소·역·간격 | `TRANSIT_CHANNEL_ID`, `TRANSIT_BUS_STOPS`, `TRANSIT_SUBWAY_STATIONS`, `TRANSIT_INTERVAL_HOURS=3` (1~24) |
 | 봇 업데이트 내역 채널·간격 | `UPDATE_CHANNEL_ID`, `UPDATE_INTERVAL_HOURS=3` (1~24) |
+| 로컬 음성 대화 채널·모델·TTS | `VOICE_CHANNEL_ID`, `VOICE_STT_MODEL=Xenova/whisper-small`, `VOICE_STT_CACHE_DIR`, `VOICE_TTS_VOICE=Microsoft Heami Desktop`, `VOICE_TTS_RATE=0` |
 | 서버 관리자를 나만으로 제한 | `SERVER_ADMIN_USER_IDS=내_사용자_ID` (비우면 `ALLOWED_USER_IDS` 전체) |
 | 자동 모더레이션 | `AUTOMOD=true`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCK_LINKS`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_SPAM_COUNT`, `AUTOMOD_TIMEOUT_MIN`, `AUTOMOD_WORD_STRIKES`, `AUTOMOD_WORD_WINDOW_MIN` |
 | 자동 환영·자동 역할 | `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` (Server Members Intent 필요) |
@@ -525,7 +549,7 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (594개: 통과 563, 건너뜀 31, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (600개: 통과 569, 건너뜀 31, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
@@ -540,6 +564,7 @@ node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재�
 - `test/transit.test.js`는 대구 버스·지하철 실시간 시험 7개로, 시간대별 발송 구간 계산, 검색어·설정 읽기, 버스 정류소 검색·도착 상태 파싱, 노선 실시간 위치와 오래된·확인 불가 위치 제외, 버스 출발→도착 경로와 승차 정류소 실시간 도착, 지하철 역 검색(현재 역명·별칭·호선 구분), 지하철 도착 예정의 오래된·확인 불가 정보 제외, 지하철 직행·환승 경로와 도착 방향 열차 필터, 주기 교통 카드와 일부 조회 실패 표시를 가짜 BIS 응답으로 확인합니다.
 - `test/updates.test.js`는 봇 업데이트 내역 시험 3개로, 시간대별 발송 구간 계산, git 로그 파싱(형식이 틀린 줄 버리기·제목 정리·길이 제한), 이전 커밋보다 새로운 커밋 가르기, git 오류 처리, 새 업데이트·최근 업데이트 카드와 출처·확인 시각·확인 간격 표시를 가짜 git 출력으로 확인합니다.
 - `test/weather-commands.test.js`는 날씨·교통 채널용 명령 시험 3개로, `/날씨`·`/교통` 슬래시 명령과 한국어 별칭 등록·변환, `!날씨`(설정 지역·지정 지역·없는 지역 오류) 카드, `!교통`(설정한 정류소·역 카드)을 가짜 Open-Meteo·BIS 응답으로 확인합니다.
+- `test/voice.test.js`는 로컬 음성 대화 시험 6개로, WAV/무음 자르기/48kHz 스테레오·16kHz 모노 변환, 말로 읽기 좋은 글 정리, Whisper 인식기(지연 로드·한국어 설정·재시도), 로컬 모델 두뇌(대화 맥락·취소·오류), Windows TTS 호출과 임시 파일 정리, 음성 대화 세션(인식→답변→합성→재생·끼어들기·실패 안내)을 실제 마이크·모델·디스코드 없이 확인합니다.
 - `flow`·`real` 시험은 임시 폴더에서 돌고 끝나면 지웁니다. 실제 작업 폴더와 디스코드는 건드리지 않습니다.
 - `.env`가 있는 폴더에서는 `node tools/check-tests.mjs`가 의도적으로 실행되지 않습니다 (실사용 설정 보호). 기준선 시험 도구는 `.env`가 없는 복사본에서 실행하세요.
 - 자세한 내용은 [기능 시험](docs/testing.md)에 있습니다.
