@@ -70,10 +70,10 @@ Basalt 서버  ──  Qwen4 (qwen4, 262144 컨텍스트, 이미지 입력 지�
 
 ### Basalt 서버 켜기
 
-Basalt가 `G:\ai\basalt`에 설치돼 있고 `G:\ai\run_serve.ps1`이 준비돼 있다면:
+Basalt가 `G:\ai\engine\basalt`에 설치돼 있고 `G:\ai\setup\run_serve.ps1`이 준비돼 있다면:
 
 ```powershell
-Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','G:\ai\run_serve.ps1'
+Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','G:\ai\setup\run_serve.ps1'
 Invoke-RestMethod http://127.0.0.1:8080/health
 ```
 
