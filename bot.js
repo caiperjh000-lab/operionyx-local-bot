@@ -84,7 +84,7 @@ import {
 import { fetchUpdateReport, updateBucketKey, updateCard, UPDATE_DEFAULT_INTERVAL_HOURS } from "./updates.js";
 import {
   addWebTopic, createAutoWebLearner, createBackgroundWebLearner, enqueueTopicExpansion, formatLearningActivity, formatWebLearnResult, formatWebTopics,
-  learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, recordLearningActivity,
+  isNoisyAutoTopic, learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, pruneSearchOnlyKnowledge, recordLearningActivity,
 } from "./web-learning.js";
 
 requireNode(); // Node.js가 너무 오래됐으면 이유를 알려주고 끝낸다
@@ -847,6 +847,18 @@ const BACKGROUND_WEB_LEARN_BATCH = int("AUTO_WEB_LEARN_BATCH", 2, { min: 1, max:
 if (BACKGROUND_WEB_LEARN_MIN > 0 && BACKGROUND_WEB_LEARN_MIN < 5) fail("AUTO_WEB_LEARN_INTERVAL_MIN은 0(배경 학습 끔) 또는 5 이상이어야 합니다.");
 const learning = loadLearning(LEARNING_FILE);
 const saveLearningState = () => saveLearning(LEARNING_FILE, learning);
+// 예전에 자동 등록된 잡담·명령문 주제와 스니펫만 쌓인 지식을 시작할 때 정리한다 (직접 추가한 주제·페이지·노트는 유지).
+const noisyAutoTopics = learning.topics.filter((t) => t && t.auto === true && isNoisyAutoTopic(t.topic));
+if (noisyAutoTopics.length) learning.topics = learning.topics.filter((t) => !noisyAutoTopics.includes(t));
+const prunedSearchOnly = pruneSearchOnlyKnowledge(learning);
+if (noisyAutoTopics.length || prunedSearchOnly) {
+  try {
+    saveLearningState();
+    log.info(`학습 정리: 잡음 자동 주제 ${noisyAutoTopics.length}개 · 스니펫 지식 ${prunedSearchOnly}개`);
+  } catch (e) {
+    log.warn(`학습 정리 저장 실패: ${e?.message || e}`);
+  }
+}
 // 예전 버전에서 만든 관심 주제에도 심화 질문 대기열을 채워, 다음 배경 주기부터 바로 데이터가 쌓이게 한다.
 for (const t of learning.topics) {
   if ((!Array.isArray(t.queue) || t.queue.length === 0) && (!Array.isArray(t.searched) || t.searched.length === 0)) enqueueTopicExpansion(t);

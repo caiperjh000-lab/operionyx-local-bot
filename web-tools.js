@@ -1,7 +1,7 @@
 /**
  * 로컬 에이전트용 실시간 웹 도구(WebSearch, WebFetch).
  *
- * API 키 없이 DuckDuckGo Lite(1순위)와 Bing HTML(2순위)에서 검색 결과를 읽고,
+ * API 키 없이 Bing HTML(1순위), DuckDuckGo Lite(2순위), Bing RSS(3순위)에서 검색 결과를 읽고,
  * 결과 페이지나 사용자가 준 URL의 본문을 읽기 쉬운 글자로 뽑아 준다.
  * 외부에서 가져온 글은 모두 신뢰하지 않는 자료로 안내하며, WebFetch는 사설·로컬
  * 주소(SSRF)와 위험한 리디렉트를 막는다. 새 의존성은 쓰지 않는다.
@@ -752,10 +752,10 @@ async function searchBingRss(query, { count, globalLocale = false, fetchImpl, si
 const PROVIDER_LABEL = { ddg: "DuckDuckGo", bing: "Bing", "bing-rss": "Bing RSS" };
 
 /**
- * DuckDuckGo Lite로 먼저 찾고, 막히거나 결과가 없으면 Bing HTML →
+ * Bing HTML로 먼저 찾고, 막히거나 결과가 없으면 DuckDuckGo Lite →
  * Bing RSS 순서로 넘어간다. 모두 API 키 없이 공개 검색 페이지를 읽는다.
  */
-export async function searchWeb(query, { count = DEFAULT_COUNT, recency = "", locale = "", fetchImpl = globalThis.fetch, signal, timeoutMs = SEARCH_TIMEOUT_MS, providers = ["ddg", "bing", "bing-rss"] } = {}) {
+export async function searchWeb(query, { count = DEFAULT_COUNT, recency = "", locale = "", fetchImpl = globalThis.fetch, signal, timeoutMs = SEARCH_TIMEOUT_MS, providers = ["bing", "ddg", "bing-rss"] } = {}) {
   const q = String(query ?? "").trim().slice(0, QUERY_MAX_CHARS);
   if (!q) throw new Error("query is required");
   const n = Math.max(1, Math.min(MAX_COUNT, Number.isFinite(Number(count)) ? Math.floor(Number(count)) : DEFAULT_COUNT));

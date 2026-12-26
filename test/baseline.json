@@ -761,6 +761,13 @@
         "test/weather-commands.test.js › !날씨(/날씨): 지정한 지역과 설정 지역의 실시간 날씨를 명령 카드로 보여 준다",
         "test/weather-commands.test.js › !교통(/교통): 설정한 정류소·역의 대구 실시간 교통 카드를 보여 준다"
       ]
+    },
+    {
+      "task": "web-search-refresh",
+      "tests": [
+        "test/web-learning.test.js › 자동 주제 잡음 필터: 잡담·명령문은 자동 등록하지 않고 예전 잡음 자동 주제도 정리한다",
+        "test/web-learning.test.js › 스니펫 지식 정리: 오래되거나 많은 검색 요약을 지우고 읽은 페이지는 유지한다"
+      ]
     }
   ],
   "reasons": {

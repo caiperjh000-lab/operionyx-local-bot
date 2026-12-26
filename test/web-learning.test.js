@@ -6,9 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { emptyLearning, handleLearningCommand, loadLearning, saveLearning, searchKnowledge, formatKnowledgeContext } from "../learning.js";
 import {
-  MAX_AUTO_TOPICS, MAX_WEB_TOPICS, TOPIC_QUEUE_MAX, TOPIC_SEARCHED_MAX, addWebTopic, canonicalSource, createAutoWebLearner, createBackgroundWebLearner,
-  enqueueTopicExpansion, formatLearningActivity, formatWebLearnResult, formatWebTopics, inferRecency, learnFromWeb, parseWebLearnArgs,
-  parseWebTopicArgs, planAutoWebLearning, recordLearningActivity, topicBase,
+  MAX_AUTO_TOPICS, MAX_SEARCH_ONLY_KNOWLEDGE, MAX_WEB_TOPICS, TOPIC_QUEUE_MAX, TOPIC_SEARCHED_MAX, addWebTopic, canonicalSource, createAutoWebLearner, createBackgroundWebLearner,
+  enqueueTopicExpansion, formatLearningActivity, formatWebLearnResult, formatWebTopics, inferRecency, isNoisyAutoTopic, learnFromWeb, parseWebLearnArgs,
+  parseWebTopicArgs, planAutoWebLearning, pruneSearchOnlyKnowledge, recordLearningActivity, topicBase,
 } from "../web-learning.js";
 import { searchWeb } from "../web-tools.js";
 
@@ -115,7 +115,7 @@ test("웹 학습: 페이지를 읽어 저장하고, 실패한 페이지는 검�
   const third = await learnFromWeb(state, "테스트 소식", { maxResults: 1, maxPages: 0, searchImpl, fetchPageImpl: makeFetch(), now: fixedNow });
   assert.equal(third.updated, 1);
   assert.equal(state.knowledge[0].public, true);
-  assert.equal(state.knowledge[0].kind, "search", "maxPages=0이면 검색 요약만");
+  assert.equal(state.knowledge[0].kind, "web", "검색 요약만 들어와도 이미 읽은 페이지 본문은 유지");
 });
 
 test("웹 학습: 검색 실패·결과 없음·저장할 내용 없음·짧은 페이지 대체·신선도 필터 미지원을 처리한다", async () => {
@@ -898,7 +898,7 @@ test("외국 자료 함께 찾기: 한국어 주제를 영어로 번역해 전 �
   const seen = [];
   const fakeHtml = `<a rel="nofollow" href="//duckduckgo.com/l/?uddg=${encodeURIComponent("https://example.com/global")}&amp;rut=x" class='result-link'>Global Article</a><td class='result-snippet'>summary</td>`;
   const found = await searchWeb("Bitcoin price", {
-    count: 1, locale: "global",
+    count: 1, locale: "global", providers: ["ddg"],
     fetchImpl: async (url) => {
       seen.push(String(url));
       return { ok: true, status: 200, headers: { get: (n) => (String(n).toLowerCase() === "content-type" ? "text/html; charset=utf-8" : "") }, text: async () => fakeHtml };
@@ -907,4 +907,94 @@ test("외국 자료 함께 찾기: 한국어 주제를 영어로 번역해 전 �
   assert.equal(found.provider, "DuckDuckGo");
   assert.equal(found.results[0].url, "https://example.com/global");
   assert.equal(new URL(seen[0]).searchParams.get("kl"), "us-en");
+});
+
+test("자동 주제 잡음 필터: 잡담·명령문은 자동 등록하지 않고 예전 잡음 자동 주제도 정리한다", async () => {
+  assert.equal(isNoisyAutoTopic("실시간으로 학습하고 배우면 돼"), true);
+  assert.equal(isNoisyAutoTopic("LLM 활용과 RAG, 보안 기초, Git과 테스트, Discord.js와 봇 구조, HTTP와 API 이해 도 같이 학습하고 배워줘"), true);
+  assert.equal(isNoisyAutoTopic("Node.js , JavaScript 이해 하고 기초 학습하고 배워줘"), true);
+  assert.equal(isNoisyAutoTopic("파이썬 배워줘"), true);
+  assert.equal(isNoisyAutoTopic("비트코인 분석해줘"), true);
+  assert.equal(isNoisyAutoTopic("오늘 비트코인 가격 알려줘"), false);
+  assert.equal(isNoisyAutoTopic("광개토대왕은 언제 즉위했어?"), false);
+  assert.equal(isNoisyAutoTopic("기계 학습"), false);
+  assert.equal(isNoisyAutoTopic("딥러닝 학습 방법"), false);
+
+  const state = emptyLearning();
+  const noisy = addWebTopic(state, "실시간으로 학습하고 배우면 돼", { auto: true, by: "auto" });
+  assert.equal(noisy.ok, false);
+  assert.match(noisy.error, /잡담|명령문/);
+  assert.equal(state.topics.length, 0);
+  const manual = addWebTopic(state, "실시간으로 학습하고 배우면 돼", { auto: false, by: "1" });
+  assert.equal(manual.ok, true, "직접 추가한 주제는 그대로 허용");
+
+  // 예전 버전이 자동 등록해 둔 잡음 주제는 배경 학습기가 정리하고, 직접 추가한 주제와 정상 자동 주제는 남긴다
+  const cleanState = emptyLearning();
+  const legacy = addWebTopic(cleanState, "같이 학습하고 배워줘", { auto: false, by: "auto", now: NOW, lastRun: "2026-12-26T02:00:00.000Z" }).topic;
+  legacy.auto = true;
+  addWebTopic(cleanState, "실시간으로 학습하고 배우면 돼", { auto: false, by: "1", now: NOW, lastRun: "2026-12-26T02:30:00.000Z" });
+  assert.equal(addWebTopic(cleanState, "비트코인 시세", { auto: true, by: "auto", now: NOW, lastRun: "2026-12-26T02:30:00.000Z" }).ok, true);
+  let saves = 0;
+  const logs = [];
+  const learner = createBackgroundWebLearner({
+    learn: async () => ({ ok: false, error: "부르면 안 됨" }),
+    save: () => { saves += 1; },
+    log: (level, msg) => { logs.push([level, msg]); },
+    now: () => new Date("2026-12-26T03:00:00.000Z"),
+  });
+  const r = await learner.runCycle(cleanState);
+  assert.deepEqual(r.processed, []);
+  assert.equal(saves, 1, "정리한 내용을 저장한다");
+  assert.ok(!cleanState.topics.some((t) => t.topic === "같이 학습하고 배워줘"), "잡음 자동 주제 제거");
+  assert.ok(cleanState.topics.some((t) => t.topic === "실시간으로 학습하고 배우면 돼"), "직접 추가한 잡음 주제는 유지");
+  assert.ok(cleanState.topics.some((t) => t.topic === "비트코인 시세"), "정상 자동 주제는 유지");
+  assert.ok(logs.some(([level, msg]) => level === "info" && /잡음 자동 주제 1개 정리/.test(msg)));
+});
+
+test("스니펫 지식 정리: 오래되거나 많은 검색 요약을 지우고 읽은 페이지는 유지한다", async () => {
+  const state = emptyLearning();
+  const now = () => new Date("2026-12-26T12:00:00.000Z");
+  const old = "2026-12-01T00:00:00.000Z";
+  const fresh = "2026-12-26T01:00:00.000Z";
+  state.knowledge.push(
+    { title: "오래된 요약", text: "old snippet", source: "https://old.example/1", kind: "search", public: false, at: old, updatedAt: old },
+    { title: "읽은 페이지", text: "full page", source: "https://web.example/1", kind: "web", public: false, at: old, updatedAt: old },
+    { title: "공개 요약", text: "public snippet", source: "https://pub.example/1", kind: "search", public: true, at: old, updatedAt: old },
+    { title: "직접 노트", text: "note", source: "직접", kind: "note", public: false, at: old, updatedAt: old },
+  );
+  for (let i = 0; i < MAX_SEARCH_ONLY_KNOWLEDGE + 5; i++) {
+    const at = new Date(Date.parse(fresh) + i * 1000).toISOString();
+    state.knowledge.push({ title: `요약 ${i}`, text: `snippet ${i}`, source: `https://snippet.example/${i}`, kind: "search", public: false, at, updatedAt: at });
+  }
+  const removed = pruneSearchOnlyKnowledge(state, { now, max: MAX_SEARCH_ONLY_KNOWLEDGE });
+  assert.equal(removed, 6, "오래된 요약 1개 + 많은 요약 중 오래된 5개");
+  assert.ok(!state.knowledge.some((k) => k.source === "https://old.example/1"));
+  assert.ok(state.knowledge.some((k) => k.source === "https://web.example/1"), "페이지 본문은 유지");
+  assert.ok(state.knowledge.some((k) => k.source === "https://pub.example/1"), "공개 요약은 유지");
+  assert.ok(state.knowledge.some((k) => k.source === "직접"), "직접 노트는 유지");
+  assert.equal(state.knowledge.filter((k) => k.kind === "search" && !k.public).length, MAX_SEARCH_ONLY_KNOWLEDGE);
+  assert.ok(!state.knowledge.some((k) => /^요약 [0-4]$/.test(k.title)), "가장 오래된 스니펫 5개 제거");
+  assert.ok(state.knowledge.some((k) => k.title === `요약 ${MAX_SEARCH_ONLY_KNOWLEDGE + 4}`), "최신 스니펫은 유지");
+
+  // learnFromWeb이 페이지 대신 요약만 받아도 이미 읽어 둔 페이지 본문은 유지한다
+  const webState = emptyLearning();
+  const url = "https://keep.example/page";
+  const first = await learnFromWeb(webState, "테스트 문서", {
+    maxResults: 1, maxPages: 1, now: fixedNow,
+    searchImpl: async () => ({ provider: "T", results: [{ title: "검색 제목", url, snippet: "짧은 검색 요약" }] }),
+    fetchPageImpl: async (u) => ({ url: u, title: "페이지 제목", text: "충분히 긴 페이지 본문입니다. " + "내용 ".repeat(20) }),
+  });
+  assert.equal(first.ok, true);
+  assert.equal(webState.knowledge[0].kind, "web");
+  const bodyBefore = webState.knowledge[0].text;
+  const second = await learnFromWeb(webState, "테스트 문서", {
+    maxResults: 1, maxPages: 0, now: () => new Date("2026-12-27T00:00:00.000Z"),
+    searchImpl: async () => ({ provider: "T", results: [{ title: "검색 제목", url, snippet: "더 짧은 요약" }] }),
+    fetchPageImpl: async () => { throw new Error("부르면 안 됨"); },
+  });
+  assert.equal(second.ok, true);
+  assert.equal(second.updated, 1);
+  assert.equal(webState.knowledge[0].kind, "web", "읽은 페이지를 검색 요약으로 덮어쓰지 않음");
+  assert.equal(webState.knowledge[0].text, bodyBefore);
+  assert.equal(webState.knowledge[0].updatedAt, "2026-12-27T00:00:00.000Z");
 });

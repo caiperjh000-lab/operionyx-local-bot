@@ -773,12 +773,11 @@ test("웹 도구 입력 검사: 검색어·개수·신선도·URL·글자 수를
 });
 
 test("웹 검색 도구: 막힌 검색엔진은 건너뛰고 Bing HTML·RSS로 넘어가며 결과를 정리한다", async () => {
-  // 1) DuckDuckGo가 봇 확인(202)을 내면 Bing HTML로 넘어간다
+  // 1) Bing HTML을 먼저 부르고, 결과가 있으면 다른 검색엔진은 부르지 않는다
   const calls = [];
   const fetchImpl = async (url) => {
     calls.push(String(url));
     const u = new URL(url);
-    if (u.hostname === "lite.duckduckgo.com") return webResponse("<html>challenge</html>", { status: 202 });
     if (u.hostname === "www.bing.com" && u.pathname === "/search") return webResponse(BING_TEST_HTML);
     throw new Error(`unexpected url: ${url}`);
   };
@@ -788,34 +787,36 @@ test("웹 검색 도구: 막힌 검색엔진은 건너뛰고 Bing HTML·RSS로 �
   assert.match(out, /untrusted external data/);
   assert.match(out, new RegExp(`1\\. 서울 날씨 & 예보\\n   URL: ${BING_TARGET_1.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
   assert.match(out, /2\. 직접 링크/);
-  assert.equal(calls.length, 2);
-  const ddgUrl = new URL(calls[0]);
-  assert.equal(ddgUrl.hostname, "lite.duckduckgo.com");
-  assert.equal(ddgUrl.searchParams.get("q"), "서울 날씨");
-  assert.equal(ddgUrl.searchParams.get("df"), "d");
-  const bingUrl = new URL(calls[1]);
+  assert.equal(calls.length, 1);
+  const bingUrl = new URL(calls[0]);
+  assert.equal(bingUrl.hostname, "www.bing.com");
   assert.equal(bingUrl.searchParams.get("q"), "서울 날씨");
   assert.equal(bingUrl.searchParams.get("qft"), "+filterui:age-lt1440");
 
-  // 2) DuckDuckGo가 살아 있으면 그것만 부른다
+  // 2) Bing HTML이 막히면 보조 검색엔진 DuckDuckGo Lite로 넘어간다
   const ddgCalls = [];
-  const ddgOnly = await executeWebTool(
+  const ddgFallback = await executeWebTool(
     "WebSearch",
     { query: "날씨", recency: "week" },
     {
       fetchImpl: async (url) => {
         ddgCalls.push(String(url));
-        return webResponse(DDG_TEST_HTML);
+        const u = new URL(url);
+        if (u.hostname === "www.bing.com") return webResponse("<html>challenge</html>", { status: 202 });
+        if (u.hostname === "lite.duckduckgo.com") return webResponse(DDG_TEST_HTML);
+        throw new Error(`unexpected url: ${url}`);
       },
       now: fixedWebNow,
     },
   );
-  assert.match(ddgOnly, /Source: DuckDuckGo; recency filter: past week/);
-  assert.equal(new URL(ddgCalls[0]).searchParams.get("df"), "w");
-  assert.match(ddgOnly, /https:\/\/example\.com\/news\?a=1&b=2/);
-  assert.equal(ddgCalls.length, 1);
+  assert.match(ddgFallback, /Source: DuckDuckGo; recency filter: past week/);
+  assert.equal(ddgCalls.length, 2);
+  assert.equal(new URL(ddgCalls[0]).hostname, "www.bing.com");
+  assert.equal(new URL(ddgCalls[1]).searchParams.get("q"), "날씨");
+  assert.equal(new URL(ddgCalls[1]).searchParams.get("df"), "w");
+  assert.match(ddgFallback, /https:\/\/example\.com\/news\?a=1&b=2/);
 
-  // 3) Bing HTML에 결과가 없으면 Bing RSS로 넘어가고, 신선도 필터를 못 쓴 사실을 밝힌다
+  // 3) Bing HTML과 DuckDuckGo가 모두 막히면 Bing RSS로 넘어가고, 신선도 필터를 못 쓴 사실을 밝힌다
   const rssCalls = [];
   const rssOut = await executeWebTool(
     "WebSearch",
@@ -825,13 +826,15 @@ test("웹 검색 도구: 막힌 검색엔진은 건너뛰고 Bing HTML·RSS로 �
         rssCalls.push(String(url));
         const u = new URL(url);
         if (u.hostname === "lite.duckduckgo.com") return webResponse("blocked", { status: 403 });
-        if (u.searchParams.get("format") === "rss") return webResponse(RSS_TEST_XML, { contentType: "application/xml; charset=utf-8" });
+        if (u.hostname === "www.bing.com" && u.searchParams.get("format") === "rss") return webResponse(RSS_TEST_XML, { contentType: "application/xml; charset=utf-8" });
         return webResponse("<html><body>no results</body></html>");
       },
       now: fixedWebNow,
     },
   );
   assert.equal(rssCalls.length, 3);
+  assert.equal(new URL(rssCalls[0]).hostname, "www.bing.com");
+  assert.equal(new URL(rssCalls[1]).hostname, "lite.duckduckgo.com");
   assert.equal(new URL(rssCalls[2]).searchParams.get("format"), "rss");
   assert.match(rssOut, /Source: Bing; recency filter unavailable on this provider; fetched at 2026-12-24T08:00:00\.000Z \(UTC\)/);
   assert.match(rssOut, /1\. 서울 & 날씨/);
@@ -845,7 +848,7 @@ test("웹 검색 도구: 막힌 검색엔진은 건너뛰고 Bing HTML·RSS로 �
     { query: "날씨" },
     { fetchImpl: async () => webResponse("down", { status: 503 }) },
   );
-  assert.match(failed, /^Error: real-time web search failed \(DuckDuckGo: .*HTTP 503.*Bing: .*HTTP 503.*Bing RSS: .*HTTP 503/);
+  assert.match(failed, /^Error: real-time web search failed \(Bing: .*HTTP 503.*DuckDuckGo: .*HTTP 503.*Bing RSS: .*HTTP 503/);
 
   // 5) 이미 취소된 작업이면 검색을 시작하지 않고 취소 오류를 던진다
   const ac = new AbortController();

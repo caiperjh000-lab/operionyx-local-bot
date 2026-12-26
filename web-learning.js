@@ -28,6 +28,51 @@ export function canonicalSource(raw) {
   }
 }
 
+export const MAX_SEARCH_ONLY_KNOWLEDGE = 60;
+export const SEARCH_ONLY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function knowledgeTime(k) {
+  const ms = Date.parse(k?.updatedAt || k?.at || "");
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * 페이지 대신 검색 요약만 저장된 비공개 지식(kind="search")을 정리한다.
+ * 7일이 지난 항목과, 최신 MAX_SEARCH_ONLY_KNOWLEDGE개를 넘는 오래된 항목을 지운다.
+ * 페이지 본문(kind="web")·공개 자료·직접 적은 노트는 건드리지 않는다.
+ */
+export function pruneSearchOnlyKnowledge(
+  state,
+  { now = () => new Date(), max = MAX_SEARCH_ONLY_KNOWLEDGE, maxAgeMs = SEARCH_ONLY_TTL_MS } = {},
+) {
+  if (!Array.isArray(state?.knowledge)) return 0;
+  const nowValue = typeof now === "function" ? now() : now;
+  const nowMs = (nowValue instanceof Date ? nowValue : new Date(nowValue ?? Date.now())).getTime();
+  const isSnippet = (k) => k && k.kind === "search" && k.public !== true;
+  const keep = [];
+  let removed = 0;
+  for (const k of state.knowledge) {
+    if (isSnippet(k)) {
+      const ts = knowledgeTime(k);
+      if (Number.isFinite(nowMs) && ts > 0 && nowMs - ts > maxAgeMs) {
+        removed += 1;
+        continue;
+      }
+    }
+    keep.push(k);
+  }
+  const snippets = keep.map((k, i) => ({ k, i })).filter(({ k }) => isSnippet(k));
+  const cap = Math.max(0, Number.isFinite(Number(max)) ? Math.floor(Number(max)) : MAX_SEARCH_ONLY_KNOWLEDGE);
+  if (snippets.length > cap) {
+    const oldest = [...snippets].sort((a, b) => knowledgeTime(a.k) - knowledgeTime(b.k) || a.i - b.i).slice(0, snippets.length - cap);
+    const drop = new Set(oldest.map((x) => x.k));
+    for (const { k } of oldest) keep.splice(keep.indexOf(k), 1);
+    removed += drop.size;
+  }
+  state.knowledge = keep;
+  return removed;
+}
+
 /** 질문에 시간 표현이 있으면 검색 신선도 필터(day/week/month/year)를 고른다. */
 export function inferRecency(text) {
   const s = String(text ?? "").toLowerCase();
@@ -100,6 +145,7 @@ export async function learnFromWeb(
   if (topic.length < 2) return { ok: false, error: "검색할 주제를 2자 이상 적어 주세요." };
   if (!Array.isArray(state.knowledge)) state.knowledge = [];
   const pubFlag = publicFlag === true ? true : publicFlag === false ? false : null;
+  const prunedSearchOnly = pruneSearchOnlyKnowledge(state, { now });
   const count = Math.max(1, Math.min(5, Number.isFinite(Number(maxResults)) ? Math.floor(Number(maxResults)) : 3));
   const maxFetch = Math.max(0, Math.min(count, Number.isFinite(Number(maxPages)) ? Math.floor(Number(maxPages)) : 2));
   const hasKorean = /[가-힣]/.test(topic);
@@ -203,14 +249,25 @@ export async function learnFromWeb(
     const kind = page ? "web" : "search";
     const existing = state.knowledge.find((k) => k && k.kind !== "file" && canonicalSource(k.source) === source);
     if (existing) {
-      existing.title = title;
-      existing.text = body;
-      existing.kind = kind;
-      existing.source = source;
+      // 이미 페이지 본문을 읽어 둔 자료는 검색 요약만 다시 들어와도 요약으로 덮어쓰지 않는다.
+      const keepFullPage = existing.kind === "web" && !page;
+      if (!keepFullPage) {
+        existing.title = title;
+        existing.text = body;
+        existing.kind = kind;
+        existing.source = source;
+      }
       existing.updatedAt = at;
       if (pubFlag !== null) existing.public = pubFlag;
       updated += 1;
-      entries.push({ title, source, kind, chars: body.length, updated: true, public: existing.public === true });
+      entries.push({
+        title: keepFullPage ? existing.title : title,
+        source,
+        kind: existing.kind,
+        chars: keepFullPage ? existing.text.length : body.length,
+        updated: true,
+        public: existing.public === true,
+      });
       return;
     }
     const res = addKnowledge(state, { title, text: body, source, kind, public: pubFlag === true, by: String(by ?? "").slice(0, 32), at });
@@ -248,6 +305,7 @@ export async function learnFromWeb(
     entries,
     totalResults: results.length,
     failedPages,
+    prunedSearchOnly,
     public: publicState,
     at,
     foreignQuery: foreignUsed > 0 ? foreignQuery : "",
@@ -370,6 +428,18 @@ export const MAX_WEB_TOPICS = 30;
 export const MAX_AUTO_TOPICS = 12;
 export const TOPIC_QUEUE_MAX = 24;
 export const TOPIC_SEARCHED_MAX = 64;
+
+// 자동 관심 주제로 삼기엔 잡담·명령문인 표현 (예: "실시간으로 학습하고 배우면 돼", "같이 학습하고 배워줘")
+const TOPIC_NOISE_RE = /(?:같이|함께)\s*(?:학습|배우|공부|검색|알아보)|(?:학습|배우|공부|검색|알아보|정리|설명)(?:하고|해|하자|할래|해\s*줘|해\s*주세요|하면|배워|줘)|(?:배워|배워\s*줘|배워\s*주세요|학습해|공부해|검색해|알아봐|찾아봐|해\s*줘|해\s*주세요|하자|할래)(?:[?.!。]*)$/;
+const TOPIC_META_ONLY_RE = /^(?:학습|공부|검색|배움|배워|배우기|알아보기|테스트|test|안녕|고마워|ㅋㅋ+|ㅎㅎ+)(?:\s*(?:해\s*줘|하자|할래|배워|줘|좀))*$/i;
+
+/** 질문·웹 학습에서 자동으로 관심 주제를 만들 때, 잡담·명령문은 걸러 낸다. */
+export function isNoisyAutoTopic(raw) {
+  const topic = cleanLine(raw);
+  if (!topic) return true;
+  if (TOPIC_META_ONLY_RE.test(topic)) return true;
+  return TOPIC_NOISE_RE.test(topic);
+}
 
 // 관심 주제를 계속 심화 학습할 때 붙이는 검색 각도 (같은 주제라도 새 자료가 쌓이도록)
 const TOPIC_ANGLES = [
@@ -495,6 +565,7 @@ export function addWebTopic(
 ) {
   const topic = cleanLine(rawTopic).slice(0, 100);
   if (topic.length < 2) return { ok: false, error: "관심 주제는 2자 이상 적어 주세요." };
+  if (auto === true && isNoisyAutoTopic(topic)) return { ok: false, error: "잡담이나 명령문은 자동 관심 주제로 등록하지 않아요." };
   if (!Array.isArray(state.topics)) state.topics = [];
   const isAuto = auto === true;
   const fallbackMin = isAuto ? TOPIC_AUTO_MIN : TOPIC_DEFAULT_MIN;
@@ -614,6 +685,14 @@ export function createBackgroundWebLearner({ learn = learnFromWeb, save = () => 
         if (!Array.isArray(state.topics)) state.topics = [];
         if (!Array.isArray(state.questions)) state.questions = [];
         if (!Array.isArray(state.activity)) state.activity = [];
+        let changed = false;
+        // 예전에 자동 등록된 잡담·명령문 주제는 다음 주기부터 정리한다 (직접 추가한 주제는 건드리지 않는다).
+        const noisyAuto = state.topics.filter((t) => t && t.auto === true && isNoisyAutoTopic(t.topic));
+        if (noisyAuto.length) {
+          state.topics = state.topics.filter((t) => !noisyAuto.includes(t));
+          changed = true;
+          log("info", `배경 학습: 잡음 자동 주제 ${noisyAuto.length}개 정리`);
+        }
         const nowValue = typeof now === "function" ? now() : now;
         const nowDate = nowValue instanceof Date ? nowValue : new Date(nowValue ?? Date.now());
         const nowMs = nowDate.getTime();
@@ -644,8 +723,16 @@ export function createBackgroundWebLearner({ learn = learnFromWeb, save = () => 
         for (const t of due.filter((t) => t.auto || !baseDue(t)).sort((a, b) => ageOf(a) - ageOf(b))) queue.push({ kind: "topic", topic: t });
         const todo = queue.slice(0, limit);
         const processed = [];
-        if (!todo.length) return { skipped: false, processed };
-        let changed = false;
+        if (!todo.length) {
+          if (changed) {
+            try {
+              await save();
+            } catch (e) {
+              log("warn", `배경 학습을 저장하지 못했어요: ${cleanLine(e?.message || e).slice(0, 160)}`);
+            }
+          }
+          return { skipped: false, processed };
+        }
 
         for (const item of todo) {
           if (item.kind === "topic") {
