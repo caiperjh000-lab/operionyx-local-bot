@@ -5580,16 +5580,18 @@ async function start() {
       log.info(`실시간 교통: 정류소 ${TRANSIT_BUS_STOPS.length}개 · 역 ${TRANSIT_SUBWAY_STATIONS.length}개 · ${TRANSIT_INTERVAL_HOURS}시간마다 자동 전송`);
     }
 
-    // 봇 업데이트 내역: 켜져 있으면 1분마다 확인해, UPDATE_INTERVAL_HOURS시간 구간이 바뀌면 최근 git 커밋을 카드로 보낸다.
+    // 봇 업데이트 내역: 1분마다 git 기록을 확인해 새 커밋이 생기면 바로, 아니면 UPDATE_INTERVAL_HOURS시간 구간마다 최근 내역을 보낸다.
     if (UPDATE_CHANNEL_ID) {
       let updateSending = false;
       const sendUpdateNotice = async () => {
         if (closing || updateSending) return;
         const key = updateBucketKey(new Date(), UPDATE_INTERVAL_HOURS, TIMEZONE);
-        if (updateState.lastKey === key) return;
         updateSending = true;
         try {
           const report = await fetchUpdateReport({ cwd: BOT_DIR, previousHash: updateState.lastHash || "" });
+          const hasNew = report.newCommits.length > 0;
+          const due = updateState.lastKey !== key;
+          if (!hasNew && !due) return;
           if (!report.commits.length) throw new Error("표시할 업데이트 내역이 없습니다.");
           const channel = await client.channels.fetch(UPDATE_CHANNEL_ID).catch(() => null);
           if (!channel || typeof channel.send !== "function") {
@@ -5601,7 +5603,7 @@ async function start() {
           updateState.lastHash = report.commits[0].hash;
           updateState.sentAt = new Date().toISOString();
           trySave(UPDATE_FILE, updateState);
-          log.info(`업데이트 내역 전송: 새 ${report.newCommits.length}건 · 최신 ${report.commits[0].hash} (${key})`);
+          log.info(`업데이트 내역 전송: ${hasNew ? `새 ${report.newCommits.length}건` : "최근 내역"} · 최신 ${report.commits[0].hash} (${key})`);
         } catch (e) {
           log.warn(`업데이트 내역을 보내지 못했어요: ${e?.message || e}`);
         } finally {
@@ -5610,7 +5612,7 @@ async function start() {
       };
       setTimeout(sendUpdateNotice, 5000).unref?.();
       setInterval(sendUpdateNotice, 60_000).unref?.();
-      log.info(`봇 업데이트 내역: ${UPDATE_INTERVAL_HOURS}시간마다 자동 전송`);
+      log.info(`봇 업데이트 내역: 1분마다 새 커밋 확인 · ${UPDATE_INTERVAL_HOURS}시간마다 정기 전송`);
     }
 
     setInterval(() => {
