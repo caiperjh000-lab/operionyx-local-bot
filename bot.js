@@ -535,6 +535,14 @@ const TRANSIT_FILE = path.join(STATE_DIR, "transit.json");
 const UPDATE_CHANNEL_ID = str("UPDATE_CHANNEL_ID");
 const UPDATE_INTERVAL_HOURS = int("UPDATE_INTERVAL_HOURS", UPDATE_DEFAULT_INTERVAL_HOURS, { min: 1, max: 24 });
 const UPDATE_FILE = path.join(STATE_DIR, "updates.json");
+// ── 자동 백업 (지정한 간격마다 백업하고 보관 정책으로 정리) ──
+const BACKUP_INTERVAL_HOURS = int("BACKUP_INTERVAL_HOURS", 24, { min: 0, max: 168 });
+const BACKUP_KEEP = int("BACKUP_KEEP", 7, { min: 0, max: 100 });
+const BACKUP_MAX_AGE_DAYS = int("BACKUP_MAX_AGE_DAYS", 30, { min: 0, max: 3650 });
+const BACKUP_MAX_FILE_MB = int("BACKUP_MAX_FILE_MB", 100, { min: 0, max: 10240 });
+const BACKUP_PASSWORD = str("BACKUP_PASSWORD");
+const BACKUP_NOTIFY_CHANNEL_ID = str("BACKUP_NOTIFY_CHANNEL_ID") || UPDATE_CHANNEL_ID;
+const BACKUP_FILE = path.join(STATE_DIR, "backup.json");
 
 if (!TOKEN) fail("DISCORD_BOT_TOKEN이 비어 있습니다. `npm run setup`을 실행하면 물음에 답하면서 설정할 수 있습니다 (또는 .env에 봇 토큰을 직접 넣으세요).");
 
@@ -951,6 +959,7 @@ const weatherState = loadJson(WEATHER_FILE, {});
 const transitState = loadJson(TRANSIT_FILE, {});
 // 마지막으로 보낸 업데이트 구간과 커밋(updates.json)을 기억해 새 커밋만 골라 알린다.
 const updateState = loadJson(UPDATE_FILE, {});
+const backupState = loadJson(BACKUP_FILE, {});
 // 복원 직후처럼 지식 폴더가 새로 만들어졌을 뿐일 때는 learning.json에 남은 파일 자료를 지우지 않는다.
 let knowledgeFolderReady = fs.existsSync(KNOWLEDGE_DIR);
 const syncKnowledgeNow = () => {
@@ -5629,6 +5638,50 @@ async function start() {
       setTimeout(sendUpdateNotice, 5000).unref?.();
       setInterval(sendUpdateNotice, 60_000).unref?.();
       log.info(`봇 업데이트 내역: 1분마다 새 커밋 확인 · ${UPDATE_INTERVAL_HOURS}시간마다 정기 전송`);
+    }
+
+    // 자동 백업: BACKUP_INTERVAL_HOURS마다 백업하고 보관 정책으로 정리한다. 성공·실패는 로그와 알림 채널로 보낸다.
+    if (BACKUP_INTERVAL_HOURS > 0) {
+      let backupRunner = null;
+      const runAutoBackup = async () => {
+        if (closing) return;
+        try {
+          if (!backupRunner) {
+            const mod = await import("./tools/backup-core.mjs");
+            backupRunner = mod.createBackupScheduler({
+              run: () =>
+                mod.createBackup({
+                  botDir: BOT_DIR,
+                  password: BACKUP_PASSWORD || undefined,
+                  keep: BACKUP_KEEP,
+                  maxAgeDays: BACKUP_MAX_AGE_DAYS,
+                  maxFileBytes: BACKUP_MAX_FILE_MB * 1024 * 1024,
+                }),
+              notify: async ({ ok, result, error }) => {
+                if (!BACKUP_NOTIFY_CHANNEL_ID) return;
+                const channel = await client.channels.fetch(BACKUP_NOTIFY_CHANNEL_ID).catch(() => null);
+                if (!channel || typeof channel.send !== "function") return;
+                const msg = ok
+                  ? `💾 자동 백업 완료: \`${path.basename(result.archive)}\` (${Math.max(1, Math.round(result.bytes / 1024))}KB${result.encrypted ? ", 암호화" : ""}${result.pruned?.removed?.length ? `, 정리 ${result.pruned.removed.length}개` : ""})`
+                  : `⚠️ 자동 백업 실패: ${error || "알 수 없는 오류"}`;
+                await sendOut((payload) => channel.send(payload), msg, { embed: false });
+              },
+              log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
+              state: backupState,
+              saveState: (s) => trySave(BACKUP_FILE, s),
+              intervalHours: BACKUP_INTERVAL_HOURS,
+            });
+          }
+          await backupRunner();
+        } catch (e) {
+          log.warn(`자동 백업을 실행하지 못했어요: ${e?.message || e}`);
+        }
+      };
+      setTimeout(runAutoBackup, 30_000).unref?.();
+      setInterval(runAutoBackup, 60_000).unref?.();
+      log.info(
+        `자동 백업: ${BACKUP_INTERVAL_HOURS}시간마다 · 최근 ${BACKUP_KEEP}개·${BACKUP_MAX_AGE_DAYS}일 보관 · 최대 ${BACKUP_MAX_FILE_MB}MB 파일${BACKUP_PASSWORD ? " · 암호화" : ""}`,
+      );
     }
 
     setInterval(() => {

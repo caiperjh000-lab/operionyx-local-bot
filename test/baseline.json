@@ -775,6 +775,14 @@
         "test/learning.test.js › 지식 검색 정확도: BM25·한국어 변형·문자 n-gram·관련도 임계값·출처 다양성·FAQ 통합",
         "test/learning.test.js › 학습 피드백·정정: 도움됨/아쉬움 점수가 검색 순위에 반영되고 지식·FAQ를 번호로 고친다"
       ]
+    },
+    {
+      "task": "backup-upgrade",
+      "tests": [
+        "test/backup.test.js › 자동 백업 보관 정책과 제외 규칙·파일 크기 제한: 오래된 백업을 정리하고 .backupignore와 큰 파일을 건너뛴다",
+        "test/backup.test.js › 암호화 백업: AES-256-GCM으로 저장하고 비밀번호가 맞아야 검사·복원하며 잘못된 비밀번호는 거부한다",
+        "test/backup.test.js › 자동 백업 실행기: 주기·실패 재시도·성공/실패 알림과 상태 저장"
+      ]
     }
   ],
   "reasons": {

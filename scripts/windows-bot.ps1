@@ -11,7 +11,7 @@
 #   log        최근 로그를 보여줍니다
 #   test       기능 시험 (설정 점검, 가짜 Claude 흐름 시험, 실제 Claude 시험)
 #   backup     백업 만들기 (설정(.env)·상태·기억·작업 폴더 → backups/ 또는 BACKUP_DIR)
-#   backup verify <파일> | list   백업 검사 · 백업 목록 (tools/backup.mjs)
+#   backup verify <파일> | list | prune   백업 검사 · 목록 · 보관 정리 (tools/backup.mjs)
 #   restore <파일> [--force] [--start]   백업에서 복원 (봇을 끄고 복원, 켜져 있었다면 다시 켬)
 #   foreground 지금 창에서 켭니다 (창을 닫으면 봇도 꺼집니다)
 #   run        작업 스케줄러가 쓰는 내부 명령입니다. 직접 쓸 일은 없습니다
@@ -301,7 +301,7 @@ function Invoke-BackupCommand([string[]]$BackupArgs) {
   }
   $list = @($tool)
   if (@($BackupArgs).Count -eq 0) { $list += 'create' }
-  elseif (@('create', 'verify', 'list', '-h', '--help', 'help') -contains $BackupArgs[0]) { $list += $BackupArgs }
+  elseif (@('create', 'verify', 'list', 'prune', '-h', '--help', 'help') -contains $BackupArgs[0]) { $list += $BackupArgs }
   else { $list += 'create'; $list += $BackupArgs }
   $list += @('--bot-dir', $BotDir)
   Push-Location -LiteralPath $BotDir

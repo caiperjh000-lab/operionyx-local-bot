@@ -17,6 +17,7 @@ learning.json.tmp-*
 weather.json
 transit.json
 updates.json
+backup.json
 learning-export-*.jsonl
 knowledge/
 *.tmp

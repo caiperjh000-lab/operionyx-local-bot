@@ -9,6 +9,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { readTarGz, writeTarGz } from "../tools/backup-tar.mjs";
+import { createBackupScheduler } from "../tools/backup-core.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const tool = path.join(repo, "tools", "backup.mjs");
@@ -509,4 +510,195 @@ test("manage.bat backup → backup list → restore가 실제로 동작한다 (�
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("자동 백업 보관 정책과 제외 규칙·파일 크기 제한: 오래된 백업을 정리하고 .backupignore와 큰 파일을 건너뛴다", async () => {
+  const root = mktemp();
+  try {
+    const filterRoot = path.join(root, "filter");
+    fs.mkdirSync(filterRoot);
+    const src = makeSource(filterRoot);
+    fs.mkdirSync(path.join(src.ws, ".git"), { recursive: true });
+    fs.writeFileSync(path.join(src.ws, ".git", "config"), "git\n");
+    fs.writeFileSync(path.join(src.ws, ".backupignore"), "# 지운다\nignored.txt\ncache/\n*.tmp\n!keep.tmp\n");
+    fs.writeFileSync(path.join(src.ws, "ignored.txt"), "ignored\n");
+    fs.mkdirSync(path.join(src.ws, "cache"), { recursive: true });
+    fs.writeFileSync(path.join(src.ws, "cache", "x.txt"), "cache\n");
+    fs.writeFileSync(path.join(src.ws, "drop.tmp"), "tmp\n");
+    fs.writeFileSync(path.join(src.ws, "keep.tmp"), "kept\n");
+    fs.writeFileSync(path.join(src.ws, "large.bin"), Buffer.alloc(1200 * 1024, 1));
+    const archive = path.join(root, "filtered.tar.gz");
+    let r = run(["create", "--bot-dir", src.bot, "--out", archive, "--max-file-mb", "1", "--keep", "0", "--max-age-days", "0"]);
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /무시 규칙 [1-9]/);
+    assert.match(r.out, /큰 파일 1개/);
+    assert.match(r.out, /큰 파일 건너뜀/);
+    const names = [];
+    for await (const e of readTarGz(archive)) names.push(e.path);
+    assert.ok(!names.some((n) => n.startsWith("workspace/.git")), ".git은 기본 제외");
+    assert.ok(!names.includes("workspace/ignored.txt"), ".backupignore 패턴 제외");
+    assert.ok(!names.some((n) => n.startsWith("workspace/cache")), "무시한 폴더 통째로 제외");
+    assert.ok(!names.includes("workspace/drop.tmp"), "와일드카드 제외");
+    assert.ok(names.includes("workspace/keep.tmp"), "! 부정 패턴으로 다시 포함");
+    assert.ok(!names.includes("workspace/large.bin"), "크기 제한 초과 파일 제외");
+    assert.ok(names.includes("workspace/hello.txt"));
+    r = run(["verify", archive]);
+    assert.equal(r.status, 0, r.out);
+
+    // 보관 정책: 기간 지난 백업과 개수 초과 백업을 정리하고 --dry-run은 지우지 않는다
+    const retRoot = path.join(root, "retention");
+    fs.mkdirSync(retRoot);
+    const keepSrc = makeSource(retRoot);
+    for (let i = 0; i < 4; i++) {
+      r = run(["create", "--bot-dir", keepSrc.bot, "--keep", "0", "--max-age-days", "0"]);
+      assert.equal(r.status, 0, r.out);
+    }
+    const bdir = path.join(keepSrc.bot, "backups");
+    const bakNames = fs.readdirSync(bdir).filter((n) => n.endsWith(".tar.gz")).sort();
+    assert.equal(bakNames.length, 4);
+    const nowMs = Date.now();
+    const ages = [40, 3, 2, 1];
+    bakNames.forEach((name, i) => {
+      const t = new Date(nowMs - ages[i] * 24 * 3600_000);
+      fs.utimesSync(path.join(bdir, name), t, t);
+    });
+    r = run(["prune", "--bot-dir", keepSrc.bot, "--max-age-days", "30", "--dry-run", "--json"]);
+    assert.equal(r.status, 0, r.out);
+    const dry = JSON.parse(r.stdout);
+    assert.equal(dry.dryRun, true);
+    assert.equal(dry.removed.length, 1);
+    assert.equal(fs.readdirSync(bdir).filter((n) => n.endsWith(".tar.gz")).length, 4, "미리보기는 지우지 않음");
+    r = run(["prune", "--bot-dir", keepSrc.bot, "--max-age-days", "30", "--json"]);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(JSON.parse(r.stdout).removed.length, 1);
+    assert.equal(fs.existsSync(path.join(bdir, bakNames[0])), false);
+    assert.equal(fs.readdirSync(bdir).filter((n) => n.endsWith(".tar.gz")).length, 3);
+    r = run(["prune", "--bot-dir", keepSrc.bot, "--keep", "2", "--json"]);
+    assert.equal(r.status, 0, r.out);
+    assert.equal(JSON.parse(r.stdout).removed.length, 1);
+    assert.equal(fs.existsSync(path.join(bdir, bakNames[1])), false);
+    assert.equal(fs.readdirSync(bdir).filter((n) => n.endsWith(".tar.gz")).length, 2);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("암호화 백업: AES-256-GCM으로 저장하고 비밀번호가 맞아야 검사·복원하며 잘못된 비밀번호는 거부한다", () => {
+  const root = mktemp();
+  try {
+    const src = makeSource(root);
+    const archive = path.join(root, "secret-backup.tar.gz.enc");
+    const password = "correct horse battery staple";
+    const env = { ...process.env, BACKUP_PASSWORD: password };
+    let r = run(["create", "--bot-dir", src.bot, "--out", archive, "--encrypt", "--keep", "0", "--max-age-days", "0"], { env });
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /암호화: AES-256-GCM/);
+    assert.ok(!r.out.includes(SECRET) && !r.out.includes(TOTP));
+    const raw = fs.readFileSync(archive);
+    assert.equal(raw.subarray(0, 6).toString("ascii"), "OPXBK1");
+    assert.equal(raw.includes(Buffer.from(SECRET)), false, "암호문 안에 평문 토큰이 없음");
+    assert.equal(raw.includes(Buffer.from(TOTP)), false, "암호문 안에 평문 TOTP 비밀값이 없음");
+
+    const noPwEnv = { ...process.env };
+    delete noPwEnv.BACKUP_PASSWORD;
+    r = run(["verify", archive], { env: noPwEnv });
+    assert.notEqual(r.status, 0, r.out);
+    assert.match(r.out, /암호화된 백업|비밀번호/);
+    r = run(["verify", archive], { env: { ...process.env, BACKUP_PASSWORD: "wrong password" } });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /비밀번호가 맞지|손상/);
+    r = run(["verify", archive, "--json"], { env });
+    assert.equal(r.status, 0, r.out);
+    const v = JSON.parse(r.stdout);
+    assert.equal(v.encrypted, true);
+    assert.equal(v.archive, archive);
+    assert.equal(v.includes.env, true);
+
+    const dst = path.join(root, "dst-enc");
+    fs.mkdirSync(dst);
+    r = run(["restore", archive, "--bot-dir", dst, "--working-dir", "out-ws", "--memory-dir", "out-mem", "--state-dir", "out-state", "--no-install"], { env });
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /백업에서 복원했습니다/);
+    assert.ok(!r.out.includes(SECRET) && !r.out.includes(TOTP));
+    assert.equal(fs.readFileSync(path.join(dst, "out-ws", "hello.txt"), "utf8"), "hello\n");
+    assert.ok(fs.readFileSync(path.join(dst, ".env"), "utf8").includes(`DISCORD_BOT_TOKEN=${SECRET}`));
+
+    const badDst = path.join(root, "dst-enc-bad");
+    fs.mkdirSync(badDst);
+    r = run(["restore", archive, "--bot-dir", badDst, "--no-install"], { env: { ...process.env, BACKUP_PASSWORD: "wrong" } });
+    assert.equal(r.status, 1, r.out);
+    assert.deepEqual(fs.readdirSync(badDst), [], "잘못된 비밀번호 복원은 아무것도 쓰지 않음");
+
+    // 기본 백업 폴더에서도 암호화 파일을 목록에 표시한다
+    r = run(["create", "--bot-dir", src.bot, "--encrypt", "--keep", "0", "--max-age-days", "0"], { env });
+    assert.equal(r.status, 0, r.out);
+    const encNames = fs.readdirSync(path.join(src.bot, "backups")).filter((n) => n.endsWith(".tar.gz.enc"));
+    assert.equal(encNames.length, 1);
+    r = run(["list", "--bot-dir", src.bot], { env });
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /\[암호화\]/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("자동 백업 실행기: 주기·실패 재시도·성공/실패 알림과 상태 저장", async () => {
+  let now = Date.parse("2026-12-26T00:00:00.000Z");
+  const state = {};
+  const logs = [];
+  const notes = [];
+  let saves = 0;
+  let runs = 0;
+  let fail = false;
+  const scheduler = createBackupScheduler({
+    run: async () => {
+      runs += 1;
+      if (fail) throw new Error("디스크 가득");
+      return { archive: "/tmp/operionyx-backup-20261226T000000Z.tar.gz", bytes: 123, encrypted: false, pruned: { removed: [1, 2] } };
+    },
+    notify: async (x) => notes.push(x),
+    log: (level, msg) => logs.push([level, msg]),
+    state,
+    saveState: () => { saves += 1; },
+    now: () => now,
+    intervalHours: 24,
+    retryMs: 60 * 60_000,
+  });
+  let r = await scheduler();
+  assert.equal(r.ok, true);
+  assert.equal(runs, 1);
+  assert.equal(state.lastArchive, "operionyx-backup-20261226T000000Z.tar.gz");
+  assert.equal(state.lastBytes, 123);
+  assert.equal(state.lastPruned, 2);
+  assert.ok(state.lastAt);
+  assert.equal(state.lastError, "");
+  assert.equal(notes.at(-1).ok, true);
+  assert.ok(logs.some(([l, m]) => l === "info" && /자동 백업 완료/.test(m)));
+  r = await scheduler();
+  assert.equal(r.skipped, true);
+  assert.equal(r.reason, "not-due");
+  assert.equal(runs, 1, "간격 전에는 다시 실행하지 않음");
+
+  now += 24 * 3600_000;
+  fail = true;
+  r = await scheduler();
+  assert.equal(r.ok, false);
+  assert.equal(runs, 2);
+  assert.match(state.lastError, /디스크 가득/);
+  assert.equal(notes.at(-1).ok, false);
+  assert.ok(logs.some(([l, m]) => l === "warn" && /자동 백업 실패/.test(m)));
+  now += 30 * 60_000;
+  r = await scheduler();
+  assert.equal(r.skipped, true);
+  assert.equal(r.reason, "not-due", "실패 뒤 재시도 시간 전에는 건너뜀");
+  now += 31 * 60_000;
+  fail = false;
+  r = await scheduler();
+  assert.equal(r.ok, true);
+  assert.equal(runs, 3);
+  assert.equal(state.lastError, "");
+  assert.ok(saves >= 3);
+
+  const disabled = createBackupScheduler({ run: async () => { throw new Error("부르면 안 됨"); }, intervalHours: 0, now: () => now });
+  assert.deepEqual(await disabled(), { skipped: true, reason: "disabled" });
 });

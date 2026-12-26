@@ -473,7 +473,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 
 ## 백업과 복원 (Linux로 옮기기)
 
-설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`weather.json`·`transit.json`·`updates.json`·`audit.log`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요).
+설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`weather.json`·`transit.json`·`updates.json`·`audit.log`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요). 봇이 켜져 있으면 **자동 백업**이 기본 24시간마다 실행되고, 선택적으로 AES-256-GCM 암호화와 작업 폴더 제외 규칙·파일 크기 제한을 쓸 수 있습니다.
 
 ### 백업 만들기
 
@@ -487,8 +487,10 @@ manage.bat backup
 
 - 기본 저장 위치는 봇 폴더의 `backups/`입니다(`BACKUP_DIR`로 바꿀 수 있고, `.gitignore`에 들어 있습니다). `--out <폴더|파일>`로 다른 곳에 저장할 수 있습니다.
 - `manage.bat backup list` / `./manage.sh backup list`로 목록을, `backup verify <파일>`로 매니페스트와 SHA-256 검사를 할 수 있습니다.
+- **자동 백업·보관 정책**: `BACKUP_INTERVAL_HOURS=24`(0=끔)이면 봇이 자동으로 백업하고, 기본적으로 최근 7개(`BACKUP_KEEP`)와 30일(`BACKUP_MAX_AGE_DAYS`)을 넘긴 백업을 정리합니다. 성공·실패는 로그와 `BACKUP_NOTIFY_CHANNEL_ID`(비우면 `UPDATE_CHANNEL_ID`) 채널로 알립니다. 수동 생성은 `--keep N`·`--max-age-days D`를 지원하고 `node tools/backup.mjs prune --keep N --max-age-days D [--dry-run]`으로 미리 보거나 정리할 수 있습니다.
+- **암호화(선택)**: `BACKUP_PASSWORD`를 설정하거나 `create --encrypt`를 쓰면 AES-256-GCM(비밀번호는 scrypt로 키 유도)으로 암호화해 `.tar.gz.enc`로 저장합니다. `verify`·`restore`는 `BACKUP_PASSWORD`/`--password-env` 또는 터미널 입력으로 비밀번호를 받고, 틀리면 복원하지 않습니다. 비밀번호는 화면에 찍지 않습니다.
+- **제외 규칙·크기 제한**: 작업 폴더의 `.backupignore`(한 줄에 패턴 하나, `#` 주석, `!` 다시 포함, `*`·`**`·`?`, 끝 `/`는 폴더)로 파일·폴더를 뺄 수 있습니다. `node_modules`, `.discord-attachments`, `.git`, `.venv`, `__pycache__`, 심볼릭 링크는 기본 제외입니다. `BACKUP_MAX_FILE_MB=100`(0=제한 없음)을 넘는 파일은 건너뛰고 결과에 경고를 표시합니다.
 - 백업 파일에는 `.env`(디스코드 토큰·TOTP 비밀값)가 들어 있으므로 남에게 보내거나 공개 저장소에 올리지 마세요. POSIX 환경에서는 파일을 `600` 권한으로 만듭니다. `--no-env`를 붙이면 `.env`를 빼고 데이터만 백업합니다.
-- `node_modules`, `.discord-attachments`, 심볼릭 링크는 백업에서 건너뜁니다. 작업 폴더 안의 파일은 모두 들어가므로 용량이 큰 폴더는 `WORKING_DIR`을 따로 두세요.
 
 ### Linux에서 다시 실행하기
 
@@ -526,14 +528,14 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (598개: 통과 567, 건너뜀 31, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (601개: 통과 570, 건너뜀 31, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
 ```
 
 - `test/local-agent.test.js`에 로컬 에이전트·웹 도구 시험 20개가 들어 있습니다 (설정 도우미, 도구 권한·차단 경로·읽기 전용 역할·Bash 규칙, 파일 도구 실행, 대화 루프·승인·중단·오류 처리, `WebSearch`·`WebFetch` 파서와 안전 검사).
-- `test/backup.test.js`는 백업 만들기·검사·복원(`learning.json`·`state/knowledge` 포함), `--force` 이전 파일 보관, 경로 이탈 거부, `manage.bat` 연결을 확인하고, `test/local-setup.test.js`는 `AGENT_BACKEND=local`일 때 설치 도우미가 Claude Code 설치·로그인을 건너뛰는지 확인합니다. Linux·macOS에서만 도는 시험은 Windows에서 건너뜁니다.
+- `test/backup.test.js`는 백업 만들기·검사·복원(`learning.json`·`state/knowledge` 포함), `--force` 이전 파일 보관, 경로 이탈 거부, 자동 백업 실행기(주기·재시도·성공/실패 알림), 보관 정책(`--keep`·`--max-age-days`·`prune`), AES-256-GCM 암호화(잘못된 비밀번호 거부), `.backupignore`·파일 크기 제한, `manage.bat` 연결을 확인하고, `test/local-setup.test.js`는 `AGENT_BACKEND=local`일 때 설치 도우미가 Claude Code 설치·로그인을 건너뛰는지 확인합니다. Linux·macOS에서만 도는 시험은 Windows에서 건너뜁니다.
 - `test/server-admin.test.js`는 서버 관리 명령(권한·사유·감사 로그·슬래시 변환)과 게스트 기본 대화(도구 없음·대화 분리·소유자 명령 차단·하루 한도·공개 지식 범위)를 가짜 길드와 가짜 로컬 모델 서버로 확인합니다.
 - `test/learning.test.js`는 학습 금지어·차단 도메인 후보/적용, FAQ·대화 취향, 지식 자료(노트·폴더 동기화·URL), BM25·한국어 변형·문자 n-gram·관련도 임계값·출처 다양성·FAQ 통합 검색, 피드백 점수와 번호 정정·FAQ 수정, 복습 후보, 파인튜닝용 JSONL 내보내기와 비밀값 거부·가리기를 확인합니다.
 - `test/web-learning.test.js`는 실시간 웹 검색·페이지 읽기 결과 저장·갱신, 실패 시 검색 요약 대체, 읽은 페이지 유지와 스니펫 지식 정리(7일·60개 한도), 자동 주제 잡음 필터와 기존 잡음 정리, 자동 웹 학습 판단·쿨다운·동시 실행 방지, `!학습 웹` 옵션과 명령 처리, 관심 주제 추가·한도·활동 기록, 배경 학습기의 우선순위·질문 해결·재시도·동시 실행 방지, 심화 질문 대기열·새 페이지 제목 확장·지식 1000개 한도, 한국어 주제 번역·외국 자료 함께 검색·전 세계 검색 옵션을 가짜 검색·페이지로 확인합니다.

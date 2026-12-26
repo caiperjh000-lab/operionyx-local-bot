@@ -161,6 +161,6 @@ LOCAL_MEMORY_DIR=
 | 예약 | `SCHEDULE_NEW_SESSION`, `SCHEDULE_MODEL`, `SCHEDULE_OVERLAP` | 예약 작업의 세션, 모델, 겹칠 때의 처리 |
 | 컨텍스트 | `COMPACT_AFTER_RUNS`, `COMPACT_AFTER_TOKENS`, `CONTEXT_WARN_PCT`, `CONTEXT_WINDOW` | 자동 요약 기준, 경고 기준, 컨텍스트 크기를 알 수 없을 때 쓸 값 |
 | 첨부 | `ATTACH_MAX_MB`, `ATTACH_MAX_FILES`, `ATTACH_KEEP_HOURS` | 이미지 첨부의 크기, 개수, 보관 시간 |
-| 백업 | `BACKUP_DIR` | `manage.sh backup`·`manage.bat backup`이 백업 파일을 만들 폴더 (비우면 봇 폴더의 `backups`) |
+| 백업 | `BACKUP_DIR`, `BACKUP_INTERVAL_HOURS`, `BACKUP_KEEP`, `BACKUP_MAX_AGE_DAYS`, `BACKUP_MAX_FILE_MB`, `BACKUP_PASSWORD`, `BACKUP_NOTIFY_CHANNEL_ID` | 백업 파일 폴더(기본 `backups`), 자동 백업 간격(기본 24시간, 0=끔), 보관 개수(기본 7)·기간(기본 30일), 파일 크기 제한(기본 100MB), AES-256-GCM 암호화 비밀번호, 자동 백업 성공·실패 알림 채널(비우면 `UPDATE_CHANNEL_ID`) |
 | 기타 | `BESZEL_URL` | `!시스템`에 함께 보여줄 Beszel 대시보드 주소 |
 | Claude 로그인 | `CLAUDE_CODE_OAUTH_TOKEN` | 화면이 없는 서버에서 브라우저 로그인 대신 쓰는 구독 토큰 ([설치 안내](install.md#화면이-없는-서버에서-로그인하기)) |

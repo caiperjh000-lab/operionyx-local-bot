@@ -13,7 +13,7 @@
 #   ./manage.sh log         최근 로그를 보여줍니다
 #   ./manage.sh test        기능 시험 (설정 점검, 가짜 Claude 흐름 시험, 실제 Claude 시험)
 #   ./manage.sh backup      백업 만들기 (설정(.env)·상태·기억·작업 폴더 → backups/ 또는 BACKUP_DIR)
-#   ./manage.sh backup verify <파일> | list   백업 검사 · 백업 목록 (tools/backup.mjs)
+#   ./manage.sh backup verify <파일> | list | prune   백업 검사 · 목록 · 보관 정리 (tools/backup.mjs)
 #   ./manage.sh restore <파일> [--force] [--start]   백업에서 복원 (봇을 끄고 복원, 켜져 있었다면 다시 켬)
 #   ./manage.sh foreground  지금 터미널에서 켭니다 (Ctrl+C로 끔)
 #   run                     자동 시작(systemd)이 쓰는 내부 명령입니다. 직접 쓸 일은 없습니다
@@ -450,7 +450,7 @@ backup_main() {
     return $?
   fi
   case "$1" in
-  create | verify | list) backup_tool "$@" ;;
+  create | verify | list | prune) backup_tool "$@" ;;
   -h | --help | help) backup_tool --help ;;
   *) backup_tool create "$@" ;;
   esac

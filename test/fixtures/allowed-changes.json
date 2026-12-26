@@ -7,27 +7,6 @@
     "실제로 달라지지 않은 항목이 남아 있으면 실패한다. 변경이 main에 합쳐진 뒤의 다음 변경에서는 지난 항목을 비운다."
   ],
   "cases": [],
-  "lines": [
-    {
-      "file": "test/server-admin.test.js",
-      "line": "  // 소유자 대화에는 FAQ·대화 취향이 들어가고, 모르겠다고 답한 질문은 복습 후보로 모인다",
-      "reason": "FAQ를 질문 관련 검색 결과로만 프롬프트에 넣도록 바꿔 시험 기대값 갱신"
-    },
-    {
-      "file": "test/server-admin.test.js",
-      "line": "  assert.match(requests[0].body.messages[0].content, /욕설 금지, 서로 존중하기/, \"오너 프롬프트에 FAQ\");",
-      "reason": "FAQ를 질문 관련 검색 결과로만 프롬프트에 넣도록 바꿔 시험 기대값 갱신"
-    },
-    {
-      "file": "test/server-admin.test.js",
-      "line": "  // 두 번째 대화는 같은 사용자·채널의 앞 대화를 이어받고, 공개 지식·FAQ를 참고 자료로 받는다",
-      "reason": "FAQ를 질문 관련 검색 결과로만 프롬프트에 넣도록 바꿔 시험 기대값 갱신"
-    },
-    {
-      "file": "test/server-admin.test.js",
-      "line": "  assert.match(msgs[0].content, /욕설 금지, 서로 존중하기/, \"공개 FAQ\");",
-      "reason": "FAQ를 질문 관련 검색 결과로만 프롬프트에 넣도록 바꿔 시험 기대값 갱신"
-    }
-  ],
+  "lines": [],
   "tools": []
 }
