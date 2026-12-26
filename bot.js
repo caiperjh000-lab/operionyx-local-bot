@@ -806,6 +806,10 @@ const BACKGROUND_WEB_LEARN_BATCH = int("AUTO_WEB_LEARN_BATCH", 2, { min: 1, max:
 if (BACKGROUND_WEB_LEARN_MIN > 0 && BACKGROUND_WEB_LEARN_MIN < 5) fail("AUTO_WEB_LEARN_INTERVAL_MIN은 0(배경 학습 끔) 또는 5 이상이어야 합니다.");
 const learning = loadLearning(LEARNING_FILE);
 const saveLearningState = () => saveLearning(LEARNING_FILE, learning);
+// 예전 버전에서 만든 관심 주제에도 심화 질문 대기열을 채워, 다음 배경 주기부터 바로 데이터가 쌓이게 한다.
+for (const t of learning.topics) {
+  if ((!Array.isArray(t.queue) || t.queue.length === 0) && (!Array.isArray(t.searched) || t.searched.length === 0)) enqueueTopicExpansion(t);
+}
 const learningRedact = (s) => redactText(String(s));
 // 한국어 검색어를 짧은 영어 검색어로 바꿔 외국 자료도 함께 찾는다 (로컬 모델이 있을 때만, 결과는 캐시).
 const searchTranslateCache = new Map();
