@@ -824,6 +824,13 @@
         "test/updates-detail.test.js › 업데이트 상세 읽기: 커밋 본문·바뀐 파일·줄 수를 파싱하고 실패한 커밋은 오류로 적는다",
         "test/updates-detail.test.js › 업데이트 상세 카드: 커밋 설명·변경 통계·바뀐 파일을 보여 주고 길면 나눠 보낸다"
       ]
+    },
+    {
+      "task": "ignored-channel",
+      "tests": [
+        "test/server-admin.test.js › 무시 채널: 소유자·게스트·멘션 명령도 처리하지 않고 모델도 부르지 않는다",
+        "test/discord-glue.test.js › 무시 채널: 메시지나 명령을 보내도 봇이 입력 표시·응답·모델 호출을 하지 않는다"
+      ]
     }
   ],
   "reasons": {

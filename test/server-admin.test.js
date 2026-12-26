@@ -76,6 +76,7 @@ Object.assign(process.env, {
   GUEST_CHAT: "true",
   GUEST_CHANNEL_IDS: "",
   GUEST_DAILY_LIMIT: "10",
+  IGNORED_CHANNEL_IDS: "memo-ch",
   AUTO_WEB_LEARN: "false", // 시험에서 실제 인터넷 검색을 하지 않도록 (자동 웹 학습은 web-learning.test.js에서 시험)
   TOTP_SECRET: "",
   REMOTE: "false",
@@ -806,5 +807,44 @@ test("게스트 기본 대화: 도구 없이 로컬 모델과 대화하고, 기�
   }
   requests.length = 0;
   assert.match(await send("열하나", "u3", "gch"), /오늘 대화 한도\(10회\)/);
+  assert.equal(requests.length, 0);
+});
+
+test("무시 채널: 소유자·게스트·멘션 명령도 처리하지 않고 모델도 부르지 않는다", async () => {
+  const sent = [];
+  for (const authorId of ["1", "u2"]) {
+    await bot.handleMessage({
+      text: "!도움말",
+      channelId: "memo-ch",
+      authorId,
+      attachments: [],
+      reply: async (t) => void sent.push(String(t)),
+      send: async (t) => void sent.push(String(t)),
+      typing: () => () => {},
+    });
+    await bot.handleMessage({
+      text: "안녕",
+      channelId: "memo-ch",
+      authorId,
+      attachments: [],
+      reply: async (t) => void sent.push(String(t)),
+      send: async (t) => void sent.push(String(t)),
+      typing: () => () => {},
+    });
+  }
+  assert.deepEqual(sent, [], "무시 채널에서는 어떤 응답도 하지 않는다");
+  assert.equal(requests.length, 0, "로컬 모델을 호출하지 않는다");
+  // 무시 채널의 스레드(부모 채널이 무시 채널)도 마찬가지다
+  await bot.handleMessage({
+    text: "안녕",
+    channelId: "memo-thread",
+    authorId: "1",
+    channel: { parentId: "memo-ch" },
+    attachments: [],
+    reply: async (t) => void sent.push(String(t)),
+    send: async (t) => void sent.push(String(t)),
+    typing: () => () => {},
+  });
+  assert.deepEqual(sent, []);
   assert.equal(requests.length, 0);
 });

@@ -194,6 +194,8 @@ const SERVER_ADMIN_IDS = SERVER_ADMIN_USER_SET.size
   ? new Set([...SERVER_ADMIN_USER_SET].filter((id) => ALLOWED_USER_IDS.has(id)))
   : ALLOWED_USER_IDS;
 const ALLOWED_CHANNEL_IDS = ids("ALLOWED_CHANNEL_IDS");
+// 봇이 메시지·슬래시 명령·자동 모더레이션을 전혀 처리하지 않는 채널(메모 채널 등). 스레드도 부모 채널을 따라 무시한다.
+const IGNORED_CHANNEL_IDS = ids("IGNORED_CHANNEL_IDS");
 // 다른 사용자(ALLOWED_USER_IDS에 없는 사람)도 도구 없는 기본 대화만 할 수 있게 한다 (AGENT_BACKEND=local 전용)
 export const GUEST_CHAT = bool("GUEST_CHAT", false);
 export const GUEST_CHANNEL_IDS = ids("GUEST_CHANNEL_IDS");
@@ -4910,6 +4912,7 @@ export async function handleGuestMessage(msg, text, attachments = []) {
  */
 export async function handleMessage(msg) {
   const cid = msg.channelId;
+  if (IGNORED_CHANNEL_IDS.has(String(cid ?? "")) || IGNORED_CHANNEL_IDS.has(String(msg.channel?.parentId ?? ""))) return;
   const epoch = lockEpoch; // 이 요청을 받은 뒤에 !잠금이 있었는지 알아보려고 적어 둔다
   let text = normalizeCommand(msg.text); // 한국어 명령(!검토 등)을 영어 명령으로
   const attachments = msg.attachments || [];
@@ -5975,6 +5978,8 @@ async function start() {
       if (closing) return; // 끄는 중에는 새 요청을 받지 않는다
       // 봇과 웹훅이 올린 글은 명령으로 받지 않는다 (역할 이름으로 올린 글 포함)
       if (message.author.bot || message.webhookId) return;
+      // 메모 채널처럼 무시하도록 지정한 채널(과 그 스레드)에서는 자동 모더레이션·대화·명령을 모두 하지 않는다.
+      if (IGNORED_CHANNEL_IDS.has(String(message.channelId ?? "")) || IGNORED_CHANNEL_IDS.has(String(message.channel?.parentId ?? ""))) return;
 
       // 자동 모더레이션: 서버 채널의 모든 일반 메시지를 살펴보고, 걸리면 지우고(설정 시) 타임아웃한다.
       if (AUTOMOD && message.guild) {
@@ -6144,6 +6149,9 @@ async function start() {
     }
     if (!it.isChatInputCommand()) return;
     try {
+      if (IGNORED_CHANNEL_IDS.has(String(it.channelId ?? "")) || IGNORED_CHANNEL_IDS.has(String(it.channel?.parentId ?? ""))) {
+        return await it.reply({ content: "이 채널에서는 봇을 사용할 수 없어요.", flags: MessageFlags.Ephemeral }).catch(() => {});
+      }
       if (closing) return await it.reply({ content: "봇을 끄는 중이에요. 다시 켜진 뒤에 보내 주세요.", flags: MessageFlags.Ephemeral });
       if (!ALLOWED_USER_IDS.has(it.user.id)) {
         const guestSlash = GUEST_CHAT && (it.commandName === "도움말" || it.commandName === "작업");

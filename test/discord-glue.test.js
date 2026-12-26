@@ -37,6 +37,7 @@ if (!skip) {
   Object.assign(process.env, {
     DISCORD_BOT_TOKEN: "test-token",
     ALLOWED_USER_IDS: "1",
+    IGNORED_CHANNEL_IDS: "ignored",
     CLAUDE_BIN: FAKE,
     CLAUDE_CONFIG_DIR: path.join(tmp, "claude"),
     STATE_DIR: path.join(tmp, "state"),
@@ -200,4 +201,16 @@ test("실행이 오류로 끝나면 '(결과 없음)' 대신 까닭을 알려준
     assert.match(text, want);
     assert.doesNotMatch(text, /결과 없음/);
   }
+});
+
+test("무시 채널: 메시지나 명령을 보내도 봇이 입력 표시·응답·모델 호출을 하지 않는다", { skip }, async () => {
+  const ch = channel("ignored");
+  steps([{ out: [init, result("나오면 안 됨")] }]);
+  const logBefore = fs.existsSync(logFile) ? auditLog().length : 0;
+  ch.say("일해줘");
+  ch.say("!초기화");
+  await sleep(400);
+  assert.equal(ch.log.length, 0, "입력 표시도 응답도 없음");
+  assert.equal(calls().length, 0, "모델을 부르지 않음");
+  assert.equal(fs.existsSync(logFile) ? auditLog().length : 0, logBefore, "요청 처리 기록도 남지 않음");
 });

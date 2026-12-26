@@ -241,6 +241,7 @@ export const ITEMS = [
   ["백업", "BACKUP_NOTIFY_CHANNEL_ID", "자동 백업 성공·실패 알림 채널 ID (비우면 UPDATE_CHANNEL_ID)"],
   ["기본", "WORKING_DIR", "Claude가 작업할 폴더. 봇 폴더와 달라야 하고, 홈 폴더 전체는 안 됨"],
   ["기본", "ALLOWED_CHANNEL_IDS", "멘션 없이 써도 되는 채널 ID. 비우면 DM과 멘션만 받음"],
+  ["기본", "IGNORED_CHANNEL_IDS", "봇이 메시지·슬래시 명령·자동 모더레이션에 반응하지 않을 채널 ID (쉼표로 구분, 메모 채널 등)"],
   ["기본", "MODEL", "쓸 모델 (opus, sonnet, haiku 등). 비우면 Claude Code 기본값"],
   ["알림", "PROGRESS", "작업 중에 무엇을 하는지 상태 메시지로 보여줌"],
   ["알림", "PROGRESS_REPORT_SEC", "작업이 길어지면 이 시간(초)마다 작업 진행 상황을 새 메시지로 알림. 0이면 끔"],

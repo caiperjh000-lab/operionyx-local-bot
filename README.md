@@ -200,6 +200,8 @@ curl -fsSL https://raw.githubusercontent.com/caiperjh000-lab/claude-discord-bot/
 
 봇에게 **DM**을 보내거나, 서버 채널에서 **봇을 멘션**하면 됩니다. 같은 채널에서는 대화가 이어집니다.
 
+- **봇이 반응하지 않는 채널**: `.env`의 `IGNORED_CHANNEL_IDS`에 채널 ID를 적으면 그 채널과 스레드에서는 멘션·`!` 명령·슬래시 명령·자동 모더레이션까지 모두 무시합니다. 운용 서버의 메모 채널은 `01 — WORKSPACE`의 **`🗒️・메모`**이며 `IGNORED_CHANNEL_IDS`로 지정되어 있습니다.
+
 ```
 temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 !검토 이 프로젝트 구조를 분석해줘
@@ -414,6 +416,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | "테스트 돌려줘"가 되게 하기 | `ALLOWED_TOOLS`에 `Bash(...)` 범위 추가 ([명령 실행 허용하기](docs/security.md#명령-실행-허용하기)) |
 | 모든 작업에 검토 붙이기 | `REVIEW_MODE=always` |
 | 멘션 없이 답할 채널 정하기 | `ALLOWED_CHANNEL_IDS` |
+| 봇이 반응하지 않는 채널 정하기 | `IGNORED_CHANNEL_IDS` (메모 채널 등 — 메시지·슬래시 명령·자동 모더레이션 모두 무시) |
 | 역할별 이름 표시 | `PERSONAS=on` (서버에서 봇 역할에 **웹후크 관리** 권한 필요) |
 | 다른 사용자와 기본 대화 | `GUEST_CHAT=true`, `GUEST_CHANNEL_IDS`, `GUEST_DAILY_LIMIT` (`AGENT_BACKEND=local` 전용) |
 | 학습할 지식 폴더 정하기 | `KNOWLEDGE_DIR` (비우면 `STATE_DIR/knowledge`, 글·코드 파일을 읽음) |
@@ -531,7 +534,7 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (612개: 통과 581, 건너뜀 31, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (614개: 통과 583, 건너뜀 31, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
@@ -540,7 +543,7 @@ node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재�
 - `test/local-agent.test.js`에 로컬 에이전트·웹 도구 시험 20개가 들어 있습니다 (설정 도우미, 도구 권한·차단 경로·읽기 전용 역할·Bash 규칙, 파일 도구 실행, 대화 루프·승인·중단·오류 처리, `WebSearch`·`WebFetch` 파서와 안전 검사).
 - `test/backup.test.js`는 백업 만들기·검사·복원(`learning.json`·`state/knowledge` 포함), `--force` 이전 파일 보관, 경로 이탈 거부, 자동 백업 실행기(주기·재시도·성공/실패 알림), 보관 정책(`--keep`·`--max-age-days`·`prune`), AES-256-GCM 암호화(잘못된 비밀번호 거부), `.backupignore`·파일 크기 제한, `manage.bat` 연결을 확인하고, `test/local-setup.test.js`는 `AGENT_BACKEND=local`일 때 설치 도우미가 Claude Code 설치·로그인을 건너뛰는지 확인합니다. Linux·macOS에서만 도는 시험은 Windows에서 건너뜁니다.
 - `test/review-upgrade.test.js`는 로컬 역할별 모델(`LOCAL_REVIEW_MODEL`·`LOCAL_ARBITER_MODEL`), 구조화 JSON 판정과 형식 오류 재요청, `review.json` 검토 이력·역할별 비용 기록을 가짜 로컬 모델 서버로 확인합니다.
-- `test/server-admin.test.js`는 서버 관리 명령(권한·사유·감사 로그·슬래시 변환)과 게스트 기본 대화(도구 없음·대화 분리·소유자 명령 차단·하루 한도·공개 지식 범위)를 가짜 길드와 가짜 로컬 모델 서버로 확인합니다.
+- `test/server-admin.test.js`는 서버 관리 명령(권한·사유·감사 로그·슬래시 변환), 게스트 기본 대화(도구 없음·대화 분리·소유자 명령 차단·하루 한도·공개 지식 범위), `IGNORED_CHANNEL_IDS` 무시 채널(소유자·게스트·멘션·스레드 모두 무응답·모델 미호출)을 가짜 길드와 가짜 로컬 모델 서버로 확인합니다.
 - `test/learning.test.js`는 학습 금지어·차단 도메인 후보/적용, FAQ·대화 취향, 지식 자료(노트·폴더 동기화·URL), BM25·한국어 변형·문자 n-gram·관련도 임계값·출처 다양성·FAQ 통합 검색, 피드백 점수와 번호 정정·FAQ 수정, 학습 보고 카드(새 지식·FAQ·활동·관심 주제), 복습 후보, 파인튜닝용 JSONL 내보내기와 비밀값 거부·가리기를 확인합니다.
 - `test/web-learning.test.js`는 실시간 웹 검색·페이지 읽기 결과 저장·갱신, 실패 시 검색 요약 대체, 읽은 페이지 유지와 스니펫 지식 정리(7일·60개 한도), 질문과 무관한 검색 결과 제외, 자동 주제 잡음 필터와 기존 잡음 정리, 자동 웹 학습 판단·쿨다운·동시 실행 방지, `!학습 웹` 옵션과 명령 처리, 관심 주제 추가·한도·활동 기록, 배경 학습기의 우선순위·질문 해결·재시도·동시 실행 방지, 심화 질문 대기열·새 페이지 제목 확장·지식 1000개 한도, 한국어 주제 번역·외국 자료 함께 검색·전 세계 검색 옵션을 가짜 검색·페이지로 확인합니다.
 - `test/no-hanja.test.js`는 한자(중국어·일본어 한자 포함) 제거, 로컬 모델 답변·대화 기록의 한자 제거, 한자가 섞인 검색 결과 제외와 학습 보고 카드 한자 제거를 확인합니다.

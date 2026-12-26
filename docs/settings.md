@@ -119,6 +119,7 @@ LOCAL_MEMORY_DIR=
 | 실시간 검색·웹 페이지 읽기 | `ALLOWED_TOOLS`에 `WebSearch,WebFetch` 추가 (API 키 불필요) | [실시간 웹 검색·웹 페이지 읽기](security.md#실시간-웹-검색웹-페이지-읽기-websearchwebfetch) |
 | 모든 작업에 검토 붙이기 | `REVIEW_MODE=always` | [검토 안내](review.md) |
 | 멘션 없이 답할 채널 정하기 | `ALLOWED_CHANNEL_IDS=채널 ID` | [사용법](usage.md#일-시키기) |
+| 봇이 반응하지 않는 채널 정하기 | `IGNORED_CHANNEL_IDS=채널 ID` (메모 채널 등 — 메시지·슬래시·자동 모더레이션 모두 무시) | [사용법](usage.md#일-시키기) |
 | 다른 사용자와 기본 대화 열기 | `GUEST_CHAT=true`, `GUEST_CHANNEL_IDS`, `GUEST_DAILY_LIMIT` | [다른 사용자와 기본 대화](usage.md#다른-사용자와-기본-대화-게스트) |
 | 지식 폴더 바꾸기 | `KNOWLEDGE_DIR=폴더 경로` (비우면 `STATE_DIR/knowledge`) | [학습](usage.md#학습-소유자-전용) |
 | 실시간 웹 검색·학습 끄기 | `AUTO_WEB_LEARN=false` (기본 `true`) | [실시간 웹 검색 학습](usage.md#실시간-웹-검색-학습) |
@@ -142,7 +143,7 @@ LOCAL_MEMORY_DIR=
 |---|---|---|
 | 필수 | `DISCORD_BOT_TOKEN`, `ALLOWED_USER_IDS` | 봇 토큰, 봇을 쓸 수 있는 사용자 |
 | 서버 관리 | `SERVER_ADMIN_USER_IDS` | 서버 관리 명령을 쓸 수 있는 사용자 (비우면 `ALLOWED_USER_IDS`, 그 안에서만 고름) |
-| 기본 | `ALLOWED_CHANNEL_IDS`, `GUEST_CHAT`, `GUEST_CHANNEL_IDS`, `GUEST_DAILY_LIMIT`, `WORKING_DIR`, `TIMEZONE`, `STATE_DIR`, `AGENT_BACKEND`, `CLAUDE_BIN` | 멘션 없이 쓸 채널, 다른 사용자 기본 대화(도구 없음, 로컬 백엔드 전용)와 채널·하루 한도, 작업 폴더, 시간대, 상태 파일 위치, 에이전트 백엔드, Claude Code 실행 파일 |
+| 기본 | `ALLOWED_CHANNEL_IDS`, `IGNORED_CHANNEL_IDS`, `GUEST_CHAT`, `GUEST_CHANNEL_IDS`, `GUEST_DAILY_LIMIT`, `WORKING_DIR`, `TIMEZONE`, `STATE_DIR`, `AGENT_BACKEND`, `CLAUDE_BIN` | 멘션 없이 쓸 채널, 봇이 반응하지 않을 채널(메모 채널 등), 다른 사용자 기본 대화(도구 없음, 로컬 백엔드 전용)와 채널·하루 한도, 작업 폴더, 시간대, 상태 파일 위치, 에이전트 백엔드, Claude Code 실행 파일 |
 | 자동 관리 | `AUTOMOD`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCK_LINKS`, `AUTOMOD_ALLOWED_LINKS`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_SPAM_COUNT`, `AUTOMOD_SPAM_WINDOW_SEC`, `AUTOMOD_TIMEOUT_MIN`, `AUTOMOD_WORD_STRIKES`, `AUTOMOD_WORD_WINDOW_MIN`, `AUTOMOD_LOG_CHANNEL_ID`, `AUTOMOD_NOTICE`, `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` | 자동 모더레이션(기본 켜짐, 금지어 349개·차단 도메인 174개 기본 포함, 금지어 누적→삭제/타임아웃, 초대 링크·차단 도메인·IP 링크·링크·도배 → 삭제/타임아웃, 소유자도 예외 아님·관리자는 예외)과 자동 환영·자동 역할·퇴장 기록. 환영·역할을 쓰려면 Server Members Intent 필요 |
 | 로컬 모델 | `LOCAL_BASE_URL`, `LOCAL_MODEL`, `LOCAL_REVIEW_MODEL`, `LOCAL_ARBITER_MODEL`, `LOCAL_API_KEY`, `LOCAL_CONTEXT_WINDOW`, `LOCAL_MEMORY_DIR`, `REVIEW_STRUCTURED` | `AGENT_BACKEND=local`일 때 쓸 서버 주소·역할별 모델(오너/리뷰어/중재자)·키·컨텍스트 크기·기억 폴더, 판정 JSON 스키마 사용 여부(로컬 기본 켜짐) |
 | 학습 | `KNOWLEDGE_DIR`, `AUTO_WEB_LEARN`, `AUTO_WEB_LEARN_INTERVAL_MIN`, `AUTO_WEB_LEARN_BATCH`, `LEARNING_CHANNEL_ID`, `LEARNING_REPORT_INTERVAL_HOURS`, `LEARNING_REPORT_MAX_ITEMS` | 지식으로 읽을 글·코드 파일 폴더(비우면 `STATE_DIR/knowledge`), 소유자 질문의 실시간 웹 검색·학습(기본 `true`), 말을 걸지 않아도 도는 배경 학습 간격(기본 0=끔, 켜면 5~1440분)과 한 번에 처리할 개수(기본 2), 학습 보고 채널·간격(기본 3시간)·요약/상세 카드 최대 지식 수(기본 6개, 항목 내용 최대 800자). 학습 상태는 `STATE_DIR/learning.json`, 보고 상태는 `STATE_DIR/learning-report.json`, 명령은 소유자 전용 |
