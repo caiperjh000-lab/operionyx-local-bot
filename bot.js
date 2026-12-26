@@ -136,6 +136,9 @@ const ids = (name) => new Set(str(name).split(",").map((x) => x.trim()).filter(B
 // 에이전트 백엔드: claude(Claude Code CLI, 기존 기본값) | local(OpenAI 호환 로컬 서버: Basalt + Qwen4 등)
 export const AGENT_BACKEND = choice("AGENT_BACKEND", "claude", ["claude", "local"]);
 const LOCAL_MODEL = str("LOCAL_MODEL", "qwen4") || "qwen4";
+// 로컬 백엔드에서 역할별로 다른 모델을 쓸 수 있게 한다 (비우면 오너와 같은 LOCAL_MODEL).
+const LOCAL_REVIEW_MODEL = str("LOCAL_REVIEW_MODEL") || LOCAL_MODEL;
+const LOCAL_ARBITER_MODEL = str("LOCAL_ARBITER_MODEL") || LOCAL_MODEL;
 const LOCAL_API_KEY = str("LOCAL_API_KEY");
 const LOCAL_CONTEXT_WINDOW = int("LOCAL_CONTEXT_WINDOW", 262144, { min: 1 });
 const LOCAL_BASE_URL = (() => {
@@ -271,12 +274,24 @@ try {
 const ARBITER_MODEL = str("ARBITER_MODEL"); // 비우면 Claude Code 기본값
 const ARBITER_TOOLS = str("ARBITER_TOOLS", "Read,Glob,Grep");
 const ARBITER_MAX_TURNS = int("ARBITER_MAX_TURNS", 15, { min: 1 });
+// 로컬 모드에서 리뷰어·중재자 판정을 JSON 스키마로 받는다 (형식이 틀리면 한 번 다시 요청).
+const REVIEW_STRUCTURED = bool("REVIEW_STRUCTURED", AGENT_BACKEND === "local");
 // FIX 판정 뒤 오너의 최종 수정이 판정대로 됐는지 확인 (읽기 전용)
 const VERIFY_FINAL_FIX = bool("VERIFY_FINAL_FIX", true);
 // 확인 결과 빠진 항목이 있으면 오너가 다시 고친다. 이 값은 그 안전 상한(최종 수정 최대 횟수)이다.
 const FINAL_FIX_ROUNDS = int("FINAL_FIX_ROUNDS", 3);
 // 오너에게 전할 메모(중재 결과)를 이 시간이 지나면 버림 (0 = 버리지 않음)
 const NOTE_TTL_HOURS = int("NOTE_TTL_HOURS", 24);
+
+/** 로컬 백엔드에서 역할별 모델을 고른다. 리뷰어·중재자·최종 수정 확인은 각자 설정을 쓰고, 나머지는 오너 모델을 쓴다. */
+export function localModelForRole(role, requested = "", cfg = {}) {
+  const owner = cfg.owner ?? LOCAL_MODEL;
+  const review = cfg.review ?? LOCAL_REVIEW_MODEL;
+  const arbiter = cfg.arbiter ?? LOCAL_ARBITER_MODEL;
+  if (role === "review") return resolveLocalModel("", review);
+  if (role === "arbiter" || role === "verify") return resolveLocalModel("", arbiter);
+  return resolveLocalModel(requested, owner);
+}
 
 // 역할별 권한: 오너만 쓰기 가능. 리뷰어·중재자에게는 아래 도구를 명시적으로 금지.
 const WRITE_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
@@ -503,6 +518,7 @@ const SESSIONS_FILE = path.join(STATE_DIR, "sessions.json");
 const SCHEDULES_FILE = path.join(STATE_DIR, "schedules.json");
 const HOSTS_FILE = path.join(STATE_DIR, "hosts.json");
 const USAGE_FILE = path.join(STATE_DIR, "usage.json");
+const REVIEW_FILE = path.join(STATE_DIR, "review.json");
 const LOG_FILE = path.join(STATE_DIR, "audit.log");
 // ── 실시간 날씨 (Open-Meteo, 지정한 채널에 몇 시간마다 자동 전송) ──
 const WEATHER_CHANNEL_ID = str("WEATHER_CHANNEL_ID");
@@ -745,7 +761,7 @@ const ENV_FILE = path.join(CONFIG_DIR, ".env");
 {
   const fixed = tightenFiles([
     ENV_FILE,
-    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "updates.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
+    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "updates.json", "review.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
   ]);
   if (fixed.length) {
     console.warn(`[보안] 다른 사용자가 읽을 수 있던 파일의 권한을 '나만 읽기'로 좁혔습니다: ${fixed.map((f) => path.basename(f)).join(", ")}`);
@@ -1024,6 +1040,10 @@ const SELF = selfInfo();
 /** 오너의 시스템 프롬프트 끝에 붙이는 지침 (보고 방식 + 원격 기기). 기기를 등록·삭제하면 달라진다. */
 const guideText = () => REPORT_GUIDE_TEXT + (REMOTE ? remoteGuide(hosts, SELF) : "");
 export const usage = loadJson(USAGE_FILE, {}); // 날짜 → 합계
+const reviewHistory = (() => {
+  const h = loadJson(REVIEW_FILE, []);
+  return Array.isArray(h) ? h.slice(-200) : [];
+})();
 export const running = new Map(); // 채널 ID → 실행 중인 프로세스
 export const cancelled = new Set();
 // 봇을 끄는 중이면 참. 끄는 중에는 Claude를 새로 띄우지 않는다.
@@ -2293,7 +2313,7 @@ function localErrorText(res, localModel) {
  */
 async function runOnceLocal(cid, prompt, opts, ctx) {
   const { resume, sess, input, note, noteText, tools, disallowed, permissionMode, maxTurns, model, role, guide, memory } = ctx;
-  const localModel = resolveLocalModel(model, LOCAL_MODEL);
+  const localModel = localModelForRole(role, model);
   const who = { work: "owner", schedule: "owner", review: "reviewer", arbiter: "arbiter", verify: "arbiter" }[role] || null;
   const ui = who ? uis.get(cid) : null;
   const canAsk = APPROVALS && role === "work" && typeof ui?.ask === "function";
@@ -2879,10 +2899,131 @@ function lastMatch(text, re) {
 }
 // 판정은 줄의 맨 앞에 쓴 것만 본다 (굵은 글씨 같은 꾸밈과 뒤의 덧붙인 말은 허용, 인용 표시 '>'가 붙은 줄은 제외). 문장 속에 인용한 문구를 판정으로 알아들으면 안 끝난 일을 '완료'로 알린다.
 const ruleLine = (key, words) => new RegExp(`^[ \\t*_#\`-]*${key}:[ \\t*_\`]*(${words})[*_\`.,]*(?=[ \\t(]|\\r?$)(?![ \\t]*(?:또는|or\\b|[|/]))`, "gm");
-export const verdict = (text) => lastMatch(text, ruleLine("VERDICT", "APPROVED|CHANGES_REQUESTED"));
-export const rulingOf = (text) => lastMatch(text, ruleLine("RULING", "ACCEPT|FIX|ESCALATE"));
-export const checkOf = (text) => lastMatch(text, ruleLine("CHECK", "NOT_DONE|DONE"));
-export const progressOf = (text) => lastMatch(text, ruleLine("PROGRESS", "YES|NO"));
+function* jsonObjectSubstrings(text) {
+  const raw = String(text ?? "");
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] !== "{") continue;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let j = i; j < raw.length; j++) {
+      const c = raw[j];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (c === "\\") esc = true;
+        else if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') {
+        inStr = true;
+        continue;
+      }
+      if (c === "{") depth += 1;
+      else if (c === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          yield raw.slice(i, j + 1);
+          break;
+        }
+      }
+    }
+  }
+}
+/** 글 안에서 판정 JSON 객체를 찾는다 (마지막 것). 코드 상자·설명 문장이 섞여 있어도 된다. */
+export function parseProtocolJson(text) {
+  const PROTOCOL_KEYS = ["verdict", "progress", "ruling", "check"];
+  const found = [];
+  for (const raw of jsonObjectSubstrings(text)) {
+    try {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object" && !Array.isArray(obj) && PROTOCOL_KEYS.some((k) => Object.hasOwn(obj, k))) found.push(obj);
+    } catch {
+      /* JSON이 아닌 중괄호는 무시 */
+    }
+  }
+  return found.length ? found[found.length - 1] : null;
+}
+function jsonChoice(text, key, allowed) {
+  const obj = parseProtocolJson(text);
+  if (!obj || typeof obj[key] !== "string") return null;
+  const v = obj[key].trim().toUpperCase().replace(/\s+/g, "_");
+  return allowed.includes(v) ? v : null;
+}
+export const verdict = (text) => jsonChoice(text, "verdict", ["APPROVED", "CHANGES_REQUESTED"]) || lastMatch(text, ruleLine("VERDICT", "APPROVED|CHANGES_REQUESTED"));
+export const rulingOf = (text) => jsonChoice(text, "ruling", ["ACCEPT", "FIX", "ESCALATE"]) || lastMatch(text, ruleLine("RULING", "ACCEPT|FIX|ESCALATE"));
+export const checkOf = (text) => jsonChoice(text, "check", ["NOT_DONE", "DONE"]) || lastMatch(text, ruleLine("CHECK", "NOT_DONE|DONE"));
+export const progressOf = (text) => jsonChoice(text, "progress", ["YES", "NO"]) || lastMatch(text, ruleLine("PROGRESS", "YES|NO"));
+
+// 구조화 판정(REVIEW_STRUCTURED): 로컬 모델이 정해진 JSON 하나만 답하게 하고, 사람에게는 읽기 좋은 글로 바꿔 보여 준다.
+const STRUCTURED_OUTPUT_INSTRUCTIONS = {
+  review:
+    '\n\n[출력 형식 — JSON 객체 하나만]\n반드시 아래 필드를 가진 JSON 객체 하나만 출력해라. 코드 상자나 다른 설명을 덧붙이지 마라.\n{"verdict":"APPROVED 또는 CHANGES_REQUESTED","progress":"YES 또는 NO (재검토일 때만, 아니면 null)","summary":"사람에게 보여 줄 검토 의견 전체 (한국어)","issues":[{"severity":"blocking 또는 suggestion","file":"파일명","message":"문제 설명"}]}\n',
+  arbiter:
+    '\n\n[출력 형식 — JSON 객체 하나만]\n반드시 아래 필드를 가진 JSON 객체 하나만 출력해라. 코드 상자나 다른 설명을 덧붙이지 마라.\n{"ruling":"ACCEPT 또는 FIX 또는 ESCALATE","summary":"판정 이유와 쟁점 설명 (한국어)","fix_items":["오너가 반드시 고칠 항목"]}\n',
+  verify:
+    '\n\n[출력 형식 — JSON 객체 하나만]\n반드시 아래 필드를 가진 JSON 객체 하나만 출력해라. 코드 상자나 다른 설명을 덧붙이지 마라.\n{"check":"DONE 또는 NOT_DONE","summary":"항목별 확인 결과 (한국어)","items":[{"item":"확인 항목","status":"DONE 또는 NOT_DONE","reason":"근거"}]}\n',
+};
+
+/**
+ * 구조화 JSON 답변을 검증하고, 사람이 읽는 글 + 기존 프로토콜 줄(VERDICT/RULING/CHECK/PROGRESS)로 바꾼다.
+ * 형식이 틀리면 { valid:false, text: 원문 }을 돌려주어 호출한 쪽이 한 번 더 물어보게 한다.
+ */
+export function normalizeStructuredOutput(text, kind, { requireProgress = false } = {}) {
+  const raw = String(text ?? "");
+  const obj = parseProtocolJson(raw);
+  if (!obj) return { valid: false, text: raw };
+  const up = (v) => (typeof v === "string" ? v.trim().toUpperCase().replace(/\s+/g, "_") : "");
+  const summary = typeof obj.summary === "string" ? obj.summary.trim() : "";
+  if (kind === "review") {
+    const v = up(obj.verdict);
+    if (!["APPROVED", "CHANGES_REQUESTED"].includes(v)) return { valid: false, text: raw };
+    const hasProgress = Object.hasOwn(obj, "progress") && obj.progress !== null && obj.progress !== undefined && obj.progress !== "";
+    const p = up(obj.progress);
+    if (requireProgress && !["YES", "NO"].includes(p)) return { valid: false, text: raw };
+    if (hasProgress && !["YES", "NO"].includes(p)) return { valid: false, text: raw };
+    const issues = Array.isArray(obj.issues) ? obj.issues : [];
+    const issueLines = issues
+      .map((it, i) => {
+        if (typeof it === "string") return it.trim() ? `${i + 1}. ${it.trim()}` : "";
+        if (!it || typeof it !== "object") return "";
+        const sev = up(it.severity);
+        const label = sev === "BLOCKING" || sev === "차단" ? "[차단] " : sev === "SUGGESTION" || sev === "권장" ? "[권장] " : "";
+        const file = typeof it.file === "string" && it.file.trim() ? `[${it.file.trim()}] ` : "";
+        const msg = typeof it.message === "string" ? it.message.trim() : "";
+        return msg ? `${i + 1}. ${label}${file}${msg}` : "";
+      })
+      .filter(Boolean);
+    const body = [summary, ...issueLines].filter(Boolean).join("\n");
+    if (!body) return { valid: false, text: raw };
+    return { valid: true, text: `${body}${["YES", "NO"].includes(p) ? `\nPROGRESS: ${p}` : ""}\nVERDICT: ${v}` };
+  }
+  if (kind === "arbiter") {
+    const r = up(obj.ruling);
+    if (!["ACCEPT", "FIX", "ESCALATE"].includes(r)) return { valid: false, text: raw };
+    const items = (Array.isArray(obj.fix_items) ? obj.fix_items : []).map((x) => (typeof x === "string" ? x.trim() : "")).filter(Boolean);
+    const body = [summary, ...items.map((x, i) => `${i + 1}. ${x}`)].filter(Boolean).join("\n");
+    if (!body) return { valid: false, text: raw };
+    return { valid: true, text: `${body}\nRULING: ${r}` };
+  }
+  if (kind === "verify") {
+    const c = up(obj.check);
+    if (!["DONE", "NOT_DONE"].includes(c)) return { valid: false, text: raw };
+    const items = (Array.isArray(obj.items) ? obj.items : [])
+      .map((it, i) => {
+        if (typeof it === "string") return it.trim() ? `${i + 1}. ${it.trim()}` : "";
+        if (!it || typeof it !== "object") return "";
+        const msg = typeof it.reason === "string" ? it.reason.trim() : "";
+        const name = typeof it.item === "string" ? it.item.trim() : "";
+        if (!msg && !name) return "";
+        return `${i + 1}. ${name || "항목"}: ${msg || (up(it.status) === "DONE" ? "반영됨" : "반영 안 됨")}`;
+      })
+      .filter(Boolean);
+    const body = [summary, ...items].filter(Boolean).join("\n");
+    if (!body) return { valid: false, text: raw };
+    return { valid: true, text: `${body}\nCHECK: ${c}` };
+  }
+  return { valid: false, text: raw };
+}
 
 // 판정을 사람이 읽는 말과 카드 색으로: [표시할 말, 색]
 const VERDICT_VIEW = { APPROVED: ["✅ 승인", "ok"], CHANGES_REQUESTED: ["✏️ 수정 요청", "warn"], UNKNOWN: ["❔ 판정 없음", "muted"] };
@@ -3083,6 +3224,47 @@ export async function runReadonly(cid, prompt, { tools, model, maxTurns, role })
   return { ...res, warn };
 }
 
+function emptyReviewCost() {
+  return { calls: 0, input: 0, output: 0, cache_read: 0, cache_write: 0, byRole: {} };
+}
+
+function addReviewCost(stats, role, rec) {
+  if (!stats || !rec) return;
+  const cost = (stats.cost ??= emptyReviewCost());
+  const r = (cost.byRole[role] ??= { calls: 0, input: 0, output: 0, cache_read: 0, cache_write: 0 });
+  cost.calls += 1;
+  r.calls += 1;
+  for (const k of ["input", "output", "cache_read", "cache_write"]) {
+    const n = Number(rec[k]) || 0;
+    cost[k] += n;
+    r[k] += n;
+  }
+}
+
+/**
+ * 리뷰어·중재자·최종 수정 확인 호출. REVIEW_STRUCTURED이면 JSON 형식을 요구하고,
+ * 형식이 틀리면 같은 역할을 한 번 더 불러 다시 받는다. 두 번 다 틀리면 structuredValid=false.
+ */
+async function runReadonlyChecked(cid, prompt, opts, kind, { requireProgress = false, stats = null, roleLabel = "" } = {}) {
+  const label = roleLabel || (opts.role === "review" ? "reviewer" : opts.role === "verify" ? "verify" : "arbiter");
+  const promptWithFormat = REVIEW_STRUCTURED ? `${prompt}${STRUCTURED_OUTPUT_INSTRUCTIONS[kind]}` : prompt;
+  const remember = (r) => {
+    if (stats && r && !r.cancelled) addReviewCost(stats, label, r.rec);
+  };
+  const res = await runReadonly(cid, promptWithFormat, opts);
+  remember(res);
+  if (res.cancelled || !res.ok || !REVIEW_STRUCTURED) return { ...res, retried: false, structuredValid: true };
+  const first = normalizeStructuredOutput(res.text, kind, { requireProgress });
+  if (first.valid) return { ...res, text: first.text, retried: false, structuredValid: true };
+  if (stats) stats.retries = (Number(stats.retries) || 0) + 1;
+  const retryPrompt = `${promptWithFormat}\n\n[형식 오류] 방금 답변에서 정해진 JSON 형식을 읽지 못했다. 설명은 summary에, 판정은 정해진 필드에 담아 JSON 객체 하나만 다시 출력해라.`;
+  const second = await runReadonly(cid, retryPrompt, opts);
+  remember(second);
+  if (second.cancelled || !second.ok) return { ...second, retried: true, structuredValid: false };
+  const norm2 = normalizeStructuredOutput(second.text, kind, { requireProgress });
+  return { ...second, text: norm2.valid ? norm2.text : second.text, retried: true, structuredValid: norm2.valid };
+}
+
 /** 오너 실행. 예약 작업처럼 세션을 잇지 않는 경우엔 원래 요청을 같이 넘긴다. */
 function ownerRun(cid, prompt, { resume, model, role = "work", task = "" }) {
   if (!resume && task) prompt = `[원래 요청]\n${clipTask(task)}\n\n` + prompt;
@@ -3097,7 +3279,7 @@ function ownerRun(cid, prompt, { resume, model, role = "work", task = "" }) {
  *   unchanged : 오너가 파일을 하나도 바꾸지 않음
  *   stop      : 확인할 수 없거나 확인을 꺼 둠 (더 진행하지 않음)
  */
-async function verifyFinalFix(cid, ruling, fix, snap, post, { textOnly, base }) {
+async function verifyFinalFix(cid, ruling, fix, snap, post, { textOnly, base, stats }) {
   if (fix.cancelled) return { state: "stop", cancelled: true };
   if (!fix.ok) {
     await post("⚠️ **최종 수정 확인** 오너의 최종 수정이 실패해서 판정이 반영되지 않았어요. 직접 확인해 주세요.");
@@ -3111,13 +3293,16 @@ async function verifyFinalFix(cid, ruling, fix, snap, post, { textOnly, base }) 
   const same = snap !== null && (await gitSnapshot(base)) === snap;
   if (same && !textOnly) return { state: "unchanged" };
 
-  const res = await runReadonly(
+  if (stats) stats.verifyCalls = (Number(stats.verifyCalls) || 0) + 1;
+  const res = await runReadonlyChecked(
     cid,
     verifyPrompt({ ruling, report: clipReport(fix.text, same), changes: same ? TEXT_ONLY_CHANGES : await gitChangesText(base), answerOnly: same }),
     { tools: ARBITER_TOOLS, model: ARBITER_MODEL, maxTurns: ARBITER_MAX_TURNS, role: "verify" },
+    "verify",
+    { stats, roleLabel: "verify" },
   );
   if (res.cancelled) return { state: "stop", cancelled: true };
-  const c = res.ok ? checkOf(res.text) : "UNKNOWN";
+  const c = res.ok && (!REVIEW_STRUCTURED || res.structuredValid !== false) ? checkOf(res.text) : "UNKNOWN";
   log.info(`최종 수정 확인: channel=${cid} check=${c}`);
   const [label, tone] = res.ok ? CHECK_VIEW[c] : ["확인 실패", "error"];
   await post(
@@ -3144,9 +3329,12 @@ async function finalFixLoop(cid, ruling, post, { resume, model, role, task, text
   for (let n = 1; ; n++) {
     const snap = await gitSnapshot(base);
     const fix = await ownerRun(cid, (textOnly ? ANSWER_NOTE : "") + prompt, { resume, model, role, task });
-    if (stats && !fix.cancelled) stats.fixes += 1;
+    if (stats && !fix.cancelled) {
+      stats.fixes += 1;
+      addReviewCost(stats, "owner", fix.rec);
+    }
     if (!fix.cancelled) await post(`🛠️ **최종 수정${n > 1 ? ` ${n}차` : ""}**\n${fix.text}${usageLine(fix.rec)}`, "owner");
-    const v = await verifyFinalFix(cid, ruling, fix, snap, post, { textOnly, base });
+    const v = await verifyFinalFix(cid, ruling, fix, snap, post, { textOnly, base, stats });
     if (v.cancelled) return "cancelled";
     if (v.state === "done") return "fixed";
     if (v.state === "stop") {
@@ -3194,7 +3382,11 @@ export async function arbitrate(cid, task, report, review, reason, post, { resum
     return "no_arbiter";
   }
 
-  const res = await runReadonly(
+  if (stats) {
+    stats.arbiterCalls = (Number(stats.arbiterCalls) || 0) + 1;
+    stats.arbiterReason = reason;
+  }
+  const res = await runReadonlyChecked(
     cid,
     arbiterPrompt({
       reason,
@@ -3204,10 +3396,13 @@ export async function arbitrate(cid, task, report, review, reason, post, { resum
       changes: textOnly ? TEXT_ONLY_CHANGES : await gitChangesText(base),
     }),
     { tools: ARBITER_TOOLS, model: ARBITER_MODEL, maxTurns: ARBITER_MAX_TURNS, role: "arbiter" },
+    "arbiter",
+    { stats, roleLabel: "arbiter" },
   );
   if (res.cancelled) return "cancelled";
   const { text, ok, rec, warn } = res;
-  const r = ok ? rulingOf(text) : "UNKNOWN";
+  const r = ok && (!REVIEW_STRUCTURED || res.structuredValid !== false) ? rulingOf(text) : "UNKNOWN";
+  if (stats) stats.arbiterRuling = r;
   const [label, tone] = ok ? RULING_VIEW[r] : ["중재 실패", "error"];
   await post(judgeCard({ title: `⚖️ 중재 · ${label}`, tone, text, rec, warn, note: `**중재를 부른 이유** ${reason}` }), "arbiter");
   log.info(`중재: channel=${cid} reason=${reason} ruling=${r}`);
@@ -3298,12 +3493,35 @@ const stateKey = (snap) => (snap === null ? null : createHash("sha1").update(sna
  */
 async function runWithReview(cid, task, post, opts) {
   const t0 = Date.now();
-  const stats = { reviews: 0, fixes: 0 };
+  const stats = {
+    reviews: 0, fixes: 0, retries: 0, arbiterCalls: 0, arbiterReason: "", arbiterRuling: "", verifyCalls: 0, cost: emptyReviewCost(),
+  };
   const code = await reviewLoop(cid, task, post, { ...opts, stats });
+  const durationMs = Date.now() - t0;
   log.info(`검토 종료: channel=${cid} 결과=${code || "검토 생략"}`);
+  // 검토 이력·비용을 review.json에 남긴다 (최근 200건). 대화 내용은 저장하지 않는다.
+  try {
+    reviewHistory.push({
+      at: new Date().toISOString(),
+      outcome: code || "skipped",
+      durationMs,
+      reviews: stats.reviews || 0,
+      fixes: stats.fixes || 0,
+      retries: stats.retries || 0,
+      arbiterCalls: stats.arbiterCalls || 0,
+      arbiterReason: stats.arbiterReason || "",
+      arbiterRuling: stats.arbiterRuling || "",
+      verifyCalls: stats.verifyCalls || 0,
+      cost: stats.cost || emptyReviewCost(),
+    });
+    if (reviewHistory.length > 200) reviewHistory.splice(0, reviewHistory.length - 200);
+    trySave(REVIEW_FILE, reviewHistory);
+  } catch (e) {
+    log.warn(`검토 이력을 저장하지 못했어요: ${e?.message || e}`);
+  }
   const hint = opts.resume ? contextHint(cid).trim() : "";
   // 안내는 결과 카드에 함께 적는다: 따로 올리면 답장 알림이 카드가 아니라 안내로 간다
-  const card = outcomeCard(code, { ...stats, ms: Date.now() - t0, hint });
+  const card = outcomeCard(code, { ...stats, ms: durationMs, hint });
   if (card || hint) await post(card || hint, undefined, { reply: true });
 }
 
@@ -3316,6 +3534,7 @@ async function reviewLoop(cid, task, post, { resume, model, role, explicit = fal
   const base = (await gitUnsafeKeys()).length ? undefined : await gitBase();
   const before = await gitSnapshot(base);
   let owner = await ownerRun(cid, task, { resume, model, role });
+  if (!owner.cancelled) addReviewCost(stats, "owner", owner.rec);
   if (owner.cancelled) return "cancelled"; // 사용자가 멈춤: 결과 카드에서 한 번만 알린다
   await post(`🛠️ **오너 작업 결과**\n${owner.text}${usageLine(owner.rec)}`, "owner");
   if (!owner.ok) return "owner_failed";
@@ -3360,15 +3579,22 @@ async function reviewLoop(cid, task, post, { resume, model, role, explicit = fal
             changes: await changesText(),
           })
         : reviewPrompt({ task: clipTask(task), report: clipReport(owner.text, textOnly), changes: await changesText() });
-    const review = await runReadonly(cid, prompt, {
-      tools: REVIEW_TOOLS,
-      model: REVIEW_MODEL,
-      maxTurns: REVIEW_MAX_TURNS,
-      role: "review",
-    });
+    const review = await runReadonlyChecked(
+      cid,
+      prompt,
+      {
+        tools: REVIEW_TOOLS,
+        model: REVIEW_MODEL,
+        maxTurns: REVIEW_MAX_TURNS,
+        role: "review",
+      },
+      "review",
+      { requireProgress: isRecheck, stats, roleLabel: "reviewer" },
+    );
     if (review.cancelled) return "cancelled";
     stats.reviews += 1;
-    const v = verdict(review.text);
+    const reviewParsed = review.ok && (!REVIEW_STRUCTURED || review.structuredValid !== false);
+    const v = reviewParsed ? verdict(review.text) : "UNKNOWN";
     const [label, tone] = review.ok ? VERDICT_VIEW[v] : ["검토 실패", "error"];
     const title = isReply ? `🔍 리뷰어 답변 ${rnd}차 (오너의 반박에 대해)` : `🔍 리뷰어 검토 ${rnd}차`;
     await post(judgeCard({ title: `${title} · ${label}`, tone, text: review.text, rec: review.rec, warn: review.warn }), "reviewer");
@@ -3376,8 +3602,9 @@ async function reviewLoop(cid, task, post, { resume, model, role, explicit = fal
     if (v === "APPROVED") return "approved";
 
     // 진전이 멈췄거나 안전 상한에 이르면 중재
+    const progress = reviewParsed ? progressOf(review.text) : "UNKNOWN";
     let reason = null;
-    if (ARBITER_WHEN.has("no_progress") && isRecheck && progressOf(review.text) === "NO") {
+    if (ARBITER_WHEN.has("no_progress") && isRecheck && progress === "NO") {
       reason = "오너가 고쳤지만 리뷰어의 앞선 지적이 하나도 해결되지 않음 (진전 없음)";
     } else if (fixes >= REVIEW_ROUNDS) {
       reason = `검토·수정을 ${fixes}회 반복했지만 합의하지 못함 (안전 상한)`;
@@ -3390,6 +3617,7 @@ async function reviewLoop(cid, task, post, { resume, model, role, explicit = fal
     const fix = isReply ? fixAfterReplyPrompt : fixPrompt;
     const answerNote = textOnly ? ANSWER_NOTE : "";
     owner = await ownerRun(cid, answerNote + fix({ review: clipReview(review.text) }), { resume, model, role, task });
+    if (!owner.cancelled) addReviewCost(stats, "owner", owner.rec);
     if (owner.cancelled) return "cancelled";
     fixes += 1;
     stats.fixes = fixes;
@@ -4445,7 +4673,7 @@ export function statusReport(cid) {
         name: "모델",
         value:
           AGENT_BACKEND === "local"
-            ? `로컬 \`${LOCAL_MODEL}\` (모든 역할 공통) · 서버 \`${LOCAL_BASE_URL}\` · 한 번에 읽는 양 ${fmtK(LOCAL_CONTEXT_WINDOW)}`
+            ? `로컬 \`${LOCAL_MODEL}\` (${LOCAL_REVIEW_MODEL === LOCAL_MODEL && LOCAL_ARBITER_MODEL === LOCAL_MODEL ? "모든 역할 공통" : `검토 \`${LOCAL_REVIEW_MODEL}\` · 중재 \`${LOCAL_ARBITER_MODEL}\``}) · 서버 \`${LOCAL_BASE_URL}\` · 한 번에 읽는 양 ${fmtK(LOCAL_CONTEXT_WINDOW)}`
             : `오너 \`${MODEL || "기본"}\` · 리뷰어 \`${REVIEW_MODEL || "기본"}\` · 중재자 \`${ARBITER_MODEL || "기본"}\``,
       },
       {

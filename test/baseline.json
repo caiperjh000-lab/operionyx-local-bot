@@ -783,6 +783,13 @@
         "test/backup.test.js › 암호화 백업: AES-256-GCM으로 저장하고 비밀번호가 맞아야 검사·복원하며 잘못된 비밀번호는 거부한다",
         "test/backup.test.js › 자동 백업 실행기: 주기·실패 재시도·성공/실패 알림과 상태 저장"
       ]
+    },
+    {
+      "task": "review-upgrade",
+      "tests": [
+        "test/review-upgrade.test.js › 검토 업그레이드: 역할별 로컬 모델·구조화 JSON 재시도·검토 이력 기록",
+        "test/review-upgrade.test.js › 구조화 판정 파서: JSON 판정을 읽고 사람이 읽는 글로 바꾼다"
+      ]
     }
   ],
   "reasons": {

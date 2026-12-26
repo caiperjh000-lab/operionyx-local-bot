@@ -18,6 +18,7 @@ weather.json
 transit.json
 updates.json
 backup.json
+review.json
 learning-export-*.jsonl
 knowledge/
 *.tmp

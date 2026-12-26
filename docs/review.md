@@ -40,9 +40,13 @@
 
 | 역할 | 권한 | 하는 일 | 설정 |
 |---|---|---|---|
-| 오너 | **쓰기·수정 가능** | 작업하고, 지적받으면 고침 | `ALLOWED_TOOLS`, `MODEL` |
-| 리뷰어 | 읽기 전용 | 봇이 넘겨준 변경 내역(git diff)과 실제 파일로 검토 | `REVIEW_TOOLS`, `REVIEW_MODEL` |
-| 중재자 | 읽기 전용 | 중재 조건에 걸리면 최종 판정 | `ARBITER_WHEN`, `ARBITER_TOOLS`, `ARBITER_MODEL` |
+| 오너 | **쓰기·수정 가능** | 작업하고, 지적받으면 고침 | `ALLOWED_TOOLS`, `MODEL` (로컬: `LOCAL_MODEL`) |
+| 리뷰어 | 읽기 전용 | 봇이 넘겨준 변경 내역(git diff)과 실제 파일로 검토 | `REVIEW_TOOLS`, `REVIEW_MODEL` (로컬: `LOCAL_REVIEW_MODEL`) |
+| 중재자 | 읽기 전용 | 중재 조건에 걸리면 최종 판정 | `ARBITER_WHEN`, `ARBITER_TOOLS`, `ARBITER_MODEL` (로컬: `LOCAL_ARBITER_MODEL`) |
+
+- **로컬 역할별 모델**: `AGENT_BACKEND=local`에서는 `LOCAL_MODEL`(오너), `LOCAL_REVIEW_MODEL`(리뷰어), `LOCAL_ARBITER_MODEL`(중재자·최종 수정 확인)을 따로 지정할 수 있습니다. 비우면 모두 `LOCAL_MODEL`을 씁니다.
+- **구조화 판정·재시도**: `REVIEW_STRUCTURED`(로컬 백엔드 기본 켜짐)를 켜면 리뷰어·중재자·최종 수정 확인이 정해진 JSON 스키마(`verdict`·`progress`·`ruling`·`check`·`summary` 등)로 답하고, 형식이 틀리면 같은 역할을 한 번 더 불러 다시 받습니다. 두 번 다 형식이 틀리면 기존처럼 판정 없음으로 처리합니다. 사람에게는 JSON 원문 대신 정리된 한국어 글로 보여 줍니다.
+- **검토 이력·비용**: 검토가 끝날 때마다 결과·라운드 수·재요청 횟수·중재 사유·역할별 호출/토큰 사용량을 `STATE_DIR/review.json`에 최근 200건까지 기록합니다. 대화 내용·요청 원문은 저장하지 않습니다.
 
 검토를 언제 붙일지는 `.env`의 `REVIEW_MODE`로 정합니다.
 
@@ -153,6 +157,16 @@ ARBITER_WHEN=진전없음,반박                # 한글로 적어도 됨. 되�
 - 추가로 `Edit`, `Write` 등을 금지 규칙으로 막고, 승인이 필요한 요청은 모두 자동 거부(`dontAsk`)합니다.
 - `REVIEW_TOOLS`·`ARBITER_TOOLS`에 쓰기 도구나 범위 없는 `Bash`를 넣으면 봇이 시작을 거부합니다.
 - 작업 폴더가 git 저장소면, 리뷰어·중재자 실행 전후를 비교해서 파일이 바뀌었을 때 경고합니다.
+
+## 검토 이력·비용 (`review.json`)
+
+검토가 끝나면 `STATE_DIR/review.json`에 아래 정보를 최근 200건까지 남깁니다. 검토 품질과 비용을 확인하고 `REVIEW_ROUNDS`·`ARBITER_WHEN`을 조정하는 데 씁니다.
+
+- `outcome`: `approved` · `accepted` · `fixed` · `escalated` · `review_failed` 등 검토 결과
+- `reviews` · `fixes` · `retries` · `verifyCalls`: 검토·수정·형식 재요청·최종 확인 횟수
+- `arbiterCalls` · `arbiterReason` · `arbiterRuling`: 중재 호출 여부·사유·판정
+- `cost`: 전체 호출 수와 입력·출력·캐시 토큰 합계, `byRole`의 역할별 내역
+- `durationMs`: 검토 전체 소요 시간
 
 ## 역할별 이름으로 보이기 (선택)
 

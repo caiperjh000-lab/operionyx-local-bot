@@ -49,7 +49,7 @@ local-agent.js  (Read · Write · Edit · Glob · Grep · Bash · WebSearch · W
 Basalt 서버  ──  Qwen4 (qwen4, 262144 컨텍스트, 이미지 입력 지원)
 ```
 
-- `AGENT_BACKEND=local`이면 오너·리뷰어·중재자·예약 작업이 모두 `LOCAL_MODEL`(기본 `qwen4`)을 씁니다. `MODEL`·`REVIEW_MODEL`·`ARBITER_MODEL`·`SCHEDULE_MODEL`은 무시됩니다.
+- `AGENT_BACKEND=local`이면 오너·예약 작업은 `LOCAL_MODEL`(기본 `qwen4`), 리뷰어는 `LOCAL_REVIEW_MODEL`(비우면 `LOCAL_MODEL`), 중재자·최종 수정 확인은 `LOCAL_ARBITER_MODEL`(비우면 `LOCAL_MODEL`)을 씁니다. Claude용 `REVIEW_MODEL`·`ARBITER_MODEL`은 로컬 백엔드에서 역할별 모델을 고르는 데 쓰지 않습니다. `REVIEW_STRUCTURED`(local 기본 켜짐)를 켜면 판정을 JSON 스키마로 받고 형식이 틀리면 한 번 재요청합니다.
 - 기존 Claude Code 백엔드(`AGENT_BACKEND=claude`)도 코드에 그대로 남아 있습니다. 이 저장소의 기본 실행 설정은 로컬 백엔드입니다.
 - 로컬 백엔드에서 샌드박스(`SANDBOX=true`)는 지원하지 않습니다.
 
@@ -405,7 +405,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 
 | 하고 싶은 일 | 바꿀 설정 |
 |---|---|
-| 다른 모델 서버 주소·모델 이름 | `LOCAL_BASE_URL`, `LOCAL_MODEL` |
+| 다른 모델 서버 주소·모델 이름 | `LOCAL_BASE_URL`, `LOCAL_MODEL`, `LOCAL_REVIEW_MODEL`, `LOCAL_ARBITER_MODEL`, `REVIEW_STRUCTURED` |
 | 더 큰/작은 컨텍스트 창 | `LOCAL_CONTEXT_WINDOW` (Basalt qwen4 기본 262144) |
 | 다른 프로젝트 폴더에서 일하게 하기 | `WORKING_DIR` (봇 폴더·상태 폴더와 달라야 함) |
 | 기억 저장 위치 | `LOCAL_MEMORY_DIR` |
@@ -473,7 +473,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 
 ## 백업과 복원 (Linux로 옮기기)
 
-설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`weather.json`·`transit.json`·`updates.json`·`audit.log`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요). 봇이 켜져 있으면 **자동 백업**이 기본 24시간마다 실행되고, 선택적으로 AES-256-GCM 암호화와 작업 폴더 제외 규칙·파일 크기 제한을 쓸 수 있습니다.
+설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`weather.json`·`transit.json`·`updates.json`·`review.json`·`audit.log`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요). 봇이 켜져 있으면 **자동 백업**이 기본 24시간마다 실행되고, 선택적으로 AES-256-GCM 암호화와 작업 폴더 제외 규칙·파일 크기 제한을 쓸 수 있습니다.
 
 ### 백업 만들기
 
@@ -528,7 +528,7 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (601개: 통과 570, 건너뜀 31, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (603개: 통과 572, 건너뜀 31, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
@@ -536,6 +536,7 @@ node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재�
 
 - `test/local-agent.test.js`에 로컬 에이전트·웹 도구 시험 20개가 들어 있습니다 (설정 도우미, 도구 권한·차단 경로·읽기 전용 역할·Bash 규칙, 파일 도구 실행, 대화 루프·승인·중단·오류 처리, `WebSearch`·`WebFetch` 파서와 안전 검사).
 - `test/backup.test.js`는 백업 만들기·검사·복원(`learning.json`·`state/knowledge` 포함), `--force` 이전 파일 보관, 경로 이탈 거부, 자동 백업 실행기(주기·재시도·성공/실패 알림), 보관 정책(`--keep`·`--max-age-days`·`prune`), AES-256-GCM 암호화(잘못된 비밀번호 거부), `.backupignore`·파일 크기 제한, `manage.bat` 연결을 확인하고, `test/local-setup.test.js`는 `AGENT_BACKEND=local`일 때 설치 도우미가 Claude Code 설치·로그인을 건너뛰는지 확인합니다. Linux·macOS에서만 도는 시험은 Windows에서 건너뜁니다.
+- `test/review-upgrade.test.js`는 로컬 역할별 모델(`LOCAL_REVIEW_MODEL`·`LOCAL_ARBITER_MODEL`), 구조화 JSON 판정과 형식 오류 재요청, `review.json` 검토 이력·역할별 비용 기록을 가짜 로컬 모델 서버로 확인합니다.
 - `test/server-admin.test.js`는 서버 관리 명령(권한·사유·감사 로그·슬래시 변환)과 게스트 기본 대화(도구 없음·대화 분리·소유자 명령 차단·하루 한도·공개 지식 범위)를 가짜 길드와 가짜 로컬 모델 서버로 확인합니다.
 - `test/learning.test.js`는 학습 금지어·차단 도메인 후보/적용, FAQ·대화 취향, 지식 자료(노트·폴더 동기화·URL), BM25·한국어 변형·문자 n-gram·관련도 임계값·출처 다양성·FAQ 통합 검색, 피드백 점수와 번호 정정·FAQ 수정, 복습 후보, 파인튜닝용 JSONL 내보내기와 비밀값 거부·가리기를 확인합니다.
 - `test/web-learning.test.js`는 실시간 웹 검색·페이지 읽기 결과 저장·갱신, 실패 시 검색 요약 대체, 읽은 페이지 유지와 스니펫 지식 정리(7일·60개 한도), 자동 주제 잡음 필터와 기존 잡음 정리, 자동 웹 학습 판단·쿨다운·동시 실행 방지, `!학습 웹` 옵션과 명령 처리, 관심 주제 추가·한도·활동 기록, 배경 학습기의 우선순위·질문 해결·재시도·동시 실행 방지, 심화 질문 대기열·새 페이지 제목 확장·지식 1000개 한도, 한국어 주제 번역·외국 자료 함께 검색·전 세계 검색 옵션을 가짜 검색·페이지로 확인합니다.
