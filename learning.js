@@ -2,6 +2,7 @@
 // 모두 봇 PC의 STATE_DIR/learning.json에 저장하고, 소유자(SERVER_ADMIN_USER_IDS)만 바꿀 수 있다.
 import fs from "node:fs";
 import path from "node:path";
+import { Card } from "./ui.js";
 
 export const LEARNING_FILE_NAME = "learning.json";
 
@@ -1293,4 +1294,171 @@ export function formatPreferencesForPrompt(state, { redact = (x) => x, maxItems 
     count += 1;
   }
   return count ? lines.join("\n") : "";
+}
+
+// ── 학습 보고 (새로 배운 지식·활동 요약 카드) ──────────────
+const REPORT_KIND_LABEL = { web: "페이지", search: "검색 요약", file: "파일", url: "URL", chat: "대화", note: "노트", faq: "FAQ" };
+const REPORT_KST_OFFSET_MS = 9 * 3600_000;
+
+function reportKst(date) {
+  const d = date instanceof Date ? date : new Date(date ?? Date.now());
+  const k = new Date(d.getTime() + REPORT_KST_OFFSET_MS);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${k.getUTCFullYear()}-${p(k.getUTCMonth() + 1)}-${p(k.getUTCDate())} ${p(k.getUTCHours())}:${p(k.getUTCMinutes())}`;
+}
+
+function reportSinceMs(since, nowMs) {
+  const v = since instanceof Date ? since.getTime() : typeof since === "number" ? since : Date.parse(since ?? "");
+  return Number.isFinite(v) ? v : nowMs - 3 * 3600_000;
+}
+
+function reportTimeMs(v) {
+  const t = Date.parse(v || "");
+  return Number.isFinite(t) ? t : 0;
+}
+
+/** 학습 저장소에서 기간(since~now) 동안 새로 배우거나 갱신한 내용과 현재 학습 현황을 뽑는다. */
+export function learningReport(state, { since = null, now = new Date(), limit = 6 } = {}) {
+  const s = sanitizeLearning(state);
+  const nowDate = now instanceof Date ? now : new Date(now ?? Date.now());
+  const nowMs = Number.isFinite(nowDate.getTime()) ? nowDate.getTime() : Date.now();
+  const sinceMs = reportSinceMs(since, nowMs);
+  const lim = Math.max(1, Math.min(50, Math.floor(Number(limit) || 6)));
+  const recentKnowledge = [];
+  let knowledgeAdded = 0;
+  let knowledgeUpdated = 0;
+  for (const k of s.knowledge) {
+    const at = reportTimeMs(k.at);
+    const up = reportTimeMs(k.updatedAt || k.at);
+    if (up < sinceMs) continue;
+    const isNew = at >= sinceMs;
+    if (isNew) knowledgeAdded += 1;
+    else knowledgeUpdated += 1;
+    recentKnowledge.push({
+      title: k.title,
+      source: k.source || "",
+      kind: k.kind,
+      chars: k.text.length,
+      added: isNew,
+      at: new Date(up || nowMs).toISOString(),
+      helpful: k.helpful || 0,
+      wrong: k.wrong || 0,
+    });
+  }
+  recentKnowledge.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const faqRecent = [];
+  for (const f of s.faq) {
+    const up = reportTimeMs(f.updatedAt || f.at);
+    if (up >= sinceMs) faqRecent.push({ question: f.question, answer: f.answer, at: new Date(up).toISOString() });
+  }
+  faqRecent.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const activityRecent = s.activity.filter((a) => reportTimeMs(a.at) >= sinceMs);
+  const kinds = {};
+  for (const k of s.knowledge) kinds[k.kind] = (kinds[k.kind] || 0) + 1;
+  return {
+    at: new Date(nowMs).toISOString(),
+    since: new Date(sinceMs).toISOString(),
+    knowledgeTotal: s.knowledge.length,
+    knowledgeKinds: kinds,
+    knowledgeAdded,
+    knowledgeUpdated,
+    knowledgeRecentCount: recentKnowledge.length,
+    knowledgeRecent: recentKnowledge.slice(0, lim),
+    faqTotal: s.faq.length,
+    faqRecentCount: faqRecent.length,
+    faqRecent: faqRecent.slice(0, lim),
+    preferencesTotal: s.preferences.length,
+    wordsCount: s.words.length,
+    domainsCount: s.domains.length,
+    questionsTotal: s.questions.length,
+    questionsRecent: s.questions.filter((q) => reportTimeMs(q.firstAt) >= sinceMs).length,
+    topicsTotal: s.topics.length,
+    topics: s.topics.map((t) => ({
+      topic: t.topic,
+      auto: t.auto === true,
+      everyMin: t.everyMin,
+      lastRun: t.lastRun || "",
+      lastCount: t.lastCount || 0,
+      lastError: t.lastError || "",
+      queue: Array.isArray(t.queue) ? t.queue.length : 0,
+      expansions: t.expansions || 0,
+    })),
+    activityTotal: s.activity.length,
+    activityRecentCount: activityRecent.length,
+    activityRecent: activityRecent.slice(-lim).reverse(),
+  };
+}
+
+function reportClip(text, max = 1000) {
+  const v = String(text ?? "");
+  return v.length > max ? `${v.slice(0, max - 1)}…` : v;
+}
+
+/** 봇이 자기 학습 내용을 알려 주는 카드. `since` 뒤에 새로 배우거나 갱신한 지식·활동을 보여 준다. */
+export function learningReportCard(state, { since = null, now = new Date(), limit = 6, intervalHours = 3 } = {}) {
+  const report = learningReport(state, { since, now, limit });
+  const nowMs = Date.parse(report.at);
+  const sinceMs = Date.parse(report.since);
+  const hours = Math.max(1, Math.round((nowMs - sinceMs) / 3600_000));
+  const kindText = Object.entries(report.knowledgeKinds)
+    .map(([k, n]) => `${REPORT_KIND_LABEL[k] || k} ${n}`)
+    .join(" · ") || "없음";
+  const fields = [
+    {
+      name: "📊 현재 학습 상태",
+      value: reportClip(
+        `지식 ${report.knowledgeTotal}개 (${kindText}) · FAQ ${report.faqTotal}개 · 대화 취향 ${report.preferencesTotal}개\n` +
+          `학습 금지어 +${report.wordsCount} · 차단 도메인 +${report.domainsCount} · 복습 후보 ${report.questionsTotal}개 · 관심 주제 ${report.topicsTotal}개`,
+        1000,
+      ),
+    },
+  ];
+  if (report.knowledgeRecent.length) {
+    const lines = report.knowledgeRecent.map((k, i) => {
+      const src = k.source ? `\n   ${oneLine(k.source, 130)}` : "";
+      return `${i + 1}. ${k.added ? "🆕" : "♻️"} ${oneLine(k.title, 80)} (${REPORT_KIND_LABEL[k.kind] || k.kind}, ${k.chars}자)${src}`;
+    });
+    if (report.knowledgeRecentCount > report.knowledgeRecent.length) lines.push(`… 외 ${report.knowledgeRecentCount - report.knowledgeRecent.length}개`);
+    fields.push({ name: `🆕 최근 배운 지식 ${report.knowledgeRecentCount}개`, value: reportClip(lines.join("\n"), 1000) });
+  } else {
+    fields.push({ name: "🆕 최근 배운 지식", value: `최근 ${hours}시간 동안 새로 배운 지식이 없어요.` });
+  }
+  if (report.faqRecent.length) {
+    const lines = report.faqRecent.map((f, i) => `${i + 1}. ${oneLine(f.question, 100)} — ${oneLine(f.answer, 140)}`);
+    if (report.faqRecentCount > report.faqRecent.length) lines.push(`… 외 ${report.faqRecentCount - report.faqRecent.length}개`);
+    fields.push({ name: `❓ 최근 배운 FAQ ${report.faqRecentCount}개`, value: reportClip(lines.join("\n"), 1000) });
+  }
+  if (report.activityRecent.length) {
+    const lines = report.activityRecent.map((a) => {
+      const kind = a.event === "question" ? "질문" : a.event === "topic" ? "주제" : "웹";
+      const res = a.ok ? `새로 ${a.added} · 갱신 ${a.updated}` : `실패: ${oneLine(a.note, 80)}`;
+      return `• ${kind} · ${oneLine(a.topic, 80)} — ${res}${a.ok && a.note ? ` (${oneLine(a.note, 50)})` : ""}`;
+    });
+    fields.push({ name: `🎯 최근 학습 활동 ${report.activityRecentCount}건`, value: reportClip(lines.join("\n"), 1000) });
+  }
+  if (report.topics.length) {
+    const lines = report.topics.slice(0, 5).map((t) => {
+      const status = t.lastError ? `오류: ${oneLine(t.lastError, 60)}` : t.lastRun ? `최근 ${t.lastCount}개` : "아직 실행 전";
+      const q = t.queue ? ` · 대기 ${t.queue}` : "";
+      return `• ${oneLine(t.topic, 70)} (${t.auto ? "자동" : "직접"}, ${formatMinLabel(t.everyMin)}마다, ${status}${q})`;
+    });
+    if (report.topics.length > 5) lines.push(`… 외 ${report.topics.length - 5}개`);
+    fields.push({ name: `🔥 관심 주제 ${report.topicsTotal}개`, value: reportClip(lines.join("\n"), 1000) });
+  }
+  return new Card({
+    title: "📚 학습 보고",
+    tone: report.knowledgeRecentCount || report.faqRecentCount || report.activityRecentCount ? "ok" : "info",
+    body:
+      `최근 ${hours}시간 동안 지식 ${report.knowledgeAdded}개를 새로 배우고 ${report.knowledgeUpdated}개를 갱신했어요.` +
+      (report.questionsRecent ? ` 새 복습 후보 질문 ${report.questionsRecent}개가 쌓였어요.` : ""),
+    fields,
+    footer: `출처: learning.json · 확인 시각 ${reportKst(nowMs)} KST · ${intervalHours}시간마다 보고`,
+  });
+}
+
+function formatMinLabel(min) {
+  const n = Math.max(15, Math.min(10080, Math.floor(Number(min) || 360)));
+  if (n % 1440 === 0) return `${n / 1440}일`;
+  if (n % 60 === 0) return `${n / 60}시간`;
+  return `${n}분`;
 }

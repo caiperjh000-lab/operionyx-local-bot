@@ -72,7 +72,7 @@ import {
 import { AutoModSpam, AutoModStrikes, enforceAutoMod, handleServerAdmin, renderWelcome } from "./server-admin.js";
 import {
   LEARNING_FILE_NAME, addKnowledge, exportLearningDataset, formatFaqForPrompt, formatKnowledgeContext, formatPreferencesForPrompt,
-  getLearnedRules, handleLearningCommand, hasKnowledgeFor, loadLearning, recordOpenQuestion, saveLearning, syncKnowledgeFolder,
+  getLearnedRules, handleLearningCommand, hasKnowledgeFor, learningReport, learningReportCard, loadLearning, recordOpenQuestion, saveLearning, syncKnowledgeFolder,
 } from "./learning.js";
 import { executeWebTool, validateWebToolInput } from "./web-tools.js";
 import { fetchWeather, weatherBucketKey, weatherCard, WEATHER_DEFAULT_INTERVAL_HOURS, WEATHER_DEFAULT_LOCATION } from "./weather.js";
@@ -869,6 +869,11 @@ const AUTO_WEB_LEARN = bool("AUTO_WEB_LEARN", true);
 const BACKGROUND_WEB_LEARN_MIN = int("AUTO_WEB_LEARN_INTERVAL_MIN", 15, { min: 0, max: 1440 });
 const BACKGROUND_WEB_LEARN_BATCH = int("AUTO_WEB_LEARN_BATCH", 2, { min: 1, max: 5 });
 if (BACKGROUND_WEB_LEARN_MIN > 0 && BACKGROUND_WEB_LEARN_MIN < 5) fail("AUTO_WEB_LEARN_INTERVAL_MIN은 0(배경 학습 끔) 또는 5 이상이어야 합니다.");
+// 학습 보고: 지정한 채널에 최근 배운 지식·활동 요약 카드를 정기적으로 보낸다.
+const LEARNING_CHANNEL_ID = str("LEARNING_CHANNEL_ID");
+const LEARNING_REPORT_INTERVAL_HOURS = int("LEARNING_REPORT_INTERVAL_HOURS", 3, { min: 1, max: 24 });
+const LEARNING_REPORT_MAX_ITEMS = int("LEARNING_REPORT_MAX_ITEMS", 6, { min: 1, max: 20 });
+const LEARNING_REPORT_FILE = path.join(STATE_DIR, "learning-report.json");
 const learning = loadLearning(LEARNING_FILE);
 const saveLearningState = () => saveLearning(LEARNING_FILE, learning);
 // 예전에 자동 등록된 잡담·명령문 주제와 스니펫만 쌓인 지식을 시작할 때 정리한다 (직접 추가한 주제·페이지·노트는 유지).
@@ -976,6 +981,7 @@ const transitState = loadJson(TRANSIT_FILE, {});
 // 마지막으로 보낸 업데이트 구간과 커밋(updates.json)을 기억해 새 커밋만 골라 알린다.
 const updateState = loadJson(UPDATE_FILE, {});
 const backupState = loadJson(BACKUP_FILE, {});
+const learningReportState = loadJson(LEARNING_REPORT_FILE, {});
 // 복원 직후처럼 지식 폴더가 새로 만들어졌을 뿐일 때는 learning.json에 남은 파일 자료를 지우지 않는다.
 let knowledgeFolderReady = fs.existsSync(KNOWLEDGE_DIR);
 const syncKnowledgeNow = () => {
@@ -5866,6 +5872,40 @@ async function start() {
       setTimeout(sendUpdateNotice, 5000).unref?.();
       setInterval(sendUpdateNotice, 60_000).unref?.();
       log.info(`봇 업데이트 내역: 1분마다 새 커밋 확인 · ${UPDATE_INTERVAL_HOURS}시간마다 정기 전송`);
+    }
+
+    // 학습 보고: 정해진 시간 구간마다 새로 배운 지식·학습 활동을 지정한 채널에 카드로 보낸다.
+    if (LEARNING_CHANNEL_ID) {
+      let learningReportSending = false;
+      const sendLearningReport = async () => {
+        if (closing || learningReportSending) return;
+        const now = new Date();
+        const key = updateBucketKey(now, LEARNING_REPORT_INTERVAL_HOURS, TIMEZONE);
+        if (learningReportState.lastKey === key) return;
+        learningReportSending = true;
+        try {
+          const channel = await client.channels.fetch(LEARNING_CHANNEL_ID).catch(() => null);
+          if (!channel || typeof channel.send !== "function") {
+            log.warn(`학습 보고 채널을 찾지 못했어요: ${LEARNING_CHANNEL_ID}`);
+            return;
+          }
+          const since = learningReportState.lastSentAt || new Date(now.getTime() - LEARNING_REPORT_INTERVAL_HOURS * 3600_000);
+          const summary = learningReport(learning, { since, now, limit: LEARNING_REPORT_MAX_ITEMS });
+          const card = learningReportCard(learning, { since, now, limit: LEARNING_REPORT_MAX_ITEMS, intervalHours: LEARNING_REPORT_INTERVAL_HOURS });
+          await sendOut((payload) => channel.send(payload), card, { embed: canEmbed(channel) });
+          learningReportState.lastKey = key;
+          learningReportState.lastSentAt = now.toISOString();
+          trySave(LEARNING_REPORT_FILE, learningReportState);
+          log.info(`학습 보고 전송: 새 지식 ${summary.knowledgeAdded}개 · 갱신 ${summary.knowledgeUpdated}개 · 활동 ${summary.activityRecentCount}건 (${key})`);
+        } catch (e) {
+          log.warn(`학습 보고를 보내지 못했어요: ${e?.message || e}`);
+        } finally {
+          learningReportSending = false;
+        }
+      };
+      setTimeout(sendLearningReport, 7000).unref?.();
+      setInterval(sendLearningReport, 60_000).unref?.();
+      log.info(`학습 보고: ${LEARNING_REPORT_INTERVAL_HOURS}시간마다 새로 배운 지식·활동 전송 (최대 ${LEARNING_REPORT_MAX_ITEMS}개)`);
     }
 
     // 자동 백업: BACKUP_INTERVAL_HOURS마다 백업하고 보관 정책으로 정리한다. 성공·실패는 로그와 알림 채널로 보낸다.

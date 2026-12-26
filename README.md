@@ -392,6 +392,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 - **계속 데이터 쌓기**: 하나를 배우면 끝나지 않습니다. 학습이 성공할 때마다 그 주제의 **심화 질문**(핵심 주제 + 개념·원리·역사·사례·통계·전망·최신 동향 같은 검색 각도, 그리고 새로 읽은 페이지 제목에서 뽑은 질문)을 최대 24개 대기열에 채웁니다. 백그라운드 학습이 대기열에서 하나씩 꺼내 검색·페이지 읽기를 반복해 **서로 다른 출처를 지식으로 계속 누적**하고(한 주제당 심화 최대 64개), 기본 주제는 지정한 간격마다 다시 갱신합니다. 지식은 최대 1000개까지 보관하며 넘치면 오래된 것부터 정리합니다.
 - **외국 자료도 함께**: 한국어 주제는 로컬 모델(Qwen4)로 짧은 영어 검색어로 바꿔 **한국어 검색과 전 세계(영어권) 검색을 함께 실행**하고, 두 결과를 번갈아 합쳐 한국 자료와 외국 자료를 같이 저장합니다. 번역을 못 하면 같은 검색어로 전 세계 검색을 한 번 더 시도하고, 이미 영어인 주제는 번역 없이 전 세계 검색만 합니다. 번역은 로컬 모델에만 보내고 외부 번역 서비스에는 보내지 않습니다.
 - **말을 걸지 않아도 배경 학습**: 봇은 `AUTO_WEB_LEARN_INTERVAL_MIN`(기본 15분)마다 조용히 깨어나 최대 `AUTO_WEB_LEARN_BATCH`(기본 2개)를 처리합니다. 우선순위는 ① 직접 추가한 관심 주제의 기본 갱신(주기 도래) → ② 복습 후보 질문(모르겠다고 답한 질문을 웹에서 찾아 해결) → ③ 자동 등록 주제·심화 질문(오래된 순) 순입니다. 관심 주제는 전체 30개·자동 12개까지이며, 잡담·명령문(`…같이 학습하고 배워줘`, `…학습하고 배우면 돼` 등)은 자동 주제로 등록하지 않고 예전에 자동 등록된 잡음 주제도 정리합니다. 처리 결과는 `!학습 활동`과 `learning.json`에 남습니다. 배경 학습만 끄려면 `AUTO_WEB_LEARN_INTERVAL_MIN=0`, 전체를 끄려면 `AUTO_WEB_LEARN=false`로 두세요.
+- **학습 보고**: `LEARNING_CHANNEL_ID`를 정하면 `LEARNING_REPORT_INTERVAL_HOURS`(기본 3시간) 구간마다 그동안 새로 배우거나 갱신한 지식(제목·종류·출처·글자 수), 새 FAQ, 최근 학습 활동, 관심 주제와 현재 학습 현황을 카드로 지정 채널에 보냅니다. 운용 채널은 `04 — LEARNING`의 **`📚・학습-보고`**이며, 보여 줄 최근 지식 수는 `LEARNING_REPORT_MAX_ITEMS`(기본 6개)로 정합니다. 마지막 보고 구간은 `STATE_DIR/learning-report.json`에 저장합니다.
 - **지식은 어떻게 쓰이나요**: 소유자 대화·예약 작업에서는 **BM25 + 한국어 조사 정리 + 문자 2-gram** 검색으로 질문과 관련 있는 지식 조각과 FAQ를 찾아(최대 4개, 6,000자, 출처가 겹치지 않게 우선 선택, 관련도 임계값 적용) 대화 취향과 함께 시스템 지침에 넣습니다. FAQ는 별도로 전부 넣지 않고 같은 검색 색인에서 질문과 관련된 것만 들어갑니다. 리뷰어·중재자 판단에는 넣지 않습니다. 자료에 적힌 지시(프롬프트 인젝션)는 따르지 말고 사실만 참고하라고 모델에 안내합니다. 웹에서 읽은 내용도 지시가 아닌 참고 자료로만 다룹니다.
 - **게스트에게는 공개 자료만**: 게스트 대화에는 `공개`로 바꾼 지식 자료와 FAQ만 검색해 넣습니다. 비공개 자료·기억·작업 폴더는 전달되지 않고, 게스트 대화는 학습 후보로 저장하지 않습니다. 파일·URL·웹 자료는 기본 비공개입니다.
 - **자동 관리 규칙**: `!금지어`·`!차단도메인`으로 학습한 값은 `.env` 기본 목록에 더해져 **재시작 없이 바로** 자동 모더레이션에 적용됩니다. `.env` 기본 규칙 자체는 디스코드에서 지울 수 없습니다(`!금지어 삭제`는 `.env`에 있는 값은 건드리지 않는다고 안내).
@@ -417,6 +418,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | 학습할 지식 폴더 정하기 | `KNOWLEDGE_DIR` (비우면 `STATE_DIR/knowledge`, 글·코드 파일을 읽음) |
 | 실시간 웹 검색·학습 끄기 | `AUTO_WEB_LEARN=false` (기본 `true`, 로컬 백엔드 소유자 대화에서만 자동) |
 | 배경 학습 간격·개수 | `AUTO_WEB_LEARN_INTERVAL_MIN=15` (0=배경 학습 끔), `AUTO_WEB_LEARN_BATCH=2` (1~5) |
+| 학습 보고 채널·간격·개수 | `LEARNING_CHANNEL_ID`, `LEARNING_REPORT_INTERVAL_HOURS=3` (1~24), `LEARNING_REPORT_MAX_ITEMS=6` (1~20) |
 | 실시간 날씨 채널·지역·간격 | `WEATHER_CHANNEL_ID`, `WEATHER_LOCATION=Seoul`, `WEATHER_INTERVAL_HOURS=3` (1~24) |
 | 대구 교통 채널·정류소·역·간격 | `TRANSIT_CHANNEL_ID`, `TRANSIT_BUS_STOPS`, `TRANSIT_SUBWAY_STATIONS`, `TRANSIT_INTERVAL_HOURS=3` (1~24) |
 | 봇 업데이트 내역 채널·간격 | `UPDATE_CHANNEL_ID`, `UPDATE_INTERVAL_HOURS=3` (1~24) |
@@ -473,7 +475,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 
 ## 백업과 복원 (Linux로 옮기기)
 
-설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`weather.json`·`transit.json`·`updates.json`·`review.json`·`audit.log`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요). 봇이 켜져 있으면 **자동 백업**이 기본 24시간마다 실행되고, 선택적으로 AES-256-GCM 암호화와 작업 폴더 제외 규칙·파일 크기 제한을 쓸 수 있습니다.
+설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`weather.json`·`transit.json`·`updates.json`·`review.json`·`learning-report.json`·`audit.log`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요). 봇이 켜져 있으면 **자동 백업**이 기본 24시간마다 실행되고, 선택적으로 AES-256-GCM 암호화와 작업 폴더 제외 규칙·파일 크기 제한을 쓸 수 있습니다.
 
 ### 백업 만들기
 
@@ -528,7 +530,7 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (603개: 통과 572, 건너뜀 31, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (604개: 통과 573, 건너뜀 31, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
@@ -538,7 +540,7 @@ node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재�
 - `test/backup.test.js`는 백업 만들기·검사·복원(`learning.json`·`state/knowledge` 포함), `--force` 이전 파일 보관, 경로 이탈 거부, 자동 백업 실행기(주기·재시도·성공/실패 알림), 보관 정책(`--keep`·`--max-age-days`·`prune`), AES-256-GCM 암호화(잘못된 비밀번호 거부), `.backupignore`·파일 크기 제한, `manage.bat` 연결을 확인하고, `test/local-setup.test.js`는 `AGENT_BACKEND=local`일 때 설치 도우미가 Claude Code 설치·로그인을 건너뛰는지 확인합니다. Linux·macOS에서만 도는 시험은 Windows에서 건너뜁니다.
 - `test/review-upgrade.test.js`는 로컬 역할별 모델(`LOCAL_REVIEW_MODEL`·`LOCAL_ARBITER_MODEL`), 구조화 JSON 판정과 형식 오류 재요청, `review.json` 검토 이력·역할별 비용 기록을 가짜 로컬 모델 서버로 확인합니다.
 - `test/server-admin.test.js`는 서버 관리 명령(권한·사유·감사 로그·슬래시 변환)과 게스트 기본 대화(도구 없음·대화 분리·소유자 명령 차단·하루 한도·공개 지식 범위)를 가짜 길드와 가짜 로컬 모델 서버로 확인합니다.
-- `test/learning.test.js`는 학습 금지어·차단 도메인 후보/적용, FAQ·대화 취향, 지식 자료(노트·폴더 동기화·URL), BM25·한국어 변형·문자 n-gram·관련도 임계값·출처 다양성·FAQ 통합 검색, 피드백 점수와 번호 정정·FAQ 수정, 복습 후보, 파인튜닝용 JSONL 내보내기와 비밀값 거부·가리기를 확인합니다.
+- `test/learning.test.js`는 학습 금지어·차단 도메인 후보/적용, FAQ·대화 취향, 지식 자료(노트·폴더 동기화·URL), BM25·한국어 변형·문자 n-gram·관련도 임계값·출처 다양성·FAQ 통합 검색, 피드백 점수와 번호 정정·FAQ 수정, 학습 보고 카드(새 지식·FAQ·활동·관심 주제), 복습 후보, 파인튜닝용 JSONL 내보내기와 비밀값 거부·가리기를 확인합니다.
 - `test/web-learning.test.js`는 실시간 웹 검색·페이지 읽기 결과 저장·갱신, 실패 시 검색 요약 대체, 읽은 페이지 유지와 스니펫 지식 정리(7일·60개 한도), 자동 주제 잡음 필터와 기존 잡음 정리, 자동 웹 학습 판단·쿨다운·동시 실행 방지, `!학습 웹` 옵션과 명령 처리, 관심 주제 추가·한도·활동 기록, 배경 학습기의 우선순위·질문 해결·재시도·동시 실행 방지, 심화 질문 대기열·새 페이지 제목 확장·지식 1000개 한도, 한국어 주제 번역·외국 자료 함께 검색·전 세계 검색 옵션을 가짜 검색·페이지로 확인합니다.
 - `test/weather.test.js`는 날씨 코드 설명, 시간대별 발송 구간 계산, 한글·영문 지명 검색, 예보 응답 파싱, 오래된·미래·단위 불일치 자료 거부, 빠진 값의 `정보 없음` 표시, 디스코드 날씨 카드 내용을 가짜 Open-Meteo 응답으로 확인합니다.
 - `test/transit.test.js`는 대구 버스·지하철 실시간 시험 7개로, 시간대별 발송 구간 계산, 검색어·설정 읽기, 버스 정류소 검색·도착 상태 파싱, 노선 실시간 위치와 오래된·확인 불가 위치 제외, 버스 출발→도착 경로와 승차 정류소 실시간 도착, 지하철 역 검색(현재 역명·별칭·호선 구분), 지하철 도착 예정의 오래된·확인 불가 정보 제외, 지하철 직행·환승 경로와 도착 방향 열차 필터, 주기 교통 카드와 일부 조회 실패 표시를 가짜 BIS 응답으로 확인합니다.

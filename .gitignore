@@ -19,6 +19,7 @@ transit.json
 updates.json
 backup.json
 review.json
+learning-report.json
 learning-export-*.jsonl
 knowledge/
 *.tmp

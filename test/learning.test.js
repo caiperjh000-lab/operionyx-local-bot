@@ -417,3 +417,50 @@ test("학습 피드백·정정: 도움됨/아쉬움 점수가 검색 순위에 �
   assert.equal(loaded.knowledge[0].corrections, 1);
   assert.equal(loaded.knowledge[1].helpful, 1);
 });
+
+test("학습 보고 카드: 기간 안에 새로 배운 지식·FAQ·활동과 현재 학습 현황을 보여 준다", async () => {
+  const { learningReport, learningReportCard } = await import("../learning.js");
+  const state = emptyLearning();
+  state.knowledge.push(
+    { title: "새 지식", text: "내용 ".repeat(10), source: "https://new.example/a", kind: "web", public: false, at: "2026-12-26T01:00:00.000Z", updatedAt: "2026-12-26T01:00:00.000Z", by: "1", helpful: 0, wrong: 0 },
+    { title: "갱신 지식", text: "내용 ".repeat(10), source: "https://upd.example/b", kind: "web", public: false, at: "2026-12-25T01:00:00.000Z", updatedAt: "2026-12-26T02:00:00.000Z", by: "1", helpful: 0, wrong: 0 },
+    { title: "오래된 지식", text: "옛 내용", source: "https://old.example/c", kind: "note", public: false, at: "2026-12-20T00:00:00.000Z", updatedAt: "2026-12-20T00:00:00.000Z", by: "1", helpful: 0, wrong: 0 },
+  );
+  state.faq.push({ question: "질문?", answer: "답변", by: "1", at: "2026-12-26T01:30:00.000Z", updatedAt: "2026-12-26T01:30:00.000Z" });
+  state.words = ["학습단어"];
+  state.domains = ["bad.example"];
+  state.preferences.push("존댓말");
+  state.questions.push({ text: "모르는 질문?", count: 1, tries: 0, firstAt: "2026-12-26T01:40:00.000Z", lastAt: "2026-12-26T01:40:00.000Z", lastTryAt: "" });
+  state.topics.push({ topic: "우주", recency: "", public: null, everyMin: 60, auto: false, by: "1", at: "2026-12-26T00:00:00.000Z", lastRun: "2026-12-26T01:00:00.000Z", lastCount: 2, lastError: "", lastQuery: "우주", expansions: 1, queue: ["a", "b"], searched: [] });
+  state.activity.push(
+    { at: "2026-12-26T01:10:00.000Z", event: "topic", topic: "우주", added: 1, updated: 1, ok: true, note: "Bing" },
+    { at: "2026-12-25T00:00:00.000Z", event: "web", topic: "옛 활동", added: 1, updated: 0, ok: true, note: "" },
+  );
+  const now = new Date("2026-12-26T03:00:00.000Z");
+  const since = "2026-12-26T00:00:00.000Z";
+  const rep = learningReport(state, { since, now, limit: 5 });
+  assert.equal(rep.knowledgeAdded, 1);
+  assert.equal(rep.knowledgeUpdated, 1);
+  assert.equal(rep.knowledgeRecentCount, 2);
+  assert.equal(rep.faqRecentCount, 1);
+  assert.equal(rep.questionsRecent, 1);
+  assert.equal(rep.activityRecentCount, 1);
+  assert.equal(rep.wordsCount, 1);
+  assert.equal(rep.domainsCount, 1);
+  assert.equal(rep.knowledgeTotal, 3);
+  assert.equal(rep.topicsTotal, 1);
+  assert.deepEqual(rep.knowledgeRecent.map((k) => k.title), ["갱신 지식", "새 지식"]);
+
+  const text = String(learningReportCard(state, { since, now, limit: 5, intervalHours: 3 }));
+  assert.match(text, /📚 학습 보고/);
+  assert.match(text, /지식 1개를 새로 배우고 1개를 갱신/);
+  assert.match(text, /최근 배운 지식 2개/);
+  assert.match(text, /새 지식/);
+  assert.match(text, /최근 배운 FAQ 1개/);
+  assert.match(text, /최근 학습 활동 1건/);
+  assert.match(text, /관심 주제 1개/);
+  assert.match(text, /3시간마다 보고/);
+  assert.doesNotMatch(text, /오래된 지식/);
+  const emptyCard = String(learningReportCard(emptyLearning(), { since, now, limit: 3, intervalHours: 3 }));
+  assert.match(emptyCard, /새로 배운 지식이 없어요/);
+});

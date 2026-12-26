@@ -790,6 +790,12 @@
         "test/review-upgrade.test.js › 검토 업그레이드: 역할별 로컬 모델·구조화 JSON 재시도·검토 이력 기록",
         "test/review-upgrade.test.js › 구조화 판정 파서: JSON 판정을 읽고 사람이 읽는 글로 바꾼다"
       ]
+    },
+    {
+      "task": "learning-report",
+      "tests": [
+        "test/learning.test.js › 학습 보고 카드: 기간 안에 새로 배운 지식·FAQ·활동과 현재 학습 현황을 보여 준다"
+      ]
     }
   ],
   "reasons": {
