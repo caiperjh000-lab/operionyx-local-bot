@@ -16,6 +16,7 @@ learning.json
 learning.json.tmp-*
 weather.json
 transit.json
+home.json
 updates.json
 backup.json
 review.json

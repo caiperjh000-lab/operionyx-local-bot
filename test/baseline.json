@@ -831,6 +831,12 @@
         "test/server-admin.test.js › 무시 채널: 소유자·게스트·멘션 명령도 처리하지 않고 모델도 부르지 않는다",
         "test/discord-glue.test.js › 무시 채널: 메시지나 명령을 보내도 봇이 입력 표시·응답·모델 호출을 하지 않는다"
       ]
+    },
+    {
+      "task": "home-command",
+      "tests": [
+        "test/weather-commands.test.js › !집(/집): 집 정류소를 등록하고 집 기준 버스 도착을 조회한다"
+      ]
     }
   ],
   "reasons": {

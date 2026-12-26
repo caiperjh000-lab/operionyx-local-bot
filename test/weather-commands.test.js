@@ -173,3 +173,61 @@ test("!교통(/교통): 설정한 정류소·역의 대구 실시간 교통 카�
   assert.match(text, /1호선 하양 방면 · 5분 후 도착 예정/);
   assert.match(text, /출처: 대구광역시 버스정보시스템\(BIS\) · 조회 시각 .* KST · 3시간마다 자동 갱신/);
 });
+
+test("!집(/집): 집 정류소를 등록하고 집 기준 버스 도착을 조회한다", async (t) => {
+  const cmds = bot.slashCommands({ totp: false, remote: false });
+  const homeCmd = cmds.find((c) => c.name === "집");
+  assert.ok(homeCmd, "/집 슬래시 명령");
+  assert.deepEqual(homeCmd.options.map((o) => o.name), ["등록", "보기", "버스", "삭제"]);
+  const sl = (sub, vals = {}) => bot.slashToText("집", (k) => vals[k] ?? "", sub);
+  assert.equal(sl("등록", { 정류소: " 동대구역 " }), "!home set 동대구역");
+  assert.equal(sl("보기"), "!home");
+  assert.equal(sl("버스"), "!home bus");
+  assert.equal(sl("삭제"), "!home del");
+  assert.equal(bot.normalizeCommand("!집"), "!home");
+  assert.equal(bot.normalizeCommand("!집 등록 동대구역"), "!home set 동대구역");
+  assert.equal(bot.normalizeCommand("!집 버스"), "!home bus");
+  assert.equal(bot.normalizeCommand("!집 삭제"), "!home del");
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname.endsWith("/bs/search")) {
+      assert.equal(u.searchParams.get("searchText"), "테스트정류소");
+      return good([
+        { bsId: "7000000001", bsNm: "테스트정류소", routeList: "156,402", ngisXPos: 1, ngisYPos: 2, substIds: "" },
+        { bsId: "7000000002", bsNm: "테스트정류소건너", routeList: "156" },
+      ]);
+    }
+    if (u.pathname.endsWith("/realtime/arr2/7000000001")) {
+      return good({ block: false, list: [{ routeNo: "156", arrList: [{ routeNo: "156", arrState: "3분", bsNm: "테스트정류소앞", bsGap: 4, prevBsGap: 3 }] }] });
+    }
+    throw new Error(`unexpected fetch ${u.hostname}${u.pathname}`);
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const replies = [];
+  const send = async (text) => {
+    const n = replies.length;
+    await bot.handleMessage(fakeMessage(text, replies));
+    return String(replies[n] ?? "");
+  };
+  assert.match(await send("!집"), /아직 등록된 집 정류소가 없어요/);
+  assert.match(await send("!버스 집"), /아직 등록된 집 정류소가 없어요/);
+  const registered = await send("!집 등록 테스트정류소");
+  assert.match(registered, /집 정류소를 등록했어요: \*\*테스트정류소\*\* \(ID 7000000001\)/);
+  assert.match(registered, /156,402/);
+  const homeFile = path.join(tmp, "state", "home.json");
+  assert.equal(JSON.parse(fs.readFileSync(homeFile, "utf8")).stop.id, "7000000001");
+  assert.match(await send("!집"), /집 정류소: 테스트정류소/);
+  const bus = await send("!집 버스");
+  assert.match(bus, /🚏 테스트정류소/);
+  assert.match(bus, /156: 3분 \(4개소 전, 직전 테스트정류소앞\)/);
+  const bus2 = await send("!버스 집");
+  assert.match(bus2, /🚏 테스트정류소/);
+  assert.match(await send("!집 삭제"), /삭제했어요: 테스트정류소/);
+  assert.equal(JSON.parse(fs.readFileSync(homeFile, "utf8")).stop, null);
+  assert.match(await send("!집 버스"), /아직 등록된 집 정류소가 없어요/);
+});

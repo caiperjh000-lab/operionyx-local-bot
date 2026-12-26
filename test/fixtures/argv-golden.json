@@ -683,6 +683,29 @@
       },
       { "name": "교통", "description": "설정한 정류소·역의 대구 실시간 교통 정보를 보여줘요" },
       {
+        "name": "집",
+        "description": "집 정류소를 등록하고 집 기준 버스 도착을 확인해요",
+        "options": [
+          {
+            "type": 1,
+            "name": "등록",
+            "description": "집 근처 버스 정류소를 등록해요",
+            "options": [
+              {
+                "type": 3,
+                "name": "정류소",
+                "description": "정류소 이름 (예: 동대구역)",
+                "required": true,
+                "max_length": 4000
+              }
+            ]
+          },
+          { "type": 1, "name": "보기", "description": "등록한 집 정류소를 보여줘요" },
+          { "type": 1, "name": "버스", "description": "집 정류소의 실시간 버스 도착을 보여줘요" },
+          { "type": 1, "name": "삭제", "description": "등록한 집 정류소를 지워요" }
+        ]
+      },
+      {
         "name": "날씨",
         "description": "실시간 날씨를 보여줘요 (기본: 설정한 지역)",
         "options": [
@@ -928,6 +951,29 @@
         ]
       },
       { "name": "교통", "description": "설정한 정류소·역의 대구 실시간 교통 정보를 보여줘요" },
+      {
+        "name": "집",
+        "description": "집 정류소를 등록하고 집 기준 버스 도착을 확인해요",
+        "options": [
+          {
+            "type": 1,
+            "name": "등록",
+            "description": "집 근처 버스 정류소를 등록해요",
+            "options": [
+              {
+                "type": 3,
+                "name": "정류소",
+                "description": "정류소 이름 (예: 동대구역)",
+                "required": true,
+                "max_length": 4000
+              }
+            ]
+          },
+          { "type": 1, "name": "보기", "description": "등록한 집 정류소를 보여줘요" },
+          { "type": 1, "name": "버스", "description": "집 정류소의 실시간 버스 도착을 보여줘요" },
+          { "type": 1, "name": "삭제", "description": "등록한 집 정류소를 지워요" }
+        ]
+      },
       {
         "name": "날씨",
         "description": "실시간 날씨를 보여줘요 (기본: 설정한 지역)",

@@ -77,8 +77,8 @@ import {
 import { executeWebTool, validateWebToolInput } from "./web-tools.js";
 import { fetchWeather, weatherBucketKey, weatherCard, WEATHER_DEFAULT_INTERVAL_HOURS, WEATHER_DEFAULT_LOCATION } from "./weather.js";
 import {
-  busLookup, busRouteCard, busStopCard, busTripCard, fetchTransitReport, parseBusStopConfig, parseSubwayStationConfig, parseTripArgs,
-  planBusTrip, planSubwayTrip, subwayStationCard, subwayStationReport, subwayTripCard, transitBucketKey, transitCard,
+  busLookup, busRouteCard, busStopCard, busTripCard, fetchBusStopArrivals, fetchTransitReport, kstDateTime, parseBusStopConfig, parseSubwayStationConfig, parseTripArgs,
+  planBusTrip, planSubwayTrip, searchBusStops, subwayStationCard, subwayStationReport, subwayTripCard, transitBucketKey, transitCard,
   TRANSIT_DEFAULT_INTERVAL_HOURS,
 } from "./transit.js";
 import { fetchUpdateDetails, fetchUpdateReport, updateBucketKey, updateCard, updateDetailCards, UPDATE_DEFAULT_INTERVAL_HOURS, UPDATE_SHOW_LIMIT } from "./updates.js";
@@ -549,6 +549,7 @@ if (TRANSIT_CHANNEL_ID && !TRANSIT_BUS_STOPS.length && !TRANSIT_SUBWAY_STATIONS.
   fail("TRANSIT_CHANNEL_ID를 쓰려면 TRANSIT_BUS_STOPS 또는 TRANSIT_SUBWAY_STATIONS에 하나 이상 지정해야 합니다.");
 }
 const TRANSIT_FILE = path.join(STATE_DIR, "transit.json");
+const HOME_FILE = path.join(STATE_DIR, "home.json");
 // ── 봇 업데이트 내역 (로컬 git 커밋, 지정한 채널에 몇 시간마다 자동 전송) ──
 const UPDATE_CHANNEL_ID = str("UPDATE_CHANNEL_ID");
 const UPDATE_INTERVAL_HOURS = int("UPDATE_INTERVAL_HOURS", UPDATE_DEFAULT_INTERVAL_HOURS, { min: 1, max: 24 });
@@ -763,7 +764,7 @@ const ENV_FILE = path.join(CONFIG_DIR, ".env");
 {
   const fixed = tightenFiles([
     ENV_FILE,
-    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "updates.json", "review.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
+    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "updates.json", "review.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
   ]);
   if (fixed.length) {
     console.warn(`[보안] 다른 사용자가 읽을 수 있던 파일의 권한을 '나만 읽기'로 좁혔습니다: ${fixed.map((f) => path.basename(f)).join(", ")}`);
@@ -964,6 +965,31 @@ const backgroundWebLearner = createBackgroundWebLearner({
 const weatherState = loadJson(WEATHER_FILE, {});
 // 마지막으로 교통 정보를 보낸 시간 구간(transit.json)도 기억해 같은 구간에 중복 발송하지 않는다.
 const transitState = loadJson(TRANSIT_FILE, {});
+// 집 기준 버스 정류소(home.json). 소유자가 !집 등록으로 지정한다.
+const homeState = loadJson(HOME_FILE, {});
+const HOME_ALIASES = new Set(["집", "우리집", "내집", "집앞"]);
+const isHomeAlias = (text) => HOME_ALIASES.has(String(text ?? "").replace(/\s+/g, ""));
+const homeStopInfo = () => {
+  const s = homeState?.stop;
+  if (!s || typeof s !== "object") return null;
+  const id = String(s.id ?? "").trim();
+  const name = String(s.name ?? "").replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!/^\d{6,14}$/.test(id) || !name) return null;
+  return { id, name, routes: String(s.routes ?? "").replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 200) };
+};
+const saveHomeState = () => trySave(HOME_FILE, homeState);
+async function replyHomeBus(msg) {
+  const home = homeStopInfo();
+  if (!home) return msg.reply("🏠 아직 등록된 집 정류소가 없어요. `!집 등록 정류소이름`으로 먼저 등록해 주세요. 예: `!집 등록 동대구역`");
+  try {
+    const report = await fetchBusStopArrivals(home.id);
+    log.info(`교통 조회(집 버스): user=${msg.authorId} stop=${home.id}`);
+    return await msg.reply(R(busStopCard({ query: home.name, stop: home, report, fetchedAt: new Date().toISOString(), otherStops: [] })));
+  } catch (e) {
+    log.warn(`교통 조회 실패(집 버스): ${e?.message || e}`);
+    return await msg.reply(`❌ ${R(String(e?.message || "집 정류소 버스 정보를 조회하지 못했어요.").slice(0, 200))}`);
+  }
+}
 // 마지막으로 보낸 업데이트 구간과 커밋(updates.json)을 기억해 새 커밋만 골라 알린다.
 const updateState = loadJson(UPDATE_FILE, {});
 const backupState = loadJson(BACKUP_FILE, {});
@@ -4235,6 +4261,7 @@ const KO_COMMANDS = {
   학습: "!learn", 금지어: "!banword", 차단도메인: "!bandomain", 지식: "!knowledge",
   // 대구 교통 (BIS) · 날씨
   버스: "!bus", 지하철: "!subway", 교통: "!transit", 날씨: "!weather",
+  집: "!home",
 };
 const KO_SUBCOMMANDS = {
   "!schedule": { 목록: "list", 삭제: "del" },
@@ -4251,6 +4278,7 @@ const KO_SUBCOMMANDS = {
   "!banword": { 추가: "add", 삭제: "del", 목록: "list" },
   "!bandomain": { 추가: "add", 삭제: "del", 목록: "list" },
   "!knowledge": { 추가: "add", 삭제: "del", 목록: "list", 찾기: "find", 수정: "edit" },
+  "!home": { 등록: "set", 설정: "set", 보기: "show", 삭제: "del", 해제: "del", 버스: "bus" },
 };
 
 /** 한국어 느낌표 명령을 영어 명령으로 바꾼다. 해당 없으면 그대로 돌려준다. */
@@ -4329,6 +4357,16 @@ export function slashCommands({ totp = !!TOTP_SECRET, remote = REMOTE } = {}) {
       ],
     },
     { name: "교통", description: "설정한 정류소·역의 대구 실시간 교통 정보를 보여줘요" },
+    {
+      name: "집",
+      description: "집 정류소를 등록하고 집 기준 버스 도착을 확인해요",
+      options: [
+        { type: OPT_SUB, name: "등록", description: "집 근처 버스 정류소를 등록해요", options: [textOpt("정류소", "정류소 이름 (예: 동대구역)")] },
+        { type: OPT_SUB, name: "보기", description: "등록한 집 정류소를 보여줘요" },
+        { type: OPT_SUB, name: "버스", description: "집 정류소의 실시간 버스 도착을 보여줘요" },
+        { type: OPT_SUB, name: "삭제", description: "등록한 집 정류소를 지워요" },
+      ],
+    },
     {
       name: "날씨",
       description: "실시간 날씨를 보여줘요 (기본: 설정한 지역)",
@@ -4439,6 +4477,12 @@ export function slashToText(name, opt, sub = null) {
       return q ? `!subway ${q}` : "!subway";
     }
     case "교통": return "!transit";
+    case "집": {
+      if (sub === "등록") return `!home set ${String(opt("정류소") ?? "").trim()}`.trim();
+      if (sub === "버스") return "!home bus";
+      if (sub === "삭제") return "!home del";
+      return "!home";
+    }
     case "날씨": {
       const loc = String(opt("지역") ?? "").trim();
       return loc ? `!weather ${loc}` : "!weather";
@@ -4484,6 +4528,15 @@ const BUS_HELP = [
   "`!버스 156` 노선 실시간 버스 위치 (노선 번호 검색)",
   "`!버스 동대구역 -> 반월당역` 출발→도착 버스 경로와 실시간 도착",
   "`!버스 정류장 이름` · `!버스 노선 번호`로 검색 종류를 정할 수 있어요.",
+  "`!집 등록 정류소이름` 집 정류소 등록 · `!집` 보기 · `!집 삭제`",
+  "`!버스 집` (또는 `!집 버스`) 집 정류소 실시간 도착 · `/집` 슬래시 명령",
+].join("\n");
+const HOME_HELP = [
+  "🏠 **집 정류소 등록** (대구 버스 BIS)",
+  "`!집 등록 정류소이름` 집 근처 정류소 등록 (예: `!집 등록 동대구역`)",
+  "`!집` 또는 `!집 보기` 등록한 집 정류소 보기",
+  "`!집 버스` · `!버스 집` 집 정류소 실시간 버스 도착",
+  "`!집 삭제` 등록한 집 정류소 지우기 · `/집` 슬래시 명령도 돼요.",
 ].join("\n");
 const SUBWAY_HELP = [
   "🚇 **대구 지하철 실시간 도착** (대구광역시 BIS)",
@@ -5103,6 +5156,81 @@ export async function handleMessage(msg) {
       stop();
     }
   }
+  // ── 집 기준 버스 정류소 등록 (!집 / !home) ──
+  if (text === "!home" || text.startsWith("!home ")) {
+    const [, ...args] = text.trim().split(/\s+/);
+    const sub = String(args.shift() ?? "").toLowerCase();
+    const arg = args.join(" ").trim();
+    if (!sub || sub === "show" || sub === "보기") {
+      const home = homeStopInfo();
+      if (!home) return msg.reply("🏠 아직 등록된 집 정류소가 없어요.\n`!집 등록 정류소이름`으로 등록해 주세요. 예: `!집 등록 동대구역`");
+      const lines = [
+        `🏠 **집 정류소: ${home.name}**`,
+        `정류소 ID: ${home.id}`,
+        home.routes ? `경유 노선: ${home.routes}` : "",
+        homeState.at && Number.isFinite(Date.parse(homeState.at)) ? `등록: ${kstDateTime(new Date(homeState.at))} KST` : "",
+        "실시간 도착 보기: `!집 버스` 또는 `!버스 집`",
+        "변경: `!집 등록 정류소이름` · 삭제: `!집 삭제`",
+      ].filter(Boolean);
+      return msg.reply(R(lines.join("\n")));
+    }
+    if (sub === "bus" || sub === "버스") {
+      const stopTyping = typeof msg.typing === "function" ? msg.typing() : () => {};
+      try {
+        return await replyHomeBus(msg);
+      } finally {
+        stopTyping();
+      }
+    }
+    if (sub === "del" || sub === "delete" || sub === "삭제" || sub === "해제") {
+      const home = homeStopInfo();
+      if (!home) return msg.reply("등록된 집 정류소가 없어요.");
+      const before = { stop: homeState.stop, by: homeState.by, at: homeState.at };
+      homeState.stop = null;
+      if (!saveHomeState()) {
+        Object.assign(homeState, before);
+        return msg.reply("⚠️ 집 정류소를 저장하지 못했어요. 상태 폴더 권한과 디스크 공간을 확인하세요.");
+      }
+      log.info(`집 정류소 삭제: user=${msg.authorId} stop=${home.id}`);
+      return msg.reply(`🏠 집 정류소 등록을 삭제했어요: ${home.name}`);
+    }
+    if (sub === "set" || sub === "등록" || sub === "설정" || sub === "add") {
+      if (!arg) return msg.reply("등록할 정류소 이름을 적어 주세요. 예: `!집 등록 동대구역`\n정류소 이름은 `!버스 정류장 이름`으로 확인할 수 있어요.");
+      const stopTyping = typeof msg.typing === "function" ? msg.typing() : () => {};
+      try {
+        const results = await searchBusStops(arg.slice(0, 60));
+        if (!results.length) {
+          return await msg.reply(`🔎 '${arg.slice(0, 60)}' 정류소를 찾지 못했어요.\n정류소 이름을 확인해 다시 등록해 주세요. 예: \`!집 등록 동대구역\``);
+        }
+        const pick = results[0];
+        const before = { stop: homeState.stop, by: homeState.by, at: homeState.at };
+        const stop = { id: pick.id, name: pick.name, routes: String(pick.routes ?? "").slice(0, 200) };
+        homeState.stop = stop;
+        homeState.by = String(msg.authorId ?? "");
+        homeState.at = new Date().toISOString();
+        if (!saveHomeState()) {
+          Object.assign(homeState, before);
+          return await msg.reply("⚠️ 집 정류소를 저장하지 못했어요. 상태 폴더 권한과 디스크 공간을 확인하세요.");
+        }
+        log.info(`집 정류소 등록: user=${msg.authorId} stop=${stop.id}`);
+        const others = results.slice(1, 4).map((s) => `${s.name} (${s.id})`);
+        const lines = [
+          `🏠 집 정류소를 등록했어요: **${stop.name}** (ID ${stop.id})`,
+          stop.routes ? `경유 노선: ${stop.routes}` : "",
+          "이제 `!집 버스` 또는 `!버스 집`으로 실시간 버스를 볼 수 있어요.",
+          others.length ? `다른 후보: ${others.join(" · ")} (더 정확한 이름으로 다시 등록할 수 있어요)` : "",
+        ].filter(Boolean);
+        return await msg.reply(R(lines.join("\n")));
+      } catch (e) {
+        log.warn(`집 정류소 등록 실패: ${e?.message || e}`);
+        return await msg.reply(`❌ ${R(String(e?.message || "정류소를 검색하지 못했어요.").slice(0, 200))}`);
+      } finally {
+        stopTyping();
+      }
+    }
+    return msg.reply(HOME_HELP);
+  }
+
   // ── 지금 대구 실시간 교통 (설정한 정류소·역) ──
   if (text === "!transit" || text.startsWith("!transit ")) {
     if (!TRANSIT_BUS_STOPS.length && !TRANSIT_SUBWAY_STATIONS.length) {
@@ -5127,13 +5255,24 @@ export async function handleMessage(msg) {
   // ── 대구 버스·지하철 실시간 (대구 BIS) ──
   if (text === "!bus" || text.startsWith("!bus ")) {
     const arg = text.slice("!bus".length).trim();
-    if (!arg) return msg.reply(BUS_HELP);
-    const stop = typeof msg.typing === "function" ? msg.typing() : () => {};
+    if (!arg && !homeStopInfo()) return msg.reply(BUS_HELP);
+    const stopTyping = typeof msg.typing === "function" ? msg.typing() : () => {};
     try {
+      if (!arg) return await replyHomeBus(msg);
       const trip = parseTripArgs(arg);
       if (trip) {
-        const report = await planBusTrip(trip.from, trip.to);
-        log.info(`교통 조회(버스 경로): user=${msg.authorId} from=${trip.from.slice(0, 30)} to=${trip.to.slice(0, 30)}`);
+        const fromHome = isHomeAlias(trip.from);
+        const toHome = isHomeAlias(trip.to);
+        let from = trip.from;
+        let to = trip.to;
+        if (fromHome || toHome) {
+          const home = homeStopInfo();
+          if (!home) return await msg.reply("🏠 아직 등록된 집 정류소가 없어요. `!집 등록 정류소이름`으로 먼저 등록해 주세요.");
+          if (fromHome) from = home.name;
+          if (toHome) to = home.name;
+        }
+        const report = await planBusTrip(from, to);
+        log.info(`교통 조회(버스 경로): user=${msg.authorId} from=${from.slice(0, 30)} to=${to.slice(0, 30)}`);
         return await msg.reply(R(busTripCard(report)));
       }
       let mode = "auto";
@@ -5143,7 +5282,8 @@ export async function handleMessage(msg) {
         query = sub[2].trim();
         mode = sub[1] === "정류장" ? "stop" : "route";
       }
-      if (!query) return msg.reply(BUS_HELP);
+      if (!query) return await msg.reply(BUS_HELP);
+      if (isHomeAlias(query)) return await replyHomeBus(msg);
       const result = await busLookup(query, { mode });
       if (result.kind === "stop") {
         log.info(`교통 조회(버스 정류소): user=${msg.authorId} stop=${result.stop.id}`);
@@ -5158,7 +5298,7 @@ export async function handleMessage(msg) {
       log.warn(`교통 조회 실패(버스): ${e?.message || e}`);
       return await msg.reply(`❌ ${R(String(e?.message || "버스 정보를 조회하지 못했어요.").slice(0, 200))}`);
     } finally {
-      stop();
+      stopTyping();
     }
   }
   if (text === "!subway" || text.startsWith("!subway ")) {
