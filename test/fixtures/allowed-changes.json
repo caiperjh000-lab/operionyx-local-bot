@@ -9,64 +9,24 @@
   "cases": [],
   "lines": [
     {
-      "file": "test/web-learning.test.js",
-      "line": "import { emptyLearning, handleLearningCommand, saveLearning, searchKnowledge, formatKnowledgeContext } from \"../learning.js\";",
-      "reason": "계속 데이터 쌓기 시험에 필요한 loadLearning을 import에 추가"
+      "file": "test/crossplatform.test.js",
+      "line": "    for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(dir, f));",
+      "reason": "새 모듈 weather.js를 시험용 봇 폴더 복사 목록에 추가"
     },
     {
-      "file": "test/web-learning.test.js",
-      "line": "  MAX_AUTO_TOPICS, MAX_WEB_TOPICS, addWebTopic, canonicalSource, createAutoWebLearner, createBackgroundWebLearner, formatLearningActivity,",
-      "reason": "계속 데이터 쌓기 시험에 필요한 TOPIC_QUEUE_MAX·TOPIC_SEARCHED_MAX·enqueueTopicExpansion·topicBase를 import에 추가"
+      "file": "test/discord-glue.test.js",
+      "line": "  for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"ui.js\", \"version.js\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
+      "reason": "새 모듈 weather.js를 시험용 봇 폴더 복사 목록에 추가"
     },
     {
-      "file": "test/web-learning.test.js",
-      "line": "  formatWebLearnResult, formatWebTopics, inferRecency, learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, planAutoWebLearning,",
-      "reason": "계속 데이터 쌓기 시험에 필요한 TOPIC_QUEUE_MAX·TOPIC_SEARCHED_MAX·enqueueTopicExpansion·topicBase를 import에 추가"
+      "file": "test/local-agent.test.js",
+      "line": "for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"ui.js\", \"version.js\", \"package.json\"]) {",
+      "reason": "새 모듈 weather.js를 시험용 봇 폴더 복사 목록에 추가"
     },
     {
-      "file": "test/web-learning.test.js",
-      "line": "  recordLearningActivity,",
-      "reason": "계속 데이터 쌓기 시험에 필요한 TOPIC_QUEUE_MAX·TOPIC_SEARCHED_MAX·enqueueTopicExpansion·topicBase를 import에 추가"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "    learn: async (st, query, opts) => { calls.push({ query, ...opts }); return results[query] || { ok: false, error: \"예상 밖 질문\" }; },",
-      "reason": "배경 학습기 시험이 심화 질문 성공과 새 페이지 제목 전달을 흉내 내도록 가짜 학습 함수를 확장"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "  // 2회차: 최근 시도한 질문은 건너뛰고, 기한이 된 자동 주제가 실패해도 기록을 남긴다",
-      "reason": "배경 학습기가 심화 질문 대기열을 처리하도록 바뀐 만큼 2회차 처리 결과·활동 순서를 검증하도록 수정"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "  assert.deepEqual(r.processed.map((p) => [p.kind, p.topic, p.ok]), [[\"topic\", \"자동 주제\", false]]);",
-      "reason": "배경 학습기가 심화 질문 대기열을 처리하도록 바뀐 만큼 2회차 처리 결과·활동 순서를 검증하도록 수정"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "  assert.equal(state.activity.at(-1).ok, false);",
-      "reason": "배경 학습기가 심화 질문 대기열을 처리하도록 바뀐 만큼 2회차 처리 결과·활동 순서를 검증하도록 수정"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "  assert.match(state.activity.at(-1).note, /검색 시간 초과/);",
-      "reason": "배경 학습기가 심화 질문 대기열을 처리하도록 바뀐 만큼 2회차 처리 결과·활동 순서를 검증하도록 수정"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "  // 3회차: 할 일이 없으면 아무것도 하지 않고 저장도 안 함",
-      "reason": "배경 학습기가 심화 질문 대기열을 처리하도록 바뀐 만큼 2회차 처리 결과·활동 순서를 검증하도록 수정"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "  r = await learner.runCycle(state);",
-      "reason": "심화 대기열이 남은 주제 대신 빈 상태로 '할 일 없음'을 검증하도록 수정"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "  assert.deepEqual(searchCalls, [{ query: \"테스트 소식\", count: 3, recency: \"day\" }]);",
-      "reason": "한국어 주제를 외국 자료와 함께 찾느라 검색 호출이 두 번(원래 검색어 + 전 세계 검색)으로 늘어난 것을 검증하도록 수정"
+      "file": "test/startup.test.js",
+      "line": "for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
+      "reason": "새 모듈 weather.js를 시험용 봇 폴더 복사 목록에 추가"
     }
   ],
   "tools": []

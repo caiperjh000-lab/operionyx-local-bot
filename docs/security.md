@@ -156,6 +156,7 @@ ALLOWED_TOOLS=Read,Edit,Write,Glob,Grep,Bash(npm test),Bash(node --test *),WebSe
 - 금지어는 띄어쓰기·점·밑줄·기호 제거와 흔한 숫자/기호 바꿔치기(NFKC 정규화 포함)를 거친 뒤 비교해 단순 변형을 피해 갈 수 없게 합니다. 부분 일치이므로 `보지`·`자지`·`새끼`처럼 평범한 말에 섞이는 표현은 결합형만 목록에 두는 것이 안전합니다.
 - 금지어는 `AUTOMOD_WORD_WINDOW_MIN`분(기본 10분) 안에 `AUTOMOD_WORD_STRIKES`회(기본 3회) 누적되면 `AUTOMOD_TIMEOUT_MIN`분 타임아웃하고 횟수를 비웁니다. 그 전에는 메시지 삭제와 경고만 합니다. 초대 링크·차단 도메인·IP 링크·도배는 바로 타임아웃합니다.
 - 자동 조치는 `audit.log`에 `자동 모더레이션:` 줄(길드·채널·사용자·종류·사유·타임아웃)로 남고, 비밀값 가리기(`REDACT_SECRETS`)가 적용됩니다. 채널 안내는 `allowedMentions.parse=[]`라 `@everyone`을 부르지 않습니다.
+- **실시간 날씨**: `WEATHER_CHANNEL_ID`가 있으면 봇이 Open-Meteo(공개 HTTPS API, 키 없음)에 지역 이름·좌표와 날씨를 요청해 지정 채널에 카드로 보냅니다. 외부에서 받은 값은 숫자와 짧은 날씨 설명으로만 골라 쓰고, 페이지 내용·지시를 실행하지 않습니다. 지역 이름(`WEATHER_LOCATION`)은 Open-Meteo 지명 검색에만 전달되며, `WEATHER_CHANNEL_ID`는 채널 ID일 뿐 비밀값이 아닙니다. 날씨 요청에는 15초 시간 제한이 있고, 실패하면 로그만 남기고 다음 주기에 다시 시도합니다. **정확성 검사**: API가 준 단위가 표시 단위(`°C`, `%`, `mm`, `km/h`)와 다르면 거부하고, 관측 시각(`current.time`·`utc_offset_seconds`)을 확인할 수 없거나 현재보다 3시간 넘게 오래됐거나 30분 넘게 미래면 오래된·잘못된 자료로 보고 전송하지 않습니다. 빠진 값은 0으로 바꾸지 않고 `정보 없음`으로 표시합니다.
 - **자동 환영·자동 역할·퇴장 기록**은 설정한 경우에만 **Server Members Intent**(디스코드의 특권 인텐트)를 요청합니다. 쓰지 않으면 인텐트를 요청하지 않습니다. 자동 역할은 봇 역할이 대상 역할보다 위에 있어야 하고, 실패는 로그에 남깁니다.
 - 자동 환영 문구의 `{user}`는 새 멤버 멘션으로 바뀌며, 그 멤버 한 명에게만 알림이 갑니다(`allowedMentions.users=[id]`).
 - `AUTOMOD_BLOCKED_DOMAINS`는 알려진 성인·도박·악성 다운로드 사이트 도메인을 하위 도메인과 http 없는 표기까지 막고, `AUTOMOD_BLOCK_IP_LINKS`는 IP 주소를 직접 가리키는 링크를 막습니다. 고정 목록은 새로 생기는 피싱·악성 사이트를 모두 알 수 없으므로, 강하게 막으려면 `AUTOMOD_BLOCK_LINKS=true`로 허용 도메인만 통과시키세요.

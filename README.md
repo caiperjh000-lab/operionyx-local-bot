@@ -28,6 +28,7 @@
 - **다른 사용자와 기본 대화**: `GUEST_CHAT=true`이면 허용 목록에 없는 서버 멤버도 멘션·DM·`/작업`으로 로컬 모델과 도구 없는 기본 대화를 할 수 있습니다.
 - **학습하는 봇**: `배워: 내용`, `!지식 추가 질문 | 답변`, `!학습 자료`, `!학습 URL`, `KNOWLEDGE_DIR` 폴더로 생활·전문 과목·코딩 지식을 가르치면 봇이 관련 자료를 찾아 답합니다. `!금지어`·`!차단도메인`으로 학습한 규칙은 자동 모더레이션에 바로 적용되고, `!학습 내보내기`로 파인튜닝용 초안 데이터를 만들 수 있습니다 (모두 소유자 전용).
 - **자동 서버 관리**: `AUTOMOD=true`이면 초대 링크·금지어·도배를 자동으로 감지해 메시지를 지우고(설정 시) 타임아웃합니다. `WELCOME_CHANNEL_ID`·`AUTO_ROLE_IDS`·`LEAVE_LOG_CHANNEL_ID`로 자동 환영·자동 역할·퇴장 기록도 켤 수 있습니다.
+- **실시간 날씨**: `WEATHER_CHANNEL_ID`를 정하면 지정한 채널에 현재 날씨·오늘/내일 예보·다음 시간대 날씨를 `WEATHER_INTERVAL_HOURS`(기본 3시간)마다 자동으로 보냅니다 (Open-Meteo, API 키 불필요).
 - **안전장치**: 작업 폴더 밖과 `.env` 같은 비밀 파일은 막혀 있고, 허용한 도구와 승인 규칙 안에서만 실행합니다. 게스트 대화와 서버 관리 권한은 따로 막혀 있습니다.
 - **선택 기능**: 명령을 디스코드 버튼으로 허용·거부하기, 오너·리뷰어·중재자를 각자의 이름으로 보이기, 다른 기기(우분투 등)에 접속해 관리하기.
 
@@ -287,6 +288,22 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 
 - 이 기능을 하나라도 켜면 봇이 **Server Members Intent**를 요청합니다. 디스코드 개발자 포털 → Bot → Privileged Gateway Intents에서 **Server Members Intent**를 먼저 켜야 봇이 켜집니다. 모두 비워 두면 요청하지 않습니다.
 
+## 실시간 날씨 (자동 전송)
+
+`WEATHER_CHANNEL_ID`를 지정하면 봇이 **Open-Meteo**(무료, API 키 없음)에서 날씨를 받아 지정한 디스코드 채널에 카드로 자동 전송합니다. 이 저장소의 운용 설정은 `OPERIONYX HQ` 서버의 `02 — WEATHER` 카테고리 아래 **`🌦️・실시간-날씨`** 채널이며, **3시간마다** 보냅니다.
+
+| 설정 | 기본값 | 하는 일 |
+|---|---|---|
+| `WEATHER_CHANNEL_ID` | (비어 있음) | 날씨를 받을 디스코드 채널 ID. 비우면 날씨 자동 전송 끔 |
+| `WEATHER_LOCATION` | `Seoul` | 날씨 지역. Open-Meteo 지명 검색을 쓰므로 영문 권장(`Seoul`, `Busan`, `Incheon`, `Daegu`, `Daejeon`, `Gwangju`, `Ulsan`, `Jeju` 등). 주요 한글 도시 이름(`서울`, `부산` …)도 지원 |
+| `WEATHER_INTERVAL_HOURS` | `3` | 몇 시간마다 보낼지 (1~24) |
+
+- 카드에는 **현재 날씨(체감·습도·바람·강수)**, **오늘 최저/최고·강수확률**, **다음 시간대(3·6·9시간 뒤)**, **내일 예보**, 출처·기준 시각이 들어갑니다.
+- 봇을 켰을 때 그 시간 구간에 아직 안 보냈으면 바로 한 번 보내고, 이후 `WEATHER_INTERVAL_HOURS`시간 구간(예: 3시간이면 0~3시, 3~6시 …)이 바뀔 때마다 1분 안에 전송합니다. 마지막 발송 구간은 `STATE_DIR/weather.json`에 저장되어 같은 구간에 다시 켜도 중복 발송하지 않습니다.
+- 봇에 해당 채널의 **메시지 보내기** 권한이 있어야 하고, 카드(임베드) 권한이 없으면 같은 내용을 글로 보냅니다. 날씨를 못 받아오면 로그에 경고를 남기고 다음 확인 때 다시 시도합니다.
+- **정확한 자료만 표시**: Open-Meteo가 준 값만 그대로 쓰고 값을 지어내지 않습니다. 빠진 값은 `정보 없음`이라고 적고, API가 준 단위가 표시 단위(`°C`, `%`, `mm`, `km/h`)와 다르면 그 자료를 거부합니다. 관측 시각이 현재보다 **3시간 넘게 오래됐거나 30분 넘게 미래**면 오래된·잘못된 자료로 보고 보내지 않으며 다음 확인 때 다시 시도합니다. 다만 날씨 예보 자체는 기상 모델 기반이라 100% 일치를 보장하지 않으므로, 중요한 결정은 기상청 등 공식 정보도 함께 확인하세요.
+- 지역·간격을 바꾸려면 `.env`의 `WEATHER_LOCATION`·`WEATHER_INTERVAL_HOURS`를 고치고 봇을 다시 켭니다. 날씨를 끄려면 `WEATHER_CHANNEL_ID`를 비우세요.
+
 ## 다른 사용자와 기본 대화 (게스트)
 
 `.env`에 `GUEST_CHAT=true`를 넣으면 `ALLOWED_USER_IDS`에 없는 다른 사용자도 로컬 모델과 **기본적인 대화**를 할 수 있습니다 (`AGENT_BACKEND=local` 전용).
@@ -351,6 +368,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | 학습할 지식 폴더 정하기 | `KNOWLEDGE_DIR` (비우면 `STATE_DIR/knowledge`, 글·코드 파일을 읽음) |
 | 실시간 웹 검색·학습 끄기 | `AUTO_WEB_LEARN=false` (기본 `true`, 로컬 백엔드 소유자 대화에서만 자동) |
 | 배경 학습 간격·개수 | `AUTO_WEB_LEARN_INTERVAL_MIN=15` (0=배경 학습 끔), `AUTO_WEB_LEARN_BATCH=2` (1~5) |
+| 실시간 날씨 채널·지역·간격 | `WEATHER_CHANNEL_ID`, `WEATHER_LOCATION=Seoul`, `WEATHER_INTERVAL_HOURS=3` (1~24) |
 | 서버 관리자를 나만으로 제한 | `SERVER_ADMIN_USER_IDS=내_사용자_ID` (비우면 `ALLOWED_USER_IDS` 전체) |
 | 자동 모더레이션 | `AUTOMOD=true`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCK_LINKS`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_SPAM_COUNT`, `AUTOMOD_TIMEOUT_MIN`, `AUTOMOD_WORD_STRIKES`, `AUTOMOD_WORD_WINDOW_MIN` |
 | 자동 환영·자동 역할 | `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` (Server Members Intent 필요) |
@@ -457,7 +475,7 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (576개: 통과 545, 건너뜀 31, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (581개: 통과 550, 건너뜀 31, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
@@ -468,6 +486,7 @@ node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재�
 - `test/server-admin.test.js`는 서버 관리 명령(권한·사유·감사 로그·슬래시 변환)과 게스트 기본 대화(도구 없음·대화 분리·소유자 명령 차단·하루 한도·공개 지식 범위)를 가짜 길드와 가짜 로컬 모델 서버로 확인합니다.
 - `test/learning.test.js`는 학습 금지어·차단 도메인 후보/적용, FAQ·대화 취향, 지식 자료(노트·폴더 동기화·URL)·검색, 복습 후보, 파인튜닝용 JSONL 내보내기와 비밀값 거부·가리기를 확인합니다.
 - `test/web-learning.test.js`는 실시간 웹 검색·페이지 읽기 결과 저장·갱신, 실패 시 검색 요약 대체, 자동 웹 학습 판단·쿨다운·동시 실행 방지, `!학습 웹` 옵션과 명령 처리, 관심 주제 추가·한도·활동 기록, 배경 학습기의 우선순위·질문 해결·재시도·동시 실행 방지, 심화 질문 대기열·새 페이지 제목 확장·지식 1000개 한도, 한국어 주제 번역·외국 자료 함께 검색·전 세계 검색 옵션을 가짜 검색·페이지로 확인합니다.
+- `test/weather.test.js`는 날씨 코드 설명, 시간대별 발송 구간 계산, 한글·영문 지명 검색, 예보 응답 파싱, 오래된·미래·단위 불일치 자료 거부, 빠진 값의 `정보 없음` 표시, 디스코드 날씨 카드 내용을 가짜 Open-Meteo 응답으로 확인합니다.
 - `flow`·`real` 시험은 임시 폴더에서 돌고 끝나면 지웁니다. 실제 작업 폴더와 디스코드는 건드리지 않습니다.
 - `.env`가 있는 폴더에서는 `node tools/check-tests.mjs`가 의도적으로 실행되지 않습니다 (실사용 설정 보호). 기준선 시험 도구는 `.env`가 없는 복사본에서 실행하세요.
 - 자세한 내용은 [기능 시험](docs/testing.md)에 있습니다.

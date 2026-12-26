@@ -75,6 +75,7 @@ import {
   getLearnedRules, handleLearningCommand, hasKnowledgeFor, loadLearning, recordOpenQuestion, saveLearning, syncKnowledgeFolder,
 } from "./learning.js";
 import { executeWebTool, validateWebToolInput } from "./web-tools.js";
+import { fetchWeather, weatherBucketKey, weatherCard, WEATHER_DEFAULT_INTERVAL_HOURS, WEATHER_DEFAULT_LOCATION } from "./weather.js";
 import {
   addWebTopic, createAutoWebLearner, createBackgroundWebLearner, enqueueTopicExpansion, formatLearningActivity, formatWebLearnResult, formatWebTopics,
   learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, recordLearningActivity,
@@ -494,6 +495,12 @@ const SCHEDULES_FILE = path.join(STATE_DIR, "schedules.json");
 const HOSTS_FILE = path.join(STATE_DIR, "hosts.json");
 const USAGE_FILE = path.join(STATE_DIR, "usage.json");
 const LOG_FILE = path.join(STATE_DIR, "audit.log");
+// ── 실시간 날씨 (Open-Meteo, 지정한 채널에 몇 시간마다 자동 전송) ──
+const WEATHER_CHANNEL_ID = str("WEATHER_CHANNEL_ID");
+const WEATHER_LOCATION = str("WEATHER_LOCATION", WEATHER_DEFAULT_LOCATION) || WEATHER_DEFAULT_LOCATION;
+const WEATHER_INTERVAL_HOURS = int("WEATHER_INTERVAL_HOURS", WEATHER_DEFAULT_INTERVAL_HOURS, { min: 1, max: 24 });
+if (WEATHER_LOCATION.length > 80 || /[\x00-\x1f\x7f]/.test(WEATHER_LOCATION)) fail("WEATHER_LOCATION은 제어 문자 없는 80자 이하의 지역 이름이어야 합니다.");
+const WEATHER_FILE = path.join(STATE_DIR, "weather.json");
 
 if (!TOKEN) fail("DISCORD_BOT_TOKEN이 비어 있습니다. `npm run setup`을 실행하면 물음에 답하면서 설정할 수 있습니다 (또는 .env에 봇 토큰을 직접 넣으세요).");
 
@@ -696,7 +703,7 @@ const ENV_FILE = path.join(CONFIG_DIR, ".env");
 {
   const fixed = tightenFiles([
     ENV_FILE,
-    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
+    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
   ]);
   if (fixed.length) {
     console.warn(`[보안] 다른 사용자가 읽을 수 있던 파일의 권한을 '나만 읽기'로 좁혔습니다: ${fixed.map((f) => path.basename(f)).join(", ")}`);
@@ -892,6 +899,8 @@ const backgroundWebLearner = createBackgroundWebLearner({
   log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
   batchSize: BACKGROUND_WEB_LEARN_BATCH,
 });
+// 마지막으로 날씨를 보낸 시간 구간(weather.json)을 기억해, 같은 구간에 다시 켜도 중복 발송하지 않는다.
+const weatherState = loadJson(WEATHER_FILE, {});
 // 복원 직후처럼 지식 폴더가 새로 만들어졌을 뿐일 때는 learning.json에 남은 파일 자료를 지우지 않는다.
 let knowledgeFolderReady = fs.existsSync(KNOWLEDGE_DIR);
 const syncKnowledgeNow = () => {
@@ -4344,6 +4353,7 @@ export function settingsSummary() {
     `  게스트 대화      ${GUEST_CHAT ? `켬 (도구 없는 기본 대화${GUEST_CHANNEL_IDS.size ? `, 채널 ${GUEST_CHANNEL_IDS.size}개` : ""}, 하루 ${GUEST_DAILY_LIMIT || "무제한"}회)` : "끔"}`,
     `  자동 관리        자동 모더레이션 ${AUTOMOD ? `켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 차단 도메인 ${AUTOMOD_BLOCKED_DOMAINS.length}개 · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 금지어 ${AUTOMOD_WORD_STRIKES || "타임아웃 없음"}회/${AUTOMOD_WORD_WINDOW_MIN}분 · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)` : "끔"} · 환영 ${WELCOME_CHANNEL_ID ? "켬" : "끔"} · 자동 역할 ${AUTO_ROLE_IDS.size ? `${AUTO_ROLE_IDS.size}개` : "없음"}`,
     `  학습             금지어 +${learning.words.length} · 도메인 +${learning.domains.length} · 지식 ${learning.knowledge.length}개(공개 ${learning.knowledge.filter((k) => k.public).length}) · FAQ ${learning.faq.length} · 취향 ${learning.preferences.length} · 관심 주제 ${learning.topics.length} · 자동 웹 학습 ${AUTO_WEB_LEARN ? `켬(배경 ${BACKGROUND_WEB_LEARN_MIN ? `${BACKGROUND_WEB_LEARN_MIN}분마다` : "끔"})` : "끔"} · 지식 폴더 ${KNOWLEDGE_DIR}`,
+    `  날씨             ${WEATHER_CHANNEL_ID ? `켬 (${WEATHER_LOCATION}, ${WEATHER_INTERVAL_HOURS}시간마다)` : "끔"}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
     `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)}`,
@@ -5293,6 +5303,39 @@ async function start() {
       setTimeout(runBackgroundLearning, 60_000).unref?.();
       setInterval(runBackgroundLearning, BACKGROUND_WEB_LEARN_MIN * 60_000).unref?.();
       log.info(`배경 웹 학습: ${BACKGROUND_WEB_LEARN_MIN}분마다 최대 ${BACKGROUND_WEB_LEARN_BATCH}개 (관심 주제·복습 질문)`);
+    }
+
+    // 실시간 날씨: 켜져 있으면 1분마다 확인해, WEATHER_INTERVAL_HOURS시간 구간이 바뀌면 지정 채널에 카드를 보낸다.
+    // 처음 켰을 때(또는 그 구간에 아직 안 보냈을 때)는 바로 한 번 보낸다.
+    if (WEATHER_CHANNEL_ID) {
+      let weatherSending = false;
+      const sendWeatherUpdate = async () => {
+        if (closing || weatherSending) return;
+        const key = weatherBucketKey(new Date(), WEATHER_INTERVAL_HOURS, TIMEZONE);
+        if (weatherState.lastKey === key) return;
+        weatherSending = true;
+        try {
+          const report = await fetchWeather(WEATHER_LOCATION);
+          const channel = await client.channels.fetch(WEATHER_CHANNEL_ID).catch(() => null);
+          if (!channel || typeof channel.send !== "function") {
+            log.warn(`날씨 채널을 찾지 못했어요: ${WEATHER_CHANNEL_ID}`);
+            return;
+          }
+          await sendOut((payload) => channel.send(payload), weatherCard(report, { intervalHours: WEATHER_INTERVAL_HOURS }), { embed: canEmbed(channel) });
+          weatherState.lastKey = key;
+          weatherState.sentAt = new Date().toISOString();
+          weatherState.place = report.place;
+          trySave(WEATHER_FILE, weatherState);
+          log.info(`날씨 전송: ${report.place} ${report.current.temp}°C (${key})`);
+        } catch (e) {
+          log.warn(`날씨를 보내지 못했어요: ${e?.message || e}`);
+        } finally {
+          weatherSending = false;
+        }
+      };
+      setTimeout(sendWeatherUpdate, 3000).unref?.();
+      setInterval(sendWeatherUpdate, 60_000).unref?.();
+      log.info(`실시간 날씨: ${WEATHER_LOCATION} · ${WEATHER_INTERVAL_HOURS}시간마다 자동 전송`);
     }
 
     setInterval(() => {

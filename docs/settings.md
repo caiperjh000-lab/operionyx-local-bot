@@ -123,6 +123,7 @@ LOCAL_MEMORY_DIR=
 | 지식 폴더 바꾸기 | `KNOWLEDGE_DIR=폴더 경로` (비우면 `STATE_DIR/knowledge`) | [학습](usage.md#학습-소유자-전용) |
 | 실시간 웹 검색·학습 끄기 | `AUTO_WEB_LEARN=false` (기본 `true`) | [실시간 웹 검색 학습](usage.md#실시간-웹-검색-학습) |
 | 말 안 해도 배경 학습 조절 | `AUTO_WEB_LEARN_INTERVAL_MIN=15` (0=끔), `AUTO_WEB_LEARN_BATCH=2` | [배경 학습](usage.md#말을-걸지-않아도-배경-학습) |
+| 실시간 날씨 채널·지역·간격 | `WEATHER_CHANNEL_ID`, `WEATHER_LOCATION=Seoul`, `WEATHER_INTERVAL_HOURS=3` | [실시간 날씨](usage.md#실시간-날씨-자동-전송) |
 | 자동 모더레이션 켜기 | `AUTOMOD=true`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_TIMEOUT_MIN`, `AUTOMOD_WORD_STRIKES`, `AUTOMOD_WORD_WINDOW_MIN` | [자동 서버 관리](usage.md#자동-서버-관리) |
 | 자동 환영·자동 역할 | `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` | [자동 서버 관리](usage.md#자동-서버-관리) |
 | 진행 상황 알림을 덜 자주 받기 | `PROGRESS_REPORT_SEC=300` (0이면 끔) | [진행 상황 표시](usage.md#진행-상황-표시) |
@@ -143,6 +144,7 @@ LOCAL_MEMORY_DIR=
 | 자동 관리 | `AUTOMOD`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCK_LINKS`, `AUTOMOD_ALLOWED_LINKS`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_SPAM_COUNT`, `AUTOMOD_SPAM_WINDOW_SEC`, `AUTOMOD_TIMEOUT_MIN`, `AUTOMOD_WORD_STRIKES`, `AUTOMOD_WORD_WINDOW_MIN`, `AUTOMOD_LOG_CHANNEL_ID`, `AUTOMOD_NOTICE`, `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` | 자동 모더레이션(금지어 누적→삭제/타임아웃, 초대 링크·차단 도메인·IP 링크·링크·도배 → 삭제/타임아웃, 소유자도 예외 아님·관리자는 예외)과 자동 환영·자동 역할·퇴장 기록. 환영·역할을 쓰려면 Server Members Intent 필요 |
 | 로컬 모델 | `LOCAL_BASE_URL`, `LOCAL_MODEL`, `LOCAL_API_KEY`, `LOCAL_CONTEXT_WINDOW`, `LOCAL_MEMORY_DIR` | `AGENT_BACKEND=local`일 때 쓸 서버 주소·모델·키·컨텍스트 크기·기억 폴더 |
 | 학습 | `KNOWLEDGE_DIR`, `AUTO_WEB_LEARN`, `AUTO_WEB_LEARN_INTERVAL_MIN`, `AUTO_WEB_LEARN_BATCH` | 지식으로 읽을 글·코드 파일 폴더(비우면 `STATE_DIR/knowledge`), 소유자 질문의 실시간 웹 검색·학습(기본 `true`), 말을 걸지 않아도 도는 배경 학습 간격(기본 15분, 0=끔)과 한 번에 처리할 개수(기본 2). 학습 상태는 `STATE_DIR/learning.json`, 명령은 소유자 전용 |
+| 날씨 | `WEATHER_CHANNEL_ID`, `WEATHER_LOCATION`, `WEATHER_INTERVAL_HOURS` | 실시간 날씨를 보낼 디스코드 채널(비우면 끔), 지역(기본 `Seoul`), 전송 간격(1~24시간, 기본 3). 출처 Open-Meteo, API 키 없음 |
 | 권한 | `PERMISSION_MODE`, `ALLOWED_TOOLS`, `DENY_RULES`, `MINIMAL_TOOLS` | 오너가 쓸 수 있는 도구(파일·셸·`WebSearch`/`WebFetch`)와 금지 규칙 |
 | 실행 | `MODEL`, `MAX_TURNS`, `TIMEOUT_SEC`, `DAILY_RUN_LIMIT`, `CLAUDE_EXTRA_ARGS` | 모델, 한 번에 쓸 최대 턴 수, 시간 제한, 하루 실행 한도, 추가 실행 옵션 |
 | 알림 | `PROGRESS`, `PROGRESS_INTRO`, `PROGRESS_REPORT_SEC`, `REPORT_GUIDE`, `SHOW_USAGE` | 상태 메시지, 첫 마디, 작업 진행 상황 간격, 결과 보고 지침(안전 지침도 들어 있어 켜 두는 것을 권장), 사용량 표시 |
