@@ -11,6 +11,9 @@ export const VOICE_DEFAULT_STT_MODEL = "Xenova/whisper-small";
 export const VOICE_DEFAULT_TTS_VOICE = "Microsoft Heami Desktop";
 export const VOICE_SILENCE_MS = 900;
 export const VOICE_MAX_UTTERANCE_MS = 30_000;
+export const VOICE_VAD_RMS = 220;
+export const VOICE_END_SILENCE_MS = 800;
+export const VOICE_MIN_SPEECH_MS = 250;
 export const VOICE_SAMPLE_RATE = 48_000;
 export const VOICE_FALLBACK_TEXT = "죄송해요. 지금은 답변을 만들지 못했어요.";
 export const VOICE_SYSTEM_PROMPT =
@@ -362,12 +365,17 @@ export function createVoiceSession({
         if (!audioFloat32 || audioFloat32.length < minAudioSamples) return;
         let text;
         try {
+          log("info", `음성 인식 시작 (${(audioFloat32.length / 16000).toFixed(1)}초)`);
           text = String((await transcribe(audioFloat32)) ?? "").trim();
         } catch (e) {
           warn("음성 인식 실패", e);
           return;
         }
-        if (!text || token !== epoch) return;
+        if (!text) {
+          log("info", "음성 인식 결과가 비어 있음");
+          return;
+        }
+        if (token !== epoch) return;
         log("info", `음성 질문 인식: ${text.length}자`);
         let answer;
         const ac = new AbortController();
@@ -392,6 +400,7 @@ export function createVoiceSession({
           return;
         }
         if (token !== epoch) return;
+        log("info", `음성 답변 재생 (${(audio.length / (48000 * 4)).toFixed(1)}초)`);
         try {
           await play(audio);
         } catch (e) {
@@ -427,6 +436,7 @@ export async function createOpusPcmDecoder() {
 export async function startVoiceBot({
   client, channelId, transcriber, brain, tts, isAllowedUser, log = () => {},
   silenceMs = VOICE_SILENCE_MS, maxUtteranceMs = VOICE_MAX_UTTERANCE_MS,
+  vadRms = VOICE_VAD_RMS, endSilenceMs = VOICE_END_SILENCE_MS, minSpeechMs = VOICE_MIN_SPEECH_MS,
 }) {
   if (!client || !channelId) throw new Error("음성 채널 설정이 비어 있습니다.");
   const [{ AudioPlayerStatus, EndBehaviorType, StreamType, VoiceConnectionStatus, createAudioPlayer, createAudioResource, entersState, joinVoiceChannel }, prismModule] = await Promise.all([
@@ -505,67 +515,86 @@ export async function startVoiceBot({
   const receiver = connection.receiver;
   const active = new Map();
   const maxBytes = Math.floor((48_000 * 2 * 2 * maxUtteranceMs) / 1000);
+  const bytesPerSec = 48_000 * 4; // 48kHz 스테레오 16-bit = 초당 192,000 bytes
   const onSpeakingStart = (rawUserId) => {
     const userId = String(rawUserId);
     if (!userId || (client.user?.id && userId === String(client.user.id))) return;
     if (typeof isAllowedUser === "function" && !isAllowedUser(userId)) return;
     session.bargeIn(); // 말을 시작하면 재생 중인 답변을 멈춘다 (끼어들기)
-    const previous = active.get(userId);
-    if (previous) {
-      try {
-        previous.stream.destroy();
-      } catch {
-        /* 무시 */
-      }
-      active.delete(userId);
-    }
+    if (active.has(userId)) return; // 이미 듣고 있는 스트림이 있으면 그대로 이어 모은다
     const stream = receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: silenceMs } });
     const decoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
     const chunks = [];
-    let bytes = 0;
+    let totalBytes = 0;
+    let firstLoud = -1;
+    let lastLoud = -1;
     let finished = false;
-    let timer = null;
-    const finish = () => {
+    let maxTimer = null;
+    let silenceTimer = null;
+    const finish = (destroyStream = false) => {
       if (finished) return;
       finished = true;
-      if (timer) clearTimeout(timer);
+      if (maxTimer) clearTimeout(maxTimer);
+      if (silenceTimer) clearTimeout(silenceTimer);
       active.delete(userId);
-      const pcm = Buffer.concat(chunks);
-      if (pcm.length >= 48_000 * 2 * 2 * 0.2) {
-        try {
-          session.enqueueUtterance(pcm48kStereoTo16kFloat(pcm));
-        } catch (e) {
-          log("warn", `음성 처리 오류: ${e?.message || e}`);
-        }
-      }
-    };
-    active.set(userId, { stream, finish });
-    timer = setTimeout(() => {
-      try {
-        stream.destroy();
-      } catch {
-        /* 무시 */
-      }
-      finish();
-    }, maxUtteranceMs);
-    timer.unref?.();
-    stream.on("error", (e) => {
-      log("warn", `음성 수신 오류: ${e?.message || e}`);
-      finish();
-    });
-    stream.on("end", finish);
-    stream.on("close", finish);
-    decoder.on("data", (chunk) => {
-      bytes += chunk.length;
-      if (bytes <= maxBytes) chunks.push(chunk);
-      else {
+      if (destroyStream) {
         try {
           stream.destroy();
         } catch {
           /* 무시 */
         }
-        finish();
       }
+      try {
+        receiver.subscriptions?.delete?.(userId);
+      } catch {
+        /* 무시 */
+      }
+      const all = Buffer.concat(chunks);
+      const speechBytes = firstLoud >= 0 ? Math.max(0, lastLoud - firstLoud) : 0;
+      const speechMs = (speechBytes / bytesPerSec) * 1000;
+      if (speechMs >= minSpeechMs) {
+        const padBefore = Math.round(bytesPerSec * 0.15);
+        const padAfter = Math.round(bytesPerSec * 0.25);
+        const pcm = all.subarray(Math.max(0, firstLoud - padBefore), Math.min(all.length, lastLoud + padAfter));
+        log("info", `음성 수신 완료 (말한 구간 ${(speechMs / 1000).toFixed(1)}초)`);
+        try {
+          session.enqueueUtterance(pcm48kStereoTo16kFloat(pcm));
+        } catch (e) {
+          log("warn", `음성 처리 오류: ${e?.message || e}`);
+        }
+      } else {
+        log("info", `음성 수신 오디오가 너무 짧음 (${all.length} bytes, 말한 구간 ${Math.round(speechMs)}ms)`);
+      }
+    };
+    active.set(userId, { stream, finish });
+    maxTimer = setTimeout(() => finish(true), maxUtteranceMs);
+    maxTimer.unref?.();
+    stream.on("error", (e) => {
+      log("warn", `음성 수신 오류: ${e?.message || e}`);
+      finish();
+    });
+    stream.on("end", () => finish(false));
+    stream.on("close", () => finish(false));
+    decoder.on("data", (chunk) => {
+      if (finished) return;
+      const start = totalBytes;
+      chunks.push(chunk);
+      totalBytes += chunk.length;
+      let sumSq = 0;
+      const samples = Math.floor(chunk.length / 2);
+      for (let i = 0; i < samples; i++) {
+        const v = chunk.readInt16LE(i * 2);
+        sumSq += v * v;
+      }
+      const rms = samples ? Math.sqrt(sumSq / samples) : 0;
+      if (rms >= vadRms) {
+        if (firstLoud < 0) firstLoud = start;
+        lastLoud = totalBytes;
+        if (silenceTimer) clearTimeout(silenceTimer);
+        silenceTimer = setTimeout(() => finish(true), endSilenceMs);
+        silenceTimer.unref?.();
+      }
+      if (totalBytes >= maxBytes) finish(true);
     });
     decoder.on("error", (e) => {
       log("warn", `음성 디코딩 오류: ${e?.message || e}`);
@@ -574,6 +603,7 @@ export async function startVoiceBot({
     stream.pipe(decoder);
   };
   receiver.speaking.on("start", onSpeakingStart);
+  connection.on("error", (e) => log("warn", `음성 연결 오류: ${e?.message || e}`));
   connection.on("stateChange", (_oldState, newState) => {
     if (newState.status === VoiceConnectionStatus.Disconnected) log("warn", "음성 채널 연결이 끊어졌습니다.");
   });
