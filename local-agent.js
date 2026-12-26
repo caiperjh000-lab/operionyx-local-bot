@@ -12,6 +12,7 @@ import os from "node:os";
 import { spawn } from "node:child_process";
 import { childEnv, isInside } from "./security.js";
 import { WEB_TOOL_SCHEMAS, executeWebTool, isWebTool, validateWebToolInput } from "./web-tools.js";
+import { stripHanja } from "./ui.js";
 
 const IS_WIN = process.platform === "win32";
 const CASE_INSENSITIVE = IS_WIN || process.platform === "darwin";
@@ -852,6 +853,9 @@ export function buildLocalSystemPrompt({
       "- Tool paths may be relative to the workspace root or absolute. Files outside the workspace and non-allowlisted shell commands require the user's approval; secret files blocked by DENY_RULES and the bot's own .env/state files are always denied.\n" +
       "- Read a file before editing it. Prefer Edit with an exact unique old_string for small changes; use Write for new files or full rewrites. Keep shell commands simple and run one at a time.",
   );
+  parts.push(
+    "- Always reply in the user's language. When replying in Korean, write Hangul only: never mix Chinese characters (Hanja), Chinese words, or Japanese Kanji into the reply.",
+  );
   if (readOnly) {
     parts.push("- You are in a read-only review/arbiter role. Do not modify files or run commands that change anything. Inspect with the available read-only tools and answer in the requested format.");
   }
@@ -1055,7 +1059,7 @@ export async function runLocalAgent({
       acc.iterations.push({ input_tokens: uncached, cache_read_input_tokens: cached, cache_creation_input_tokens: 0 });
 
       const message = resp.message;
-      const content = typeof message.content === "string" ? message.content : "";
+      const content = typeof message.content === "string" ? stripHanja(message.content) : "";
       const rawCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
       const toolCalls = rawCalls
         .filter((tc) => tc && typeof tc === "object")

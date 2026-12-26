@@ -2,6 +2,7 @@
 // 검색·페이지 읽기는 web-tools.js의 SSRF·크기·시간 제한을 그대로 쓰고, 저장한 내용은 참고 자료로만 쓴다.
 import { addKnowledge, hasKnowledgeFor } from "./learning.js";
 import { fetchWebPage, searchWeb } from "./web-tools.js";
+import { hasHanja } from "./ui.js";
 
 export const RECENCY_LABEL = { day: "오늘", week: "이번 주", month: "이번 달", year: "올해" };
 
@@ -181,7 +182,8 @@ export async function learnFromWeb(
   const validResults = (found) =>
     (Array.isArray(found?.results) ? found.results : []).filter((r) => r && typeof r.url === "string" && /^https?:\/\//i.test(r.url)).slice(0, count);
   const filteredResults = (found, query) => {
-    const list = validResults(found);
+    // 한자가 섞인 중국어권 검색 결과는 제목·요약이 한국어 답변에 섞이지 않게 거른다.
+    const list = validResults(found).filter((r) => !hasHanja(`${r.title ?? ""} ${r.snippet ?? ""}`));
     return requireRelevance ? list.filter((r) => isRelevantWebResult(query, r)) : list;
   };
   const runSearch = async (query, opts) => {

@@ -2,7 +2,7 @@
 // 모두 봇 PC의 STATE_DIR/learning.json에 저장하고, 소유자(SERVER_ADMIN_USER_IDS)만 바꿀 수 있다.
 import fs from "node:fs";
 import path from "node:path";
-import { Card } from "./ui.js";
+import { Card, cut, stripHanja } from "./ui.js";
 
 export const LEARNING_FILE_NAME = "learning.json";
 
@@ -732,7 +732,7 @@ export async function handleLearningCommand(text, ctx = {}) {
         `\n📝 승인 대기 후보:\n${formatPending(state)}`,
         "\n명령: `!학습 금지어 단어` · `!학습 도메인 도메인` · `!학습 적용 번호|전체` · `!학습 삭제 번호`",
         "`!금지어 추가|삭제|목록` · `!차단도메인 추가|삭제|목록` · `!지식 추가 질문 | 답변` · `!지식 목록` · `!지식 수정 번호 질문 | 답변` · `!지식 삭제 번호`",
-        "`!학습 자료 추가 제목 | 내용` · `!학습 자료 목록` · `!학습 자료 삭제 번호` · `!학습 자료 공개 번호` · `!학습 동기화` · `!학습 URL https://...`",
+        "`!학습 자료 추가 제목 | 내용` · `!학습 자료 목록` · `!학습 자료 보기 번호` · `!학습 자료 삭제 번호` · `!학습 자료 공개 번호` · `!학습 동기화` · `!학습 URL https://...`",
         "`!학습 웹 [공개] [오늘|이번 주|이번 달|최신] 검색어` 실시간 웹 검색·학습 · `검색해서 배워: 검색어` · `!학습 찾기 검색어`",
         "`!학습 주제 추가 [공개] [1시간|6시간|12시간|매일] 주제` 관심 주제 · `!학습 주제 목록|삭제 번호` · `!학습 활동`",
         "`!학습 취향 내용` · `!학습 취향 목록` · `!학습 취향 삭제 번호` · `!학습 정정 [번호] 내용` · `!학습 복습` · `!학습 내보내기`",
@@ -797,11 +797,26 @@ export async function handleLearningCommand(text, ctx = {}) {
       if (!rest || act === "목록" || act === "list") {
         const body = formatList(
           state.knowledge,
-          (k) => `${k.public ? "🌐 공개" : "🔒 비공개"} · **${mdInline(k.title, 100)}** (${k.kind}${k.source ? ` · ${mdInline(k.source, 80)}` : ""}, ${k.text.length}자)`,
+          (k) =>
+            `${k.public ? "🌐 공개" : "🔒 비공개"} · **${mdInline(k.title, 100)}** (${k.kind}${k.source ? ` · ${mdInline(k.source, 80)}` : ""}, ${k.text.length}자)\n   ${mdInline(reportDetailText(k.text, 160), 160)}`,
           "아직 학습한 지식 자료가 없어요. `!학습 자료 추가 제목 | 내용` · `!학습 동기화` · `!학습 URL https://...`",
           50,
         );
-        return `📚 **학습한 지식 자료 (${state.knowledge.length}개, 공개 ${state.knowledge.filter((k) => k.public).length}개)**\n${body}\n\n삭제: \`!학습 자료 삭제 번호\` · 공개 전환: \`!학습 자료 공개 번호\` / \`!학습 자료 비공개 번호\``;
+        return `📚 **학습한 지식 자료 (${state.knowledge.length}개, 공개 ${state.knowledge.filter((k) => k.public).length}개)**\n${body}\n\n자세히 보기: \`!학습 자료 보기 번호\` · 삭제: \`!학습 자료 삭제 번호\` · 공개 전환: \`!학습 자료 공개 번호\` / \`!학습 자료 비공개 번호\``;
+      }
+      if (act === "보기" || act === "view" || act === "내용") {
+        const p = parseIndexes(after, state.knowledge.length);
+        if (p.error) return p.error;
+        return p.indexes
+          .map((i) => {
+            const k = state.knowledge[i];
+            const meta =
+              `${k.public ? "🌐 공개" : "🔒 비공개"} · ${k.kind}` +
+              `${k.source ? ` · 출처: ${mdInline(k.source, 200)}` : ""} · ${k.text.length}자` +
+              `${k.updatedAt || k.at ? ` · ${reportKst(k.updatedAt || k.at)} KST` : ""}`;
+            return `📄 **#${i + 1} ${mdInline(k.title, 120)}**\n${meta}\n\n${reportDetailText(k.text, 1500)}`;
+          })
+          .join("\n\n———\n\n");
       }
       if (act === "삭제" || act === "del" || act === "remove" || act === "delete") {
         const p = parseIndexes(after, state.knowledge.length);
@@ -1336,8 +1351,10 @@ export function learningReport(state, { since = null, now = new Date(), limit = 
     else knowledgeUpdated += 1;
     recentKnowledge.push({
       title: k.title,
+      text: k.text,
       source: k.source || "",
       kind: k.kind,
+      public: k.public === true,
       chars: k.text.length,
       added: isNew,
       at: new Date(up || nowMs).toISOString(),
@@ -1390,8 +1407,19 @@ export function learningReport(state, { since = null, now = new Date(), limit = 
 }
 
 function reportClip(text, max = 1000) {
-  const v = String(text ?? "");
+  const v = stripHanja(String(text ?? ""));
   return v.length > max ? `${v.slice(0, max - 1)}…` : v;
+}
+
+/** 학습 보고·자료 보기에 넣을 본문을 읽기 좋게 정리하고, 길면 max자까지 자른다. */
+function reportDetailText(text, max = 800) {
+  const v = stripHanja(String(text ?? ""))
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!v) return "(내용 없음)";
+  return v.length > max ? `${cut(v, max)} (전체 ${v.length}자)` : v;
 }
 
 /** 봇이 자기 학습 내용을 알려 주는 카드. `since` 뒤에 새로 배우거나 갱신한 지식·활동을 보여 준다. */
@@ -1454,6 +1482,68 @@ export function learningReportCard(state, { since = null, now = new Date(), limi
     fields,
     footer: `출처: learning.json · 확인 시각 ${reportKst(nowMs)} KST · ${intervalHours}시간마다 보고`,
   });
+}
+
+/** 학습 보고 상세 카드: 최근 배운 지식·FAQ의 제목만이 아니라 실제 내용을 길게 보여 준다. */
+export function learningReportDetailCards(state, { since = null, now = new Date(), limit = 6, intervalHours = 3, maxChars = 800, maxBody = 3600 } = {}) {
+  const report = learningReport(state, { since, now, limit });
+  const max = Math.max(200, Math.min(1500, Math.floor(Number(maxChars) || 800)));
+  const blocks = [];
+  for (const k of report.knowledgeRecent) {
+    const meta = [
+      REPORT_KIND_LABEL[k.kind] || k.kind,
+      `${k.chars}자`,
+      k.public ? "공개" : "비공개",
+      `${reportKst(Date.parse(k.at))} KST`,
+      k.helpful || k.wrong ? `👍 ${k.helpful || 0} · 👎 ${k.wrong || 0}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const lines = [
+      `**${blocks.length + 1}. ${k.added ? "🆕" : "♻️"} ${reportClip(oneLine(k.title, 120), 256)}**`,
+      meta,
+    ];
+    if (k.source) lines.push(`출처: ${reportClip(oneLine(k.source, 220), 300)}`);
+    lines.push(`내용: ${reportDetailText(k.text, max)}`);
+    blocks.push(lines.join("\n"));
+  }
+  for (const f of report.faqRecent) {
+    blocks.push(
+      [
+        `**${blocks.length + 1}. ❓ FAQ — ${reportClip(oneLine(f.question, 140), 256)}**`,
+        `${reportKst(Date.parse(f.at))} KST`,
+        `답변: ${reportDetailText(f.answer, max)}`,
+      ].join("\n"),
+    );
+  }
+  if (!blocks.length) return [];
+  const maxLen = Math.max(1200, Math.min(3900, Math.floor(Number(maxBody) || 3600)));
+  const pages = [];
+  let cur = [];
+  let curLen = 0;
+  for (const b of blocks) {
+    const addLen = (cur.length ? 2 : 0) + b.length;
+    if (cur.length && curLen + addLen > maxLen) {
+      pages.push(cur);
+      cur = [];
+      curLen = 0;
+    }
+    curLen += (cur.length ? 2 : 0) + b.length;
+    cur.push(b);
+  }
+  if (cur.length) pages.push(cur);
+  const totalCount = report.knowledgeRecentCount + report.faqRecentCount;
+  const shownCount = report.knowledgeRecent.length + report.faqRecent.length;
+  const hidden = totalCount - shownCount;
+  return pages.map(
+    (page, idx) =>
+      new Card({
+        title: `📖 학습 상세 ${idx + 1}/${pages.length} · 최근 학습 지식 ${report.knowledgeRecentCount}개${report.faqRecentCount ? ` · FAQ ${report.faqRecentCount}개` : ""}`,
+        tone: "info",
+        body: page.join("\n\n"),
+        footer: `출처: learning.json · 확인 시각 ${reportKst(Date.parse(report.at))} KST · 항목 내용 최대 ${max}자 표시${hidden > 0 ? ` · 나머지 ${hidden}개는 생략` : ""}`,
+      }),
+  );
 }
 
 function formatMinLabel(min) {

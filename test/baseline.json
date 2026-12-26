@@ -802,6 +802,28 @@
       "tests": [
         "test/web-learning.test.js › 웹 학습 관련성 검사: 사용자 질문과 무관한 검색 결과는 저장하지 않는다"
       ]
+    },
+    {
+      "task": "no-hanja",
+      "tests": [
+        "test/no-hanja.test.js › 한자 제거: 한자·중국어·일본어 표의문자만 지우고 한국어와 영문은 남긴다",
+        "test/no-hanja.test.js › 로컬 모델 답변: 한자가 섞여 나와도 지우고 대화 기록에도 남기지 않는다",
+        "test/no-hanja.test.js › 한자 검색 결과 제외와 학습 보고: 중국어 제목은 저장·보고하지 않는다"
+      ]
+    },
+    {
+      "task": "learning-report-detail",
+      "tests": [
+        "test/learning-report-detail.test.js › 학습 보고 상세 카드: 최근 배운 지식과 FAQ의 실제 내용을 길게 보여 주고 길면 나눠 보낸다",
+        "test/learning-report-detail.test.js › 학습 자료 목록·보기: 목록에 내용 미리보기를 넣고 번호로 전체 내용을 본다"
+      ]
+    },
+    {
+      "task": "updates-detail",
+      "tests": [
+        "test/updates-detail.test.js › 업데이트 상세 읽기: 커밋 본문·바뀐 파일·줄 수를 파싱하고 실패한 커밋은 오류로 적는다",
+        "test/updates-detail.test.js › 업데이트 상세 카드: 커밋 설명·변경 통계·바뀐 파일을 보여 주고 길면 나눠 보낸다"
+      ]
     }
   ],
   "reasons": {

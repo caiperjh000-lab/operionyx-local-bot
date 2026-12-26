@@ -1,7 +1,7 @@
 // 봇 업데이트 내역: 이 저장소의 로컬 git 커밋 기록을 읽어 디스코드 카드로 만든다.
 // git이 없거나 기록을 읽지 못하면 지어내지 않고 오류를 내며, 카드에는 실제 커밋만 표시한다.
 import { spawnSync } from "node:child_process";
-import { Card, cut } from "./ui.js";
+import { Card, cut, stripHanja } from "./ui.js";
 
 export const UPDATE_DEFAULT_INTERVAL_HOURS = 3;
 export const UPDATE_DEFAULT_LIMIT = 8;
@@ -99,6 +99,146 @@ export async function fetchUpdateReport({ cwd = process.cwd(), limit = UPDATE_DE
 }
 
 const commitLine = (c) => `• ${c.hash} · ${kstShort(c.date)} · ${c.subject}`;
+
+function cleanPlain(text) {
+  return stripHanja(String(text ?? ""))
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, " ")
+    .replace(/\r\n/g, "\n")
+    .trim();
+}
+
+/** git show --numstat --format=%h%x1f%cI%x1f%s%x1f%b%x1e 출력에서 커밋 설명·바뀐 파일 통계를 읽는다. */
+export function parseUpdateDetail(text, { hash = "", date = "", subject = "" } = {}) {
+  const raw = String(text ?? "");
+  const sep = raw.indexOf("\x1e");
+  const head = sep >= 0 ? raw.slice(0, sep) : raw;
+  const parts = head.split("\x1f");
+  const parsedHash = String(parts[0] ?? "").trim();
+  const parsedDate = String(parts[1] ?? "").trim();
+  const parsedSubject = parts[2] ?? "";
+  const parsedMs = Date.parse(parsedDate);
+  const body = cleanPlain(parts.slice(3).join("\x1f"))
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  const rest = sep >= 0 ? raw.slice(sep + 1) : "";
+  const files = [];
+  let added = 0;
+  let deleted = 0;
+  for (const line of rest.split(/\r?\n/)) {
+    const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
+    if (!m) continue;
+    const file = stripHanja(m[3]).replace(/[\x00-\x1f\x7f]/g, " ").trim();
+    if (!file) continue;
+    const binary = m[1] === "-" && m[2] === "-";
+    const a = binary ? 0 : Number(m[1]) || 0;
+    const d = binary ? 0 : Number(m[2]) || 0;
+    files.push({ path: file, added: a, deleted: d, binary });
+    added += a;
+    deleted += d;
+  }
+  const finalSubject = String(subject || parsedSubject).replace(/\s+/g, " ").trim();
+  return {
+    hash: String(hash || parsedHash).trim(),
+    date: date || (Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : ""),
+    subject: cut(stripHanja(finalSubject), 160),
+    body: cut(body, 2000),
+    files,
+    filesChanged: files.length,
+    added,
+    deleted,
+    detailError: "",
+  };
+}
+
+/** 커밋마다 상세 설명(본문)과 바뀐 파일·줄 수를 git에서 읽는다. 읽지 못한 커밋은 오류를 적고 계속한다. */
+export async function fetchUpdateDetails({ cwd = process.cwd(), commits = [], runGit = defaultRunGit } = {}) {
+  const list = Array.isArray(commits) ? commits : [];
+  const out = [];
+  for (const c of list) {
+    const hash = String(c?.hash ?? "").trim();
+    if (!/^[0-9a-f]{7,40}$/i.test(hash)) continue;
+    const args = [
+      "-C", String(cwd), "show", "--no-ext-diff", "--no-renames", "--numstat", "--date=iso-strict",
+      "--format=%h%x1f%cI%x1f%s%x1f%b%x1e", hash,
+    ];
+    try {
+      const result = await runGit(args);
+      if (!result || Number(result.status) !== 0) {
+        const first = String(result?.stderr || "").split(/\r?\n/).map((l) => l.trim()).find(Boolean) || "알 수 없는 오류";
+        out.push({
+          ...c,
+          body: "", files: [], filesChanged: 0, added: 0, deleted: 0,
+          detailError: cut(cleanPlain(first), 160),
+        });
+        continue;
+      }
+      out.push(parseUpdateDetail(result.stdout, c));
+    } catch (e) {
+      out.push({
+        ...c,
+        body: "", files: [], filesChanged: 0, added: 0, deleted: 0,
+        detailError: cut(cleanPlain(e?.message || e), 160),
+      });
+    }
+  }
+  return out;
+}
+
+/** 봇 업데이트 상세 카드: 커밋 제목만이 아니라 커밋 설명과 바뀐 파일·줄 수를 자세히 보여 준다. */
+export function updateDetailCards(details, { fetchedAt = new Date().toISOString(), maxBody = 3600 } = {}) {
+  const commits = Array.isArray(details) ? details : [];
+  if (!commits.length) return [];
+  const blocks = commits.map((c, idx) => {
+    const dateText = c.date ? `${kstShort(c.date)} KST` : "시각 없음";
+    const lines = [
+      `**${idx + 1}. ${cleanPlain(c.hash)} · ${dateText}**`,
+      `제목: ${cut(cleanPlain(c.subject) || "(제목 없음)", 180)}`,
+    ];
+    const body = cleanPlain(c.body).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    lines.push(body ? `설명:\n${cut(body, 1200)}` : "설명: 커밋 메시지에 별도 설명이 없어 바뀐 파일과 통계로 정리했어요.");
+    if (c.detailError) {
+      lines.push(`변경 내용을 읽지 못했어요: ${cut(cleanPlain(c.detailError), 160)}`);
+    } else if (c.filesChanged || (Array.isArray(c.files) && c.files.length)) {
+      const files = Array.isArray(c.files) ? c.files : [];
+      const hasBinary = files.some((f) => f.binary);
+      lines.push(`변경 통계: 파일 ${c.filesChanged ?? files.length}개 · +${c.added || 0}줄 · -${c.deleted || 0}줄${hasBinary ? " (바이너리 포함)" : ""}`);
+      const shown = files.slice(0, 14);
+      if (shown.length) {
+        const fileLines = shown.map((f) => `• ${cleanPlain(f.path)}${f.binary ? " (바이너리)" : ` (+${f.added || 0}/-${f.deleted || 0})`}`);
+        if (files.length > shown.length) fileLines.push(`… 외 ${files.length - shown.length}개 파일`);
+        lines.push(`바뀐 파일:\n${fileLines.join("\n")}`);
+      }
+    } else {
+      lines.push("변경 통계: 바뀐 파일 없음");
+    }
+    return lines.join("\n");
+  });
+  const maxLen = Math.max(1200, Math.min(3900, Math.floor(Number(maxBody) || 3600)));
+  const pages = [];
+  let cur = [];
+  let curLen = 0;
+  for (const b of blocks) {
+    const addLen = (cur.length ? 2 : 0) + b.length;
+    if (cur.length && curLen + addLen > maxLen) {
+      pages.push(cur);
+      cur = [];
+      curLen = 0;
+    }
+    curLen += (cur.length ? 2 : 0) + b.length;
+    cur.push(b);
+  }
+  if (cur.length) pages.push(cur);
+  return pages.map(
+    (page, idx) =>
+      new Card({
+        title: `📋 업데이트 상세 ${idx + 1}/${pages.length} · ${commits.length}건`,
+        tone: "info",
+        body: page.join("\n\n"),
+        footer: `출처: ${UPDATE_SOURCE} · 확인 시각 ${updateKstClock(new Date(fetchedAt))} KST · 커밋 설명과 바뀐 파일 통계`,
+      }),
+  );
+}
 
 /** 봇 업데이트 내역 카드. 새 커밋이 있으면 새 커밋을, 없으면 최근 커밋 내역을 보여 준다. */
 export function updateCard(report, { intervalHours = UPDATE_DEFAULT_INTERVAL_HOURS } = {}) {

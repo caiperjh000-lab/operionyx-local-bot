@@ -3,6 +3,28 @@
 //   - 카드를 쓸 수 없는 곳(권한이 없는 채널, 시험)에서는 String(card)로 같은 내용을 글로 쓴다.
 //   - 디스코드의 글자 수 제한을 넘으면 보내지 못하므로, 여기서 제한에 맞게 자른다.
 
+// 한국어 답변에 섞이는 한자(중국어·일본어 한자 포함 CJK 표의문자)를 걸러 낸다.
+const HANJA_CLASS = "\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF\\u{20000}-\\u{2FA1F}";
+const HANJA_RUN_RE = new RegExp(`[ \\t]*[${HANJA_CLASS}]+[ \\t]*`, "gu");
+const HANJA_TEST = new RegExp(`[${HANJA_CLASS}]`, "u");
+
+/** 글에 한자(CJK 표의문자)가 들어 있는지 확인한다. */
+export function hasHanja(text) {
+  return HANJA_TEST.test(String(text ?? ""));
+}
+
+/** 한자만 지우고 한국어·영문·숫자·문장부호·줄바꿈은 그대로 둔다. */
+export function stripHanja(text) {
+  const s = String(text ?? "");
+  if (!HANJA_TEST.test(s)) return s;
+  return s.replace(HANJA_RUN_RE, (match, offset, whole) => {
+    const before = whole[offset - 1];
+    const after = whole[offset + match.length];
+    const betweenWords = Boolean(before && after && !/\s/.test(before) && !/\s/.test(after));
+    return betweenWords && /[ \t]/.test(match) ? " " : "";
+  });
+}
+
 /** 카드 왼쪽 띠의 색. 뜻에 따라 고른다. */
 export const COLORS = {
   info: 0x4f8ef7, // 안내 (파랑)
