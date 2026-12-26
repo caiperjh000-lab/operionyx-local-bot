@@ -646,6 +646,42 @@
         ]
       },
       {
+        "name": "버스",
+        "description": "대구 버스 실시간 도착·위치와 출발→도착 경로를 찾아요",
+        "options": [
+          {
+            "type": 3,
+            "name": "정류소",
+            "description": "정류소 이름 또는 노선 번호 (예: 동대구역, 156)",
+            "required": false,
+            "max_length": 4000
+          },
+          {
+            "type": 3,
+            "name": "출발",
+            "description": "출발 정류소 (예: 동대구역)",
+            "required": false,
+            "max_length": 4000
+          },
+          {
+            "type": 3,
+            "name": "도착",
+            "description": "도착 정류소 (예: 반월당역)",
+            "required": false,
+            "max_length": 4000
+          }
+        ]
+      },
+      {
+        "name": "지하철",
+        "description": "대구 지하철 실시간 도착 예정과 출발→도착 경로를 찾아요",
+        "options": [
+          { "type": 3, "name": "역", "description": "역 이름 (예: 동대구역)", "required": false, "max_length": 4000 },
+          { "type": 3, "name": "출발", "description": "출발역 (예: 동대구역)", "required": false, "max_length": 4000 },
+          { "type": 3, "name": "도착", "description": "도착역 (예: 반월당역)", "required": false, "max_length": 4000 }
+        ]
+      },
+      {
         "name": "기억",
         "description": "대화가 바뀌어도 기억하고 있는 것을 보거나 고쳐요",
         "options": [
@@ -839,6 +875,42 @@
             "description": "예약을 지워요",
             "options": [{ "type": 4, "name": "번호", "description": "예약 목록의 번호", "required": true, "min_value": 1 }]
           }
+        ]
+      },
+      {
+        "name": "버스",
+        "description": "대구 버스 실시간 도착·위치와 출발→도착 경로를 찾아요",
+        "options": [
+          {
+            "type": 3,
+            "name": "정류소",
+            "description": "정류소 이름 또는 노선 번호 (예: 동대구역, 156)",
+            "required": false,
+            "max_length": 4000
+          },
+          {
+            "type": 3,
+            "name": "출발",
+            "description": "출발 정류소 (예: 동대구역)",
+            "required": false,
+            "max_length": 4000
+          },
+          {
+            "type": 3,
+            "name": "도착",
+            "description": "도착 정류소 (예: 반월당역)",
+            "required": false,
+            "max_length": 4000
+          }
+        ]
+      },
+      {
+        "name": "지하철",
+        "description": "대구 지하철 실시간 도착 예정과 출발→도착 경로를 찾아요",
+        "options": [
+          { "type": 3, "name": "역", "description": "역 이름 (예: 동대구역)", "required": false, "max_length": 4000 },
+          { "type": 3, "name": "출발", "description": "출발역 (예: 동대구역)", "required": false, "max_length": 4000 },
+          { "type": 3, "name": "도착", "description": "도착역 (예: 반월당역)", "required": false, "max_length": 4000 }
         ]
       },
       {

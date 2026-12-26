@@ -15,6 +15,7 @@ audit.log
 learning.json
 learning.json.tmp-*
 weather.json
+transit.json
 learning-export-*.jsonl
 knowledge/
 *.tmp

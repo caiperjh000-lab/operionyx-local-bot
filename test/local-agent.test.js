@@ -1127,7 +1127,7 @@ test("로컬 모델 실행: 웹 도구는 승인 없이 실행되고 결과가 �
 const repo = path.resolve(import.meta.dirname, "..");
 const botDir = path.join(tmp, "bot-copy");
 fs.mkdirSync(botDir);
-for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "web-tools.js", "server-admin.js", "learning.js", "web-learning.js", "weather.js", "ui.js", "version.js", "package.json"]) {
+for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "web-tools.js", "server-admin.js", "learning.js", "web-learning.js", "weather.js", "transit.js", "ui.js", "version.js", "package.json"]) {
   fs.copyFileSync(path.join(repo, f), path.join(botDir, f));
 }
 const NAMES = fs

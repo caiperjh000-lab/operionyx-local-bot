@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseEnv } from "node:util";
 
-export const STATE_FILES = ["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "audit.log", "audit.log.1"];
+export const STATE_FILES = ["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "audit.log", "audit.log.1"];
 export const STATE_FILE_SET = new Set(STATE_FILES);
 
 export function expandHome(p) {

@@ -23,7 +23,7 @@ const bot = await import("../bot.js");
 // 폴더 이름에 공백과 한글을 넣어, 그런 경로에서도 되는지 함께 본다.
 const botDir = path.join(tmp, "봇 폴더 bot");
 fs.mkdirSync(botDir);
-for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "web-tools.js", "server-admin.js", "learning.js", "web-learning.js", "weather.js", "ui.js", "version.js", "package.json"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));
+for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "web-tools.js", "server-admin.js", "learning.js", "web-learning.js", "weather.js", "transit.js", "ui.js", "version.js", "package.json"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));
 const envText = (token, ws) => `DISCORD_BOT_TOKEN=${token}\nALLOWED_USER_IDS=1\nCLAUDE_BIN=${process.execPath}\nWORKING_DIR=${ws}\n`;
 
 /** dir에서 봇 코드를 불러 보고, 봇이 정한 폴더들을 돌려준다. */
