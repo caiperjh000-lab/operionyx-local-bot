@@ -178,7 +178,7 @@ export function createWhisperTranscriber({ model = VOICE_DEFAULT_STT_MODEL, cach
     async transcribe(audioFloat32) {
       if (!audioFloat32 || audioFloat32.length < VOICE_SAMPLE_RATE * 0.1) return "";
       const pipe = await getPipe();
-      const output = await pipe(audioFloat32, { language, task: "transcribe", chunk_length_s: 30, stride_length_s: 5 });
+      const output = await pipe(audioFloat32, { language, task: "transcribe", chunk_length_s: 30, stride_length_s: 5, max_new_tokens: 96 });
       const text = typeof output === "string" ? output : output?.text;
       return String(text ?? "").replace(/\s+/g, " ").trim();
     },
@@ -520,7 +520,6 @@ export async function startVoiceBot({
     const userId = String(rawUserId);
     if (!userId || (client.user?.id && userId === String(client.user.id))) return;
     if (typeof isAllowedUser === "function" && !isAllowedUser(userId)) return;
-    session.bargeIn(); // 말을 시작하면 재생 중인 답변을 멈춘다 (끼어들기)
     if (active.has(userId)) return; // 이미 듣고 있는 스트림이 있으면 그대로 이어 모은다
     const stream = receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: silenceMs } });
     const decoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
@@ -588,7 +587,10 @@ export async function startVoiceBot({
       }
       const rms = samples ? Math.sqrt(sumSq / samples) : 0;
       if (rms >= vadRms) {
-        if (firstLoud < 0) firstLoud = start;
+        if (firstLoud < 0) {
+          firstLoud = start;
+          session.bargeIn(); // 실제로 말소리가 감지됐을 때만 재생·처리 중인 답변을 멈춘다 (끼어들기)
+        }
         lastLoud = totalBytes;
         if (silenceTimer) clearTimeout(silenceTimer);
         silenceTimer = setTimeout(() => finish(true), endSilenceMs);

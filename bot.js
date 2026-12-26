@@ -5498,6 +5498,11 @@ async function start() {
       void (async () => {
         try {
           const transcriber = createWhisperTranscriber({ model: VOICE_STT_MODEL, cacheDir: VOICE_STT_CACHE_DIR });
+          // 첫 발화에서 모델을 읽느라 늦어지지 않게 미리 준비해 둔다.
+          void transcriber
+            .load()
+            .then(() => log.info("음성 인식 모델 준비 완료"))
+            .catch((e) => log.warn(`음성 인식 모델을 불러오지 못했어요: ${e?.message || e}`));
           const brain = createVoiceBrain({ baseUrl: LOCAL_BASE_URL, model: LOCAL_MODEL, apiKey: LOCAL_API_KEY });
           const tts = createWindowsTts({ voice: VOICE_TTS_VOICE, rate: VOICE_TTS_RATE });
           voiceBot = await startVoiceBot({
