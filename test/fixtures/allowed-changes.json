@@ -6,28 +6,23 @@
     "tools: { \"file\": 도구 파일, \"reason\": 이유 } — 고정 시험이 기대는 도구 파일(tools/check-fixtures.mjs의 WATCHED_TOOLS)이 달라졌을 때. 신고일 뿐 승인이 아니며, 바뀐 내용 전체는 독립 검토가 본다.",
     "실제로 달라지지 않은 항목이 남아 있으면 실패한다. 변경이 main에 합쳐진 뒤의 다음 변경에서는 지난 항목을 비운다."
   ],
-  "cases": [],
-  "lines": [
+  "cases": [
     {
-      "file": "test/crossplatform.test.js",
-      "line": "    for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(dir, f));",
-      "reason": "새 모듈 updates.js를 시험용 봇 폴더 복사 목록에 추가"
+      "file": "test/fixtures/argv-golden.json",
+      "case": "명령어/슬래시 명령 목록",
+      "reason": "날씨·교통 채널용 슬래시 명령(/날씨, /교통) 추가"
     },
     {
-      "file": "test/discord-glue.test.js",
-      "line": "  for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"ui.js\", \"version.js\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
-      "reason": "새 모듈 updates.js를 시험용 봇 폴더 복사 목록에 추가"
+      "file": "test/fixtures/argv-golden.json",
+      "case": "명령어/슬래시 명령 목록 (코드 잠금 · 다른 기기 켬)",
+      "reason": "날씨·교통 채널용 슬래시 명령(/날씨, /교통) 추가"
     },
     {
-      "file": "test/local-agent.test.js",
-      "line": "for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"ui.js\", \"version.js\", \"package.json\"]) {",
-      "reason": "새 모듈 updates.js를 시험용 봇 폴더 복사 목록에 추가"
-    },
-    {
-      "file": "test/startup.test.js",
-      "line": "for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
-      "reason": "새 모듈 updates.js를 시험용 봇 폴더 복사 목록에 추가"
+      "file": "test/fixtures/behavior-golden.json",
+      "case": "화면/!도움말",
+      "reason": "도움말 카드에 /날씨, /교통, !교통, !날씨 안내 추가"
     }
   ],
+  "lines": [],
   "tools": []
 }

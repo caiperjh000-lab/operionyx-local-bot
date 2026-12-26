@@ -1,0 +1,175 @@
+// 날씨·교통 채널용 명령 시험: /날씨, /교통 슬래시 명령과 !날씨, !교통 명령이
+// 실제 날씨(Open-Meteo)·교통(BIS) 응답을 카드로 만드는지 가짜 응답으로 확인한다.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bot-weather-cmd-"));
+fs.mkdirSync(path.join(tmp, "ws"));
+Object.assign(process.env, {
+  DISCORD_BOT_TOKEN: "test-token",
+  ALLOWED_USER_IDS: "1",
+  CLAUDE_BIN: process.execPath,
+  STATE_DIR: path.join(tmp, "state"),
+  WORKING_DIR: path.join(tmp, "ws"),
+  REMOTE: "false",
+  WEATHER_LOCATION: "Daegu",
+  WEATHER_INTERVAL_HOURS: "3",
+  WEATHER_CHANNEL_ID: "",
+  TRANSIT_BUS_STOPS: "동대구역=7011006700",
+  TRANSIT_SUBWAY_STATIONS: "동대구역=135",
+  TRANSIT_INTERVAL_HOURS: "3",
+  TRANSIT_CHANNEL_ID: "",
+  UPDATE_CHANNEL_ID: "",
+});
+delete process.env.TOTP_SECRET;
+const bot = await import("../bot.js");
+
+const jsonRes = (obj, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => obj });
+const good = (body) => jsonRes({ header: { success: true, resultCode: "0000", resultMsg: "성공" }, body });
+const pad2 = (n) => String(n).padStart(2, "0");
+
+function weatherPayload() {
+  const now = new Date(Date.now() + 9 * 3600_000); // KST
+  const dateOf = (offsetDays) => {
+    const d = new Date(now.getTime() + offsetDays * 86400_000);
+    return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+  };
+  const curTime = `${dateOf(0)}T${pad2(now.getUTCHours())}:${pad2(now.getUTCMinutes())}`;
+  const hourlyTime = Array.from({ length: 24 }, (_, i) => {
+    const d = new Date(now.getTime() + (i - 2) * 3600_000);
+    return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}:00`;
+  });
+  return {
+    timezone: "Asia/Seoul",
+    utc_offset_seconds: 32400,
+    current_units: { temperature_2m: "°C", apparent_temperature: "°C", relative_humidity_2m: "%", precipitation: "mm", wind_speed_10m: "km/h" },
+    current: { time: curTime, temperature_2m: 12.3, relative_humidity_2m: 40, apparent_temperature: 10.1, precipitation: 0, weather_code: 0, wind_speed_10m: 5.5 },
+    hourly: {
+      time: hourlyTime,
+      temperature_2m: hourlyTime.map(() => 10),
+      precipitation_probability: hourlyTime.map(() => 10),
+      weather_code: hourlyTime.map(() => 0),
+    },
+    daily: {
+      time: [dateOf(0), dateOf(1)],
+      weather_code: [0, 0],
+      temperature_2m_max: [15, 16],
+      temperature_2m_min: [5, 6],
+      precipitation_probability_max: [10, 20],
+    },
+  };
+}
+
+const GEO = {
+  Busan: { results: [{ name: "부산광역시", admin1: "부산광역시", country: "대한민국", latitude: 35.1, longitude: 129.0, timezone: "Asia/Seoul" }] },
+  Daegu: { results: [{ name: "대구광역시", admin1: "대구광역시", country: "대한민국", latitude: 35.87, longitude: 128.6, timezone: "Asia/Seoul" }] },
+};
+
+function fakeMessage(text, replies) {
+  return {
+    text,
+    channelId: "cmd-test",
+    authorId: "1",
+    reply: async (t) => {
+      replies.push(t);
+      return t;
+    },
+    send: async (t) => {
+      replies.push(t);
+      return t;
+    },
+    typing: () => () => {},
+  };
+}
+
+test("날씨·교통 슬래시 명령과 한국어 별칭이 등록되고 명령으로 바뀐다", () => {
+  const cmds = bot.slashCommands({ totp: false, remote: false });
+  const names = cmds.map((c) => c.name);
+  for (const name of ["날씨", "교통", "버스", "지하철"]) assert.ok(names.includes(name), `${name} 슬래시 명령`);
+  const weather = cmds.find((c) => c.name === "날씨");
+  assert.deepEqual(weather.options.map((o) => [o.name, o.required]), [["지역", false]]);
+  const transit = cmds.find((c) => c.name === "교통");
+  assert.equal(transit.options, undefined);
+  const t = (name, vals = {}) => bot.slashToText(name, (k) => vals[k] ?? "");
+  assert.equal(t("날씨"), "!weather");
+  assert.equal(t("날씨", { 지역: " 부산 " }), "!weather 부산");
+  assert.equal(t("교통"), "!transit");
+  assert.equal(t("버스", { 정류소: "동대구역" }), "!bus 동대구역");
+  assert.equal(t("지하철", {}), "!subway");
+  assert.equal(bot.normalizeCommand("!날씨"), "!weather");
+  assert.equal(bot.normalizeCommand("!날씨 부산"), "!weather 부산");
+  assert.equal(bot.normalizeCommand("!교통"), "!transit");
+});
+
+test("!날씨(/날씨): 지정한 지역과 설정 지역의 실시간 날씨를 명령 카드로 보여 준다", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    calls.push(u);
+    if (u.hostname === "geocoding-api.open-meteo.com") return jsonRes(GEO[u.searchParams.get("name")] || { results: [] });
+    if (u.hostname === "api.open-meteo.com") return jsonRes(weatherPayload());
+    throw new Error(`unexpected fetch ${u.hostname}`);
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const replies = [];
+  await bot.handleMessage(fakeMessage("!날씨 부산", replies));
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].title, "☀️ 부산광역시 실시간 날씨");
+  const busanText = String(replies[0]);
+  assert.match(busanText, /맑음 · \*\*12\.3°C\*\*/);
+  assert.match(busanText, /출처: Open-Meteo · 관측 기준/);
+  assert.match(busanText, /명령으로 조회/);
+  assert.ok(!busanText.includes("3시간마다 자동 갱신"), "명령 조회 카드에는 자동 갱신 문구를 넣지 않는다");
+  assert.equal(calls[0].searchParams.get("name"), "Busan", "한글 지역은 Open-Meteo 영문 지명으로 검색");
+
+  await bot.handleMessage(fakeMessage("!날씨", replies));
+  assert.equal(replies[1].title, "☀️ 대구광역시 실시간 날씨");
+  assert.match(String(replies[1]), /명령으로 조회/);
+  assert.equal(calls[2].searchParams.get("name"), "Daegu", "지역을 생략하면 설정한 WEATHER_LOCATION을 쓴다");
+
+  // 지명을 찾지 못하면 지어내지 않고 오류를 알린다
+  await bot.handleMessage(fakeMessage("!날씨 없는도시", replies));
+  assert.match(String(replies[2]), /날씨 지역을 찾지 못했어요/);
+});
+
+test("!교통(/교통): 설정한 정류소·역의 대구 실시간 교통 카드를 보여 준다", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const now = new Date(Date.now() + 9 * 3600_000);
+  const future = new Date(now.getTime() + 5 * 60_000);
+  const atTm = `${pad2(future.getUTCHours())}${pad2(future.getUTCMinutes())}${pad2(future.getUTCSeconds())}`;
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname.endsWith("/realtime/arr2/7011006700")) {
+      return good({
+        block: false,
+        list: [{ routeNo: "156", arrList: [{ routeNo: "156", arrState: "3분", bsNm: "동대구역복합환승센터앞", bsGap: 4, prevBsGap: 3 }] }],
+      });
+    }
+    if (u.pathname.endsWith("/getSubwayArrInfo")) {
+      assert.equal(u.searchParams.get("substIdList"), "135");
+      return good([{ substNm: "동대구역", subRouteId: "1", routeNote: "하양", arTime: "5", atTm }]);
+    }
+    throw new Error(`unexpected fetch ${u.hostname}${u.pathname}`);
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const replies = [];
+  await bot.handleMessage(fakeMessage("!교통", replies));
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].title, "🚌🚇 대구 실시간 교통");
+  const text = String(replies[0]);
+  assert.match(text, /🚏 동대구역/);
+  assert.match(text, /156: 3분 \(4개소 전, 직전 동대구역복합환승센터앞\)/);
+  assert.match(text, /🚇 동대구역/);
+  assert.match(text, /1호선 하양 방면 · 5분 후 도착 예정/);
+  assert.match(text, /출처: 대구광역시 버스정보시스템\(BIS\) · 조회 시각 .* KST · 3시간마다 자동 갱신/);
+});

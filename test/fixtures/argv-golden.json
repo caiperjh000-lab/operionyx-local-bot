@@ -681,6 +681,20 @@
           { "type": 3, "name": "도착", "description": "도착역 (예: 반월당역)", "required": false, "max_length": 4000 }
         ]
       },
+      { "name": "교통", "description": "설정한 정류소·역의 대구 실시간 교통 정보를 보여줘요" },
+      {
+        "name": "날씨",
+        "description": "실시간 날씨를 보여줘요 (기본: 설정한 지역)",
+        "options": [
+          {
+            "type": 3,
+            "name": "지역",
+            "description": "지역 이름 (기본: 설정 지역, 예: Daegu, 서울)",
+            "required": false,
+            "max_length": 4000
+          }
+        ]
+      },
       {
         "name": "기억",
         "description": "대화가 바뀌어도 기억하고 있는 것을 보거나 고쳐요",
@@ -911,6 +925,20 @@
           { "type": 3, "name": "역", "description": "역 이름 (예: 동대구역)", "required": false, "max_length": 4000 },
           { "type": 3, "name": "출발", "description": "출발역 (예: 동대구역)", "required": false, "max_length": 4000 },
           { "type": 3, "name": "도착", "description": "도착역 (예: 반월당역)", "required": false, "max_length": 4000 }
+        ]
+      },
+      { "name": "교통", "description": "설정한 정류소·역의 대구 실시간 교통 정보를 보여줘요" },
+      {
+        "name": "날씨",
+        "description": "실시간 날씨를 보여줘요 (기본: 설정한 지역)",
+        "options": [
+          {
+            "type": 3,
+            "name": "지역",
+            "description": "지역 이름 (기본: 설정 지역, 예: Daegu, 서울)",
+            "required": false,
+            "max_length": 4000
+          }
         ]
       },
       {

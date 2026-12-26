@@ -237,7 +237,7 @@ const dailyLine = (d) => {
 };
 
 /** 날씨 보고서를 디스코드 카드로 만든다. 값이 없으면 지어내지 않고 "정보 없음"이라고 적는다. */
-export function weatherCard(report, { intervalHours = WEATHER_DEFAULT_INTERVAL_HOURS } = {}) {
+export function weatherCard(report, { intervalHours = WEATHER_DEFAULT_INTERVAL_HOURS, autoUpdate = true } = {}) {
   const cur = report.current;
   const isWet = cur.code !== null && cur.code >= 51 && cur.code <= 99;
   const tone = cur.code === 0 || cur.code === 1 ? "ok" : isWet ? "warn" : "info";
@@ -261,6 +261,6 @@ export function weatherCard(report, { intervalHours = WEATHER_DEFAULT_INTERVAL_H
     tone,
     body: `${cur.label} · **${fmtTemp(cur.temp)}** (${apparent})\n${humidity} · ${wind} · ${precip}`,
     fields,
-    footer: `${placeText ? `${placeText} · ` : ""}출처: Open-Meteo · 관측 기준 ${cur.time.replace("T", " ")} · ${intervalHours}시간마다 자동 갱신`,
+    footer: `${placeText ? `${placeText} · ` : ""}출처: Open-Meteo · 관측 기준 ${cur.time.replace("T", " ")} · ${autoUpdate ? `${intervalHours}시간마다 자동 갱신` : "명령으로 조회"}`,
   });
 }

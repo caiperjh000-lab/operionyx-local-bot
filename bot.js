@@ -3988,8 +3988,8 @@ const KO_COMMANDS = {
   타임아웃: "!timeout", 킥: "!kick", 밴: "!ban",
   // 학습 (소유자 전용)
   학습: "!learn", 금지어: "!banword", 차단도메인: "!bandomain", 지식: "!knowledge",
-  // 대구 교통 (BIS)
-  버스: "!bus", 지하철: "!subway",
+  // 대구 교통 (BIS) · 날씨
+  버스: "!bus", 지하철: "!subway", 교통: "!transit", 날씨: "!weather",
 };
 const KO_SUBCOMMANDS = {
   "!schedule": { 목록: "list", 삭제: "del" },
@@ -4082,6 +4082,12 @@ export function slashCommands({ totp = !!TOTP_SECRET, remote = REMOTE } = {}) {
         textOpt("출발", "출발역 (예: 동대구역)", false),
         textOpt("도착", "도착역 (예: 반월당역)", false),
       ],
+    },
+    { name: "교통", description: "설정한 정류소·역의 대구 실시간 교통 정보를 보여줘요" },
+    {
+      name: "날씨",
+      description: "실시간 날씨를 보여줘요 (기본: 설정한 지역)",
+      options: [textOpt("지역", "지역 이름 (기본: 설정 지역, 예: Daegu, 서울)", false)],
     },
     {
       name: "기억",
@@ -4187,6 +4193,11 @@ export function slashToText(name, opt, sub = null) {
       if (from || to) return from && to ? `!subway ${from} -> ${to}` : null;
       return q ? `!subway ${q}` : "!subway";
     }
+    case "교통": return "!transit";
+    case "날씨": {
+      const loc = String(opt("지역") ?? "").trim();
+      return loc ? `!weather ${loc}` : "!weather";
+    }
     case "기억": {
       const act = { 보기: "show", 수정: "edit", 삭제: "del" }[sub];
       return act ? `!memory ${act} ${opt("번호")}${act === "edit" ? ` ${String(opt("내용")).trim()}` : ""}` : "!memory";
@@ -4255,7 +4266,12 @@ const HELP_CARD = new Card({
         "`!버스 동대구역` 정류소 실시간 도착 · `!버스 156` 노선 실시간 버스 위치\n" +
         "`!버스 출발지 -> 도착지` 버스 경로와 실시간 도착\n" +
         "`!지하철 동대구역` 실시간 도착 예정 · `!지하철 출발역 -> 도착역` 경로와 실시간 도착\n" +
-        "`/버스`, `/지하철` 슬래시 명령도 돼요. 출처: 대구광역시 버스정보시스템(BIS)",
+        "`/버스`, `/지하철`, `/교통` 슬래시 명령 · `!교통` 지금 대구 실시간 교통\n" +
+        "출처: 대구광역시 버스정보시스템(BIS)",
+    },
+    {
+      name: "🌦️ 날씨",
+      value: "`/날씨 [지역]` · `!날씨 [지역]` 실시간 날씨 (기본: 설정한 지역, 예: Daegu)\n출처: Open-Meteo",
     },
     {
       name: "🛡️ 서버 관리",
@@ -4820,6 +4836,44 @@ export async function handleMessage(msg) {
         else await msg.reply(parts[i]);
       }
       return;
+    }
+  }
+
+  // ── 실시간 날씨 조회 (Open-Meteo) ──
+  if (text === "!weather" || text.startsWith("!weather ")) {
+    const arg = text.slice("!weather".length).trim();
+    const location = arg || WEATHER_LOCATION;
+    if (location.length > 80 || /[\x00-\x1f\x7f]/.test(location)) return msg.reply("지역 이름은 제어 문자 없는 80자 이하로 적어 주세요.");
+    const stop = typeof msg.typing === "function" ? msg.typing() : () => {};
+    try {
+      const report = await fetchWeather(location);
+      log.info(`날씨 조회(명령): user=${msg.authorId} place=${report.place}`);
+      return await msg.reply(R(weatherCard(report, { intervalHours: WEATHER_INTERVAL_HOURS, autoUpdate: false })));
+    } catch (e) {
+      log.warn(`날씨 조회 실패: ${e?.message || e}`);
+      return await msg.reply(`❌ ${R(String(e?.message || "날씨 정보를 조회하지 못했어요.").slice(0, 200))}`);
+    } finally {
+      stop();
+    }
+  }
+  // ── 지금 대구 실시간 교통 (설정한 정류소·역) ──
+  if (text === "!transit" || text.startsWith("!transit ")) {
+    if (!TRANSIT_BUS_STOPS.length && !TRANSIT_SUBWAY_STATIONS.length) {
+      return msg.reply("표시할 교통 정류소·역이 설정되어 있지 않아요. `.env`의 `TRANSIT_BUS_STOPS` 또는 `TRANSIT_SUBWAY_STATIONS`를 지정하거나 `!버스`·`!지하철`로 검색해 주세요.");
+    }
+    const stop = typeof msg.typing === "function" ? msg.typing() : () => {};
+    try {
+      const report = await fetchTransitReport({ busStops: TRANSIT_BUS_STOPS, subwayStations: TRANSIT_SUBWAY_STATIONS });
+      const total = report.busStops.length + report.subwayStations.length;
+      const okCount = report.busStops.filter((s) => s.ok).length + report.subwayStations.filter((s) => s.ok).length;
+      if (total > 0 && okCount === 0) throw new Error("모든 교통 정보 조회에 실패했습니다.");
+      log.info(`교통 조회(명령): user=${msg.authorId} ok=${okCount}/${total}`);
+      return await msg.reply(R(transitCard(report, { intervalHours: TRANSIT_INTERVAL_HOURS })));
+    } catch (e) {
+      log.warn(`교통 조회 실패(명령): ${e?.message || e}`);
+      return await msg.reply(`❌ ${R(String(e?.message || "교통 정보를 조회하지 못했어요.").slice(0, 200))}`);
+    } finally {
+      stop();
     }
   }
 
