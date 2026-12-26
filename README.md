@@ -30,6 +30,7 @@
 - **자동 서버 관리**: `AUTOMOD=true`이면 초대 링크·금지어·도배를 자동으로 감지해 메시지를 지우고(설정 시) 타임아웃합니다. `WELCOME_CHANNEL_ID`·`AUTO_ROLE_IDS`·`LEAVE_LOG_CHANNEL_ID`로 자동 환영·자동 역할·퇴장 기록도 켤 수 있습니다.
 - **실시간 날씨**: `WEATHER_CHANNEL_ID`를 정하면 지정한 채널에 현재 날씨·오늘/내일 예보·다음 시간대 날씨를 `WEATHER_INTERVAL_HOURS`(기본 3시간)마다 자동으로 보냅니다 (Open-Meteo, API 키 불필요). `/날씨 [지역]`·`!날씨 [지역]`으로 바로 조회할 수도 있습니다.
 - **대구 버스·지하철 실시간**: `!버스 동대구역`·`!버스 156`·`!지하철 동대구역`·`!버스 출발 -> 도착`·`!지하철 출발역 -> 도착역`으로 실시간 도착·버스 위치·경로를 보고, `TRANSIT_CHANNEL_ID`를 정하면 지정한 채널에 `TRANSIT_INTERVAL_HOURS`(기본 3시간)마다 자동으로 보냅니다 (대구광역시 버스정보시스템 BIS, API 키 불필요). `/날씨`·`/버스`·`/지하철`·`/교통` 슬래시 명령과 `!교통`으로도 바로 조회합니다.
+- **봇 업데이트 내역**: `UPDATE_CHANNEL_ID`를 정하면 이 봇의 로컬 git 커밋 기록(새 업데이트와 최근 업데이트 내역)을 지정한 채널에 `UPDATE_INTERVAL_HOURS`(기본 3시간)마다 자동으로 보냅니다.
 - **안전장치**: 작업 폴더 밖과 `.env` 같은 비밀 파일은 막혀 있고, 허용한 도구와 승인 규칙 안에서만 실행합니다. 게스트 대화와 서버 관리 권한은 따로 막혀 있습니다.
 - **선택 기능**: 명령을 디스코드 버튼으로 허용·거부하기, 오너·리뷰어·중재자를 각자의 이름으로 보이기, 다른 기기(우분투 등)에 접속해 관리하기.
 
@@ -336,6 +337,21 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 - 정류소 ID는 `!버스 <정류소 이름>` 카드의 `정류소 ID`, 역 ID는 아래 표의 대구 도시철도 역 번호(1호선 115~149, 2호선 216~244, 3호선 312~341)를 씁니다. 정류소·역 표시 이름은 자유롭게 정할 수 있습니다.
 - 정류소·역·간격을 바꾸려면 `.env`를 고치고 봇을 다시 켭니다. 자동 전송만 끄려면 `TRANSIT_CHANNEL_ID`를 비우세요.
 
+## 봇 업데이트 내역 (자동 전송)
+
+`UPDATE_CHANNEL_ID`를 지정하면 봇이 자기 폴더(`BOT_DIR`)의 **로컬 git 커밋 기록**을 읽어 업데이트 내역 카드를 지정한 디스코드 채널에 자동 전송합니다. 이 저장소의 운용 설정은 `OPERIONYX HQ` 서버의 `05 — UPDATES` 카테고리 아래 **`🔄・봇-업데이트`** 채널이며, **3시간마다** 확인해 보냅니다.
+
+| 설정 | 기본값 | 하는 일 |
+|---|---|---|
+| `UPDATE_CHANNEL_ID` | (비어 있음) | 업데이트 내역을 받을 디스코드 채널 ID. 비우면 자동 전송 끔 |
+| `UPDATE_INTERVAL_HOURS` | `3` | 몇 시간마다 보낼지 (1~24) |
+
+- **카드 내용**: 지난번에 보낸 커밋 이후 **새 커밋**이 있으면 `🆕 새 업데이트`로 최대 5건(나머지는 `… 외 N건`)과 그 전 업데이트 3건을 보여 줍니다. 새 커밋이 없으면 `새 업데이트는 없어요`라고 적고 `🕘 최근 업데이트` 최대 5건을 보여 줍니다. 각 줄은 짧은 커밋 해시·커밋 시각(KST)·제목이고, 꼬리말에 출처(`로컬 git 저장소`)·확인 시각·최신 커밋 해시·확인 간격이 들어갑니다.
+- **보내는 때**: 봇이 1분마다 로컬 git 기록을 확인해 **새 커밋이 생기면 바로**(1분 안에) 새 업데이트 카드를 보냅니다. 새 커밋이 없어도 `UPDATE_INTERVAL_HOURS`시간 구간(예: 3시간이면 0~3시, 3~6시 …)이 바뀔 때마다 최근 업데이트 내역 카드를 보냅니다. 마지막 발송 구간과 커밋 해시는 `STATE_DIR/updates.json`에 저장되어 같은 구간·같은 커밋을 중복 발송하지 않습니다.
+- **정확한 자료만**: 실제 `git log`에 있는 커밋만 표시하며 커밋을 지어내지 않습니다. git을 실행할 수 없거나 저장소가 아니면 카드를 보내지 않고 `logs/bot.log`에 경고를 남긴 뒤 다음 확인(1분 뒤)에 다시 시도합니다. 커밋 메시지는 제어 문자를 지우고 길이를 제한하며, 디스코드로 보내기 전에 다른 출력과 똑같이 비밀값 가리기(`REDACT_SECRETS`)를 거칩니다.
+- **아직 커밋하지 않은 변경**은 git 기록에 없으므로 카드에 나오지 않습니다. 커밋한 뒤 다음 확인 때 새 업데이트로 나옵니다.
+- 간격을 바꾸려면 `.env`의 `UPDATE_INTERVAL_HOURS`를 고치고 봇을 다시 켭니다. 자동 전송만 끄려면 `UPDATE_CHANNEL_ID`를 비우세요.
+
 ## 다른 사용자와 기본 대화 (게스트)
 
 `.env`에 `GUEST_CHAT=true`를 넣으면 `ALLOWED_USER_IDS`에 없는 다른 사용자도 로컬 모델과 **기본적인 대화**를 할 수 있습니다 (`AGENT_BACKEND=local` 전용).
@@ -402,6 +418,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 | 배경 학습 간격·개수 | `AUTO_WEB_LEARN_INTERVAL_MIN=15` (0=배경 학습 끔), `AUTO_WEB_LEARN_BATCH=2` (1~5) |
 | 실시간 날씨 채널·지역·간격 | `WEATHER_CHANNEL_ID`, `WEATHER_LOCATION=Seoul`, `WEATHER_INTERVAL_HOURS=3` (1~24) |
 | 대구 교통 채널·정류소·역·간격 | `TRANSIT_CHANNEL_ID`, `TRANSIT_BUS_STOPS`, `TRANSIT_SUBWAY_STATIONS`, `TRANSIT_INTERVAL_HOURS=3` (1~24) |
+| 봇 업데이트 내역 채널·간격 | `UPDATE_CHANNEL_ID`, `UPDATE_INTERVAL_HOURS=3` (1~24) |
 | 서버 관리자를 나만으로 제한 | `SERVER_ADMIN_USER_IDS=내_사용자_ID` (비우면 `ALLOWED_USER_IDS` 전체) |
 | 자동 모더레이션 | `AUTOMOD=true`, `AUTOMOD_WORDS`, `AUTOMOD_BLOCK_INVITES`, `AUTOMOD_BLOCK_LINKS`, `AUTOMOD_BLOCKED_DOMAINS`, `AUTOMOD_BLOCK_IP_LINKS`, `AUTOMOD_SPAM_COUNT`, `AUTOMOD_TIMEOUT_MIN`, `AUTOMOD_WORD_STRIKES`, `AUTOMOD_WORD_WINDOW_MIN` |
 | 자동 환영·자동 역할 | `WELCOME_CHANNEL_ID`, `WELCOME_MESSAGE`, `AUTO_ROLE_IDS`, `LEAVE_LOG_CHANNEL_ID` (Server Members Intent 필요) |
@@ -455,7 +472,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 
 ## 백업과 복원 (Linux로 옮기기)
 
-설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`weather.json`·`transit.json`·`audit.log`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요).
+설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`weather.json`·`transit.json`·`updates.json`·`audit.log`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요).
 
 ### 백업 만들기
 
@@ -508,7 +525,7 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (591개: 통과 560, 건너뜀 31, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (594개: 통과 563, 건너뜀 31, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
@@ -521,6 +538,7 @@ node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재�
 - `test/web-learning.test.js`는 실시간 웹 검색·페이지 읽기 결과 저장·갱신, 실패 시 검색 요약 대체, 자동 웹 학습 판단·쿨다운·동시 실행 방지, `!학습 웹` 옵션과 명령 처리, 관심 주제 추가·한도·활동 기록, 배경 학습기의 우선순위·질문 해결·재시도·동시 실행 방지, 심화 질문 대기열·새 페이지 제목 확장·지식 1000개 한도, 한국어 주제 번역·외국 자료 함께 검색·전 세계 검색 옵션을 가짜 검색·페이지로 확인합니다.
 - `test/weather.test.js`는 날씨 코드 설명, 시간대별 발송 구간 계산, 한글·영문 지명 검색, 예보 응답 파싱, 오래된·미래·단위 불일치 자료 거부, 빠진 값의 `정보 없음` 표시, 디스코드 날씨 카드 내용을 가짜 Open-Meteo 응답으로 확인합니다.
 - `test/transit.test.js`는 대구 버스·지하철 실시간 시험 7개로, 시간대별 발송 구간 계산, 검색어·설정 읽기, 버스 정류소 검색·도착 상태 파싱, 노선 실시간 위치와 오래된·확인 불가 위치 제외, 버스 출발→도착 경로와 승차 정류소 실시간 도착, 지하철 역 검색(현재 역명·별칭·호선 구분), 지하철 도착 예정의 오래된·확인 불가 정보 제외, 지하철 직행·환승 경로와 도착 방향 열차 필터, 주기 교통 카드와 일부 조회 실패 표시를 가짜 BIS 응답으로 확인합니다.
+- `test/updates.test.js`는 봇 업데이트 내역 시험 3개로, 시간대별 발송 구간 계산, git 로그 파싱(형식이 틀린 줄 버리기·제목 정리·길이 제한), 이전 커밋보다 새로운 커밋 가르기, git 오류 처리, 새 업데이트·최근 업데이트 카드와 출처·확인 시각·확인 간격 표시를 가짜 git 출력으로 확인합니다.
 - `test/weather-commands.test.js`는 날씨·교통 채널용 명령 시험 3개로, `/날씨`·`/교통` 슬래시 명령과 한국어 별칭 등록·변환, `!날씨`(설정 지역·지정 지역·없는 지역 오류) 카드, `!교통`(설정한 정류소·역 카드)을 가짜 Open-Meteo·BIS 응답으로 확인합니다.
 - `flow`·`real` 시험은 임시 폴더에서 돌고 끝나면 지웁니다. 실제 작업 폴더와 디스코드는 건드리지 않습니다.
 - `.env`가 있는 폴더에서는 `node tools/check-tests.mjs`가 의도적으로 실행되지 않습니다 (실사용 설정 보호). 기준선 시험 도구는 `.env`가 없는 복사본에서 실행하세요.

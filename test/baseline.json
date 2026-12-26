@@ -747,6 +747,14 @@
       ]
     },
     {
+      "task": "updates",
+      "tests": [
+        "test/updates.test.js › 업데이트 발송 구간·git 로그 파싱·한국 시간 표시",
+        "test/updates.test.js › 업데이트 읽기: 로컬 git 커밋을 읽고 이전 커밋보다 새로운 것만 newCommits로 가른다",
+        "test/updates.test.js › 업데이트 카드: 새 커밋·최근 내역을 보여 주고, 없으면 지어내지 않는다"
+      ]
+    },
+    {
       "task": "weather-commands",
       "tests": [
         "test/weather-commands.test.js › 날씨·교통 슬래시 명령과 한국어 별칭이 등록되고 명령으로 바뀐다",

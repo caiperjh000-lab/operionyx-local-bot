@@ -81,6 +81,7 @@ import {
   planBusTrip, planSubwayTrip, subwayStationCard, subwayStationReport, subwayTripCard, transitBucketKey, transitCard,
   TRANSIT_DEFAULT_INTERVAL_HOURS,
 } from "./transit.js";
+import { fetchUpdateReport, updateBucketKey, updateCard, UPDATE_DEFAULT_INTERVAL_HOURS } from "./updates.js";
 import {
   addWebTopic, createAutoWebLearner, createBackgroundWebLearner, enqueueTopicExpansion, formatLearningActivity, formatWebLearnResult, formatWebTopics,
   learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, recordLearningActivity,
@@ -527,6 +528,10 @@ if (TRANSIT_CHANNEL_ID && !TRANSIT_BUS_STOPS.length && !TRANSIT_SUBWAY_STATIONS.
   fail("TRANSIT_CHANNEL_ID를 쓰려면 TRANSIT_BUS_STOPS 또는 TRANSIT_SUBWAY_STATIONS에 하나 이상 지정해야 합니다.");
 }
 const TRANSIT_FILE = path.join(STATE_DIR, "transit.json");
+// ── 봇 업데이트 내역 (로컬 git 커밋, 지정한 채널에 몇 시간마다 자동 전송) ──
+const UPDATE_CHANNEL_ID = str("UPDATE_CHANNEL_ID");
+const UPDATE_INTERVAL_HOURS = int("UPDATE_INTERVAL_HOURS", UPDATE_DEFAULT_INTERVAL_HOURS, { min: 1, max: 24 });
+const UPDATE_FILE = path.join(STATE_DIR, "updates.json");
 
 if (!TOKEN) fail("DISCORD_BOT_TOKEN이 비어 있습니다. `npm run setup`을 실행하면 물음에 답하면서 설정할 수 있습니다 (또는 .env에 봇 토큰을 직접 넣으세요).");
 
@@ -729,7 +734,7 @@ const ENV_FILE = path.join(CONFIG_DIR, ".env");
 {
   const fixed = tightenFiles([
     ENV_FILE,
-    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
+    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "updates.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
   ]);
   if (fixed.length) {
     console.warn(`[보안] 다른 사용자가 읽을 수 있던 파일의 권한을 '나만 읽기'로 좁혔습니다: ${fixed.map((f) => path.basename(f)).join(", ")}`);
@@ -929,6 +934,8 @@ const backgroundWebLearner = createBackgroundWebLearner({
 const weatherState = loadJson(WEATHER_FILE, {});
 // 마지막으로 교통 정보를 보낸 시간 구간(transit.json)도 기억해 같은 구간에 중복 발송하지 않는다.
 const transitState = loadJson(TRANSIT_FILE, {});
+// 마지막으로 보낸 업데이트 구간과 커밋(updates.json)을 기억해 새 커밋만 골라 알린다.
+const updateState = loadJson(UPDATE_FILE, {});
 // 복원 직후처럼 지식 폴더가 새로 만들어졌을 뿐일 때는 learning.json에 남은 파일 자료를 지우지 않는다.
 let knowledgeFolderReady = fs.existsSync(KNOWLEDGE_DIR);
 const syncKnowledgeNow = () => {
@@ -4455,6 +4462,7 @@ export function settingsSummary() {
     `  학습             금지어 +${learning.words.length} · 도메인 +${learning.domains.length} · 지식 ${learning.knowledge.length}개(공개 ${learning.knowledge.filter((k) => k.public).length}) · FAQ ${learning.faq.length} · 취향 ${learning.preferences.length} · 관심 주제 ${learning.topics.length} · 자동 웹 학습 ${AUTO_WEB_LEARN ? `켬(배경 ${BACKGROUND_WEB_LEARN_MIN ? `${BACKGROUND_WEB_LEARN_MIN}분마다` : "끔"})` : "끔"} · 지식 폴더 ${KNOWLEDGE_DIR}`,
     `  날씨             ${WEATHER_CHANNEL_ID ? `켬 (${WEATHER_LOCATION}, ${WEATHER_INTERVAL_HOURS}시간마다)` : "끔"}`,
     `  교통             ${TRANSIT_CHANNEL_ID ? `켬 (정류소 ${TRANSIT_BUS_STOPS.length}개 · 역 ${TRANSIT_SUBWAY_STATIONS.length}개, ${TRANSIT_INTERVAL_HOURS}시간마다)` : "끔"}`,
+    `  업데이트         ${UPDATE_CHANNEL_ID ? `켬 (${UPDATE_INTERVAL_HOURS}시간마다)` : "끔"}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
     `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)}`,
@@ -5570,6 +5578,41 @@ async function start() {
       setTimeout(sendTransitUpdate, 4000).unref?.();
       setInterval(sendTransitUpdate, 60_000).unref?.();
       log.info(`실시간 교통: 정류소 ${TRANSIT_BUS_STOPS.length}개 · 역 ${TRANSIT_SUBWAY_STATIONS.length}개 · ${TRANSIT_INTERVAL_HOURS}시간마다 자동 전송`);
+    }
+
+    // 봇 업데이트 내역: 1분마다 git 기록을 확인해 새 커밋이 생기면 바로, 아니면 UPDATE_INTERVAL_HOURS시간 구간마다 최근 내역을 보낸다.
+    if (UPDATE_CHANNEL_ID) {
+      let updateSending = false;
+      const sendUpdateNotice = async () => {
+        if (closing || updateSending) return;
+        const key = updateBucketKey(new Date(), UPDATE_INTERVAL_HOURS, TIMEZONE);
+        updateSending = true;
+        try {
+          const report = await fetchUpdateReport({ cwd: BOT_DIR, previousHash: updateState.lastHash || "" });
+          const hasNew = report.newCommits.length > 0;
+          const due = updateState.lastKey !== key;
+          if (!hasNew && !due) return;
+          if (!report.commits.length) throw new Error("표시할 업데이트 내역이 없습니다.");
+          const channel = await client.channels.fetch(UPDATE_CHANNEL_ID).catch(() => null);
+          if (!channel || typeof channel.send !== "function") {
+            log.warn(`업데이트 채널을 찾지 못했어요: ${UPDATE_CHANNEL_ID}`);
+            return;
+          }
+          await sendOut((payload) => channel.send(payload), updateCard(report, { intervalHours: UPDATE_INTERVAL_HOURS }), { embed: canEmbed(channel) });
+          updateState.lastKey = key;
+          updateState.lastHash = report.commits[0].hash;
+          updateState.sentAt = new Date().toISOString();
+          trySave(UPDATE_FILE, updateState);
+          log.info(`업데이트 내역 전송: ${hasNew ? `새 ${report.newCommits.length}건` : "최근 내역"} · 최신 ${report.commits[0].hash} (${key})`);
+        } catch (e) {
+          log.warn(`업데이트 내역을 보내지 못했어요: ${e?.message || e}`);
+        } finally {
+          updateSending = false;
+        }
+      };
+      setTimeout(sendUpdateNotice, 5000).unref?.();
+      setInterval(sendUpdateNotice, 60_000).unref?.();
+      log.info(`봇 업데이트 내역: 1분마다 새 커밋 확인 · ${UPDATE_INTERVAL_HOURS}시간마다 정기 전송`);
     }
 
     setInterval(() => {
