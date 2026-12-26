@@ -14,6 +14,8 @@ export const VOICE_MAX_UTTERANCE_MS = 30_000;
 export const VOICE_VAD_RMS = 260;
 export const VOICE_END_SILENCE_MS = 800;
 export const VOICE_MIN_SPEECH_MS = 100;
+export const VOICE_BARGE_MIN_MS = 400;
+export const VOICE_BARGE_RMS = 900;
 export const VOICE_SAMPLE_RATE = 48_000;
 export const VOICE_FALLBACK_TEXT = "죄송해요. 지금은 답변을 만들지 못했어요.";
 export const VOICE_SYSTEM_PROMPT =
@@ -548,7 +550,24 @@ export async function startVoiceBot({
     let peakRms = 0;
     let loudSum = 0;
     let loudCount = 0;
+    let bargeLoudMs = 0;
+    let bargeTriggered = false;
     let silenceTimer = null;
+    // 재생 중에는 충분히 크고 긴 소리(0.4초 이상, 음량 900 이상)일 때만 끼어들기로 본다.
+    // 짧은 잡음·스피커 울림 때문에 답변이 중간에 끊기지 않게 하기 위해서다.
+    const maybeBargeIn = (rms, chunk) => {
+      if (player.state?.status !== AudioPlayerStatus.Playing || bargeTriggered) return;
+      if (rms >= Math.max(vadRms * 2, VOICE_BARGE_RMS)) {
+        bargeLoudMs += (chunk.length / bytesPerSec) * 1000;
+        if (bargeLoudMs >= VOICE_BARGE_MIN_MS) {
+          bargeTriggered = true;
+          session.bargeIn();
+          log("info", "음성 끼어들기: 재생 중지");
+        }
+      } else {
+        bargeLoudMs = Math.max(0, bargeLoudMs - 20);
+      }
+    };
     const finishCapture = () => {
       if (silenceTimer) {
         clearTimeout(silenceTimer);
@@ -556,6 +575,8 @@ export async function startVoiceBot({
       }
       if (!capturing) return;
       capturing = false;
+      bargeLoudMs = 0;
+      bargeTriggered = false;
       const all = Buffer.concat(chunks);
       const speechBytes = firstLoud >= 0 ? Math.max(0, lastLoud - firstLoud) : 0;
       const speechMs = (speechBytes / bytesPerSec) * 1000;
@@ -603,8 +624,7 @@ export async function startVoiceBot({
           peakRms = rms;
           loudSum = rms;
           loudCount = 1;
-          // 봇이 실제로 말하고 있을 때만 끼어들기로 재생을 멈춘다.
-          if (player.state?.status === AudioPlayerStatus.Playing) session.bargeIn();
+          maybeBargeIn(rms, chunk);
           silenceTimer = setTimeout(finishCapture, endSilenceMs);
           silenceTimer.unref?.();
         } else {
@@ -622,7 +642,7 @@ export async function startVoiceBot({
         peakRms = Math.max(peakRms, rms);
         loudSum += rms;
         loudCount++;
-        if (player.state?.status === AudioPlayerStatus.Playing) session.bargeIn();
+        maybeBargeIn(rms, chunk);
         if (silenceTimer) clearTimeout(silenceTimer);
         silenceTimer = setTimeout(finishCapture, endSilenceMs);
         silenceTimer.unref?.();
