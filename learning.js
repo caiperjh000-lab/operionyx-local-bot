@@ -67,7 +67,13 @@ function sanitizeLearning(data) {
     const question = String(f.question ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
     const answer = String(f.answer ?? "").trim().slice(0, 2000);
     if (!question || !answer) continue;
-    faq.push({ question, answer, by: String(f.by ?? "").slice(0, 32), at: String(f.at ?? "").slice(0, 40) });
+    faq.push({
+      question,
+      answer,
+      by: String(f.by ?? "").slice(0, 32),
+      at: String(f.at ?? "").slice(0, 40),
+      updatedAt: String(f.updatedAt ?? f.at ?? "").slice(0, 40),
+    });
     if (faq.length >= 500) break;
   }
   const preferences = [];
@@ -92,6 +98,10 @@ function sanitizeLearning(data) {
       by: String(k.by ?? "").slice(0, 32),
       at: String(k.at ?? "").slice(0, 40),
       updatedAt: String(k.updatedAt ?? k.at ?? "").slice(0, 40),
+      helpful: Number.isFinite(Number(k.helpful)) ? Math.max(0, Math.min(9999, Math.floor(Number(k.helpful)))) : 0,
+      wrong: Number.isFinite(Number(k.wrong)) ? Math.max(0, Math.min(9999, Math.floor(Number(k.wrong)))) : 0,
+      corrections: Number.isFinite(Number(k.corrections)) ? Math.max(0, Math.min(9999, Math.floor(Number(k.corrections)))) : 0,
+      lastFeedbackAt: String(k.lastFeedbackAt ?? "").slice(0, 40),
     });
     if (knowledge.length > 1000) knowledge.splice(0, knowledge.length - 1000);
   }
@@ -236,6 +246,10 @@ export function addKnowledge(state, { title, text, source = "", kind = "note", p
     by: String(by ?? "").slice(0, 32),
     at: at || new Date().toISOString(),
     updatedAt: at || new Date().toISOString(),
+    helpful: 0,
+    wrong: 0,
+    corrections: 0,
+    lastFeedbackAt: "",
   };
   state.knowledge.push(entry);
   if (state.knowledge.length > 1000) state.knowledge.splice(0, state.knowledge.length - 1000);
@@ -333,16 +347,71 @@ export function syncKnowledgeFolder(state, dir, { maxFiles = 100, maxFileBytes =
 }
 
 const SEARCH_STOP = new Set(["알려줘", "알려", "뭐야", "뭐가", "무엇", "대해", "대한", "설명", "설명해", "해줘", "그거", "이거", "관련", "어떻게", "언제", "왜", "누가", "있어", "하는", "있는", "것", "수", "좀", "그리고", "그럼", "the", "and", "for", "with", "what", "is", "are", "how", "why", "who", "when", "where", "please", "tell", "me", "about"]);
-function queryTokens(query) {
+const SEARCH_K1 = 1.2;
+const SEARCH_B = 0.75;
+const KOREAN_SUFFIX_RE = /(?:은|는|이|가|을|를|의|에|에서|으로|로|와|과|도|만|까지|부터|에게|한테|보다|처럼|인지|일까|인가|했나|했는지|했다|한다|합니다|입니다|이에요|예요)$/;
+
+function koreanStem(token) {
+  if (!/^[가-힣]{2,}$/.test(token)) return token;
+  const stem = token.replace(KOREAN_SUFFIX_RE, "");
+  return stem.length >= 2 && stem !== token ? stem : token;
+}
+
+/** 검색용 문자 2-gram. 한국어는 2자부터, 영문·숫자는 3자부터 만든다. */
+function ngramsOf(token) {
+  const chars = [...token];
+  const minLen = /[가-힣]/.test(token) ? 2 : 3;
+  if (chars.length < minLen) return [];
+  if (chars.length === 2) return [token];
   const out = new Set();
-  for (const raw of String(query ?? "").toLowerCase().match(/[a-z0-9가-힣]{2,}/g) || []) {
-    out.add(raw);
-    if (/^[가-힣]{3,}$/.test(raw)) {
-      const stem = raw.replace(/(은|는|이|가|을|를|의|에|에서|으로|로|와|과|도|만|까지|부터)$/, "");
-      if (stem.length >= 2) out.add(stem);
+  for (let i = 0; i < chars.length - 1; i++) out.add(chars[i] + chars[i + 1]);
+  return [...out];
+}
+
+function analyzeQuery(query) {
+  const rawTokens = [...new Set(String(query ?? "").toLowerCase().match(/[a-z0-9가-힣]{2,}/g) || [])].filter((t) => !SEARCH_STOP.has(t));
+  const tokens = [];
+  const terms = new Map();
+  const addTerm = (key, weight) => {
+    if (weight > (terms.get(key) || 0)) terms.set(key, weight);
+  };
+  for (const raw of rawTokens) {
+    const stem = koreanStem(raw);
+    const grams = ngramsOf(raw);
+    tokens.push({ raw, stem, grams });
+    addTerm(`w:${raw}`, 2);
+    if (stem !== raw) addTerm(`w:${stem}`, 1.6);
+    for (const g of grams) addTerm(`g:${g}`, 0.35);
+  }
+  return { tokens, terms };
+}
+
+function addDocField(text, counts, titleKeys, isTitle) {
+  let length = 0;
+  for (const raw of String(text ?? "").toLowerCase().match(/[a-z0-9가-힣]{2,}/g) || []) {
+    length += 1;
+    const stem = koreanStem(raw);
+    const weightKeys = [`w:${raw}`];
+    if (stem !== raw) weightKeys.push(`w:${stem}`);
+    for (const key of weightKeys) {
+      counts.set(key, (counts.get(key) || 0) + 1);
+      if (isTitle) titleKeys.add(key);
+    }
+    for (const g of ngramsOf(raw)) {
+      const key = `g:${g}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+      if (isTitle) titleKeys.add(key);
     }
   }
-  return [...out].filter((t) => !SEARCH_STOP.has(t));
+  return length;
+}
+
+function makeSearchDoc({ title, text, ...meta }) {
+  const counts = new Map();
+  const titleKeys = new Set();
+  const titleLen = addDocField(title, counts, titleKeys, true);
+  const textLen = addDocField(text, counts, titleKeys, false);
+  return { title, text, ...meta, counts, titleKeys, dl: Math.max(1, titleLen + textLen) };
 }
 
 function chunksOf(text, size = 800) {
@@ -365,36 +434,106 @@ function chunksOf(text, size = 800) {
   return out.slice(0, 80);
 }
 
-/** 질문과 관련 있는 지식 조각을 찾는다. publicOnly=true면 공개(true) 자료와 FAQ만 본다. */
-export function searchKnowledge(state, query, { publicOnly = false, limit = 4 } = {}) {
+/**
+ * 질문과 관련 있는 지식 조각을 찾는다. BM25(희소 단어 가중치)에 한국어 조사 제거·문자 2-gram을 더하고,
+ * 제목·피드백 점수를 반영한다. publicOnly=true면 공개(true) 지식과 FAQ만 본다.
+ * FAQ는 소유자·게스트 모두 같은 색인에서 검색한다.
+ */
+export function searchKnowledge(state, query, { publicOnly = false, limit = 4, minCoverage = 0.5, includeFaq = true } = {}) {
   const s = sanitizeLearning(state);
-  const toks = queryTokens(query);
-  if (!toks.length) return [];
+  const { tokens, terms } = analyzeQuery(query);
+  if (!tokens.length) return [];
   const docs = [];
-  for (const k of s.knowledge) {
+  for (const [knowledgeIndex, k] of s.knowledge.entries()) {
     if (publicOnly && !k.public) continue;
-    const source = k.kind === "faq" ? k.source : k.source || k.title;
-    chunksOf(k.text).forEach((chunk) => docs.push({ title: k.title, source, text: chunk, public: k.public, kind: k.kind, at: k.updatedAt || k.at || "" }));
+    const source = k.source || k.title;
+    chunksOf(k.text).forEach((chunk) =>
+      docs.push(
+        makeSearchDoc({
+          title: k.title,
+          source,
+          text: chunk,
+          public: k.public,
+          kind: k.kind,
+          at: k.updatedAt || k.at || "",
+          knowledgeIndex,
+          helpful: k.helpful || 0,
+          wrong: k.wrong || 0,
+        }),
+      ),
+    );
   }
-  if (publicOnly) {
-    for (const f of s.faq) chunksOf(`${f.question}\n${f.answer}`).forEach((chunk) => docs.push({ title: `FAQ: ${f.question}`, source: "FAQ", text: chunk, public: true, kind: "faq", at: "" }));
+  if (includeFaq) {
+    for (const [faqIndex, f] of s.faq.entries()) {
+      chunksOf(`${f.question}\n${f.answer}`).forEach((chunk) =>
+        docs.push(
+          makeSearchDoc({
+            title: `FAQ: ${f.question}`,
+            source: "FAQ",
+            text: chunk,
+            public: true,
+            kind: "faq",
+            at: f.updatedAt || f.at || "",
+            faqIndex,
+          }),
+        ),
+      );
+    }
   }
   if (!docs.length) return [];
+  const avgdl = docs.reduce((sum, d) => sum + d.dl, 0) / docs.length || 1;
+  const idf = new Map();
+  for (const term of terms.keys()) {
+    let df = 0;
+    for (const d of docs) if (d.counts.has(term)) df += 1;
+    idf.set(term, Math.log(1 + (docs.length - df + 0.5) / (df + 0.5)));
+  }
+  const minCov = Math.max(0, Math.min(1, Number.isFinite(Number(minCoverage)) ? Number(minCoverage) : 0.5));
   const scored = docs.map((d) => {
-    const lower = d.text.toLowerCase();
-    const titleLower = d.title.toLowerCase();
     let score = 0;
-    for (const t of toks) {
-      const inText = lower.split(t).length - 1;
-      const inTitle = titleLower.includes(t) ? 1 : 0;
-      if (inText || inTitle) score += inText * (t.length >= 3 ? 2 : 1) + inTitle * 4 + (t.length >= 3 ? 2 : 1);
+    for (const [term, qWeight] of terms) {
+      const tf = d.counts.get(term) || 0;
+      if (!tf) continue;
+      const norm = (tf * (SEARCH_K1 + 1)) / (tf + SEARCH_K1 * (1 - SEARCH_B + (SEARCH_B * d.dl) / avgdl));
+      score += qWeight * (idf.get(term) || 0) * norm * (d.titleKeys.has(term) ? 1.8 : 1);
     }
-    return { ...d, score };
+    let matched = 0;
+    for (const tok of tokens) {
+      const exact = d.counts.has(`w:${tok.raw}`) || (tok.stem !== tok.raw && d.counts.has(`w:${tok.stem}`));
+      const gramsHit = tok.grams.length ? tok.grams.filter((g) => d.counts.has(`g:${g}`)).length / tok.grams.length : 0;
+      if (exact || gramsHit >= 0.5) matched += 1;
+    }
+    const coverage = tokens.length ? matched / tokens.length : 0;
+    const feedback = d.knowledgeIndex === undefined ? 1 : Math.max(0.3, 1 + Math.min(0.4, (d.helpful || 0) * 0.06) - Math.min(0.5, (d.wrong || 0) * 0.12));
+    const kindBoost = d.kind === "search" ? 0.85 : 1;
+    return { ...d, score: score * feedback * kindBoost, coverage };
   });
-  return scored
-    .filter((d) => d.score > 0)
-    .sort((a, b) => b.score - a.score || a.title.localeCompare(b.title))
-    .slice(0, Math.max(1, Math.min(10, limit)));
+  const max = Math.max(1, Math.min(10, limit));
+  const ranked = scored
+    .filter((d) => d.score > 0 && d.coverage + 1e-9 >= minCov)
+    .sort((a, b) => b.score - a.score || b.coverage - a.coverage || a.title.localeCompare(b.title));
+  if (!ranked.length) return [];
+  // 상위 결과가 한 출처의 조각으로만 채워지지 않게 먼저 출처별 1개씩 고르고, 모자라면 남은 결과로 채운다.
+  const picked = [];
+  const pickedSet = new Set();
+  const perSource = new Map();
+  for (const d of ranked) {
+    if (picked.length >= max) break;
+    const source = d.source || d.title;
+    if ((perSource.get(source) || 0) >= 1) continue;
+    picked.push(d);
+    pickedSet.add(d);
+    perSource.set(source, 1);
+  }
+  if (picked.length < max) {
+    for (const d of ranked) {
+      if (picked.length >= max) break;
+      if (pickedSet.has(d)) continue;
+      picked.push(d);
+      pickedSet.add(d);
+    }
+  }
+  return picked.map(({ counts, titleKeys, dl, ...rest }) => rest);
 }
 
 /** 프롬프트에 넣을 때는 코드 들여쓰기와 줄바꿈을 살리되, 빈 줄만 정리하고 길면 자른다. */
@@ -407,9 +546,9 @@ function promptBlock(s, max = 1200) {
   return v.length > max ? `${v.slice(0, max)}…` : v;
 }
 
-/** 답변 프롬프트에 넣을 참고 자료 블록. */
-export function formatKnowledgeContext(state, query, { publicOnly = false, redact = (x) => x, limit = 4, maxChars = 6000 } = {}) {
-  const hits = searchKnowledge(state, query, { publicOnly, limit });
+/** 답변 프롬프트에 넣을 참고 자료 블록. FAQ도 같은 검색 색인에서 질문과 관련된 것만 들어간다. */
+export function formatKnowledgeContext(state, query, { publicOnly = false, redact = (x) => x, limit = 4, maxChars = 6000, includeFaq = true, minCoverage = 0.5 } = {}) {
+  const hits = searchKnowledge(state, query, { publicOnly, limit, includeFaq, minCoverage });
   if (!hits.length) return "";
   const lines = [
     "[학습한 지식에서 찾은 참고 자료]",
@@ -429,16 +568,9 @@ export function formatKnowledgeContext(state, query, { publicOnly = false, redac
   return n ? lines.join("\n") : "";
 }
 
-/** 질문에 답할 만한 학습 자료(지식·FAQ)가 이미 있는지 본다. */
+/** 질문에 답할 만한 학습 자료(지식·FAQ)가 이미 있는지 본다. 관련도가 낮은 한 단어 일치만으로는 인정하지 않는다. */
 export function hasKnowledgeFor(state, query) {
-  if (searchKnowledge(state, query, { publicOnly: false, limit: 1 }).length) return true;
-  const s = sanitizeLearning(state);
-  const toks = queryTokens(query);
-  if (!toks.length) return false;
-  return s.faq.some((f) => {
-    const hay = `${f.question}\n${f.answer}`.toLowerCase();
-    return toks.filter((t) => hay.includes(t)).length >= Math.min(2, toks.length);
-  });
+  return searchKnowledge(state, query, { publicOnly: false, limit: 1, includeFaq: true, minCoverage: 0.6 }).length > 0;
 }
 
 /** 대화에서 답을 못 한 질문을 복습 후보로 모은다 (소유자 대화 전용). 새로 기록하거나 횟수가 늘면 true. */
@@ -598,11 +730,12 @@ export async function handleLearningCommand(text, ctx = {}) {
         `• 학습 금지어 ${state.words.length}개 · 학습 차단 도메인 ${state.domains.length}개 · 지식 자료 ${state.knowledge.length}개(공개 ${state.knowledge.filter((k) => k.public).length}개) · 대화 취향 ${state.preferences.length}개 · 지식(FAQ) ${state.faq.length}개 · 복습 후보 ${state.questions.length}개 · 관심 주제 ${state.topics.length}개 · 활동 ${state.activity.length}건`,
         `\n📝 승인 대기 후보:\n${formatPending(state)}`,
         "\n명령: `!학습 금지어 단어` · `!학습 도메인 도메인` · `!학습 적용 번호|전체` · `!학습 삭제 번호`",
-        "`!금지어 추가|삭제|목록` · `!차단도메인 추가|삭제|목록` · `!지식 추가 질문 | 답변` · `!지식 목록` · `!지식 삭제 번호`",
+        "`!금지어 추가|삭제|목록` · `!차단도메인 추가|삭제|목록` · `!지식 추가 질문 | 답변` · `!지식 목록` · `!지식 수정 번호 질문 | 답변` · `!지식 삭제 번호`",
         "`!학습 자료 추가 제목 | 내용` · `!학습 자료 목록` · `!학습 자료 삭제 번호` · `!학습 자료 공개 번호` · `!학습 동기화` · `!학습 URL https://...`",
         "`!학습 웹 [공개] [오늘|이번 주|이번 달|최신] 검색어` 실시간 웹 검색·학습 · `검색해서 배워: 검색어` · `!학습 찾기 검색어`",
         "`!학습 주제 추가 [공개] [1시간|6시간|12시간|매일] 주제` 관심 주제 · `!학습 주제 목록|삭제 번호` · `!학습 활동`",
-        "`!학습 취향 내용` · `!학습 취향 목록` · `!학습 취향 삭제 번호` · `!학습 정정 내용` · `!학습 복습` · `!학습 내보내기`",
+        "`!학습 취향 내용` · `!학습 취향 목록` · `!학습 취향 삭제 번호` · `!학습 정정 [번호] 내용` · `!학습 복습` · `!학습 내보내기`",
+        "`!학습 피드백 좋음|나쁨 번호` 검색 결과 품질 기록 (나쁨·정정 점수는 다음 검색 순위에 반영)",
         "대화에서 가르치기: `배워: 내용` · `정정: 내용` (답장한 메시지를 가르치려면 그 메시지에 답장하며 `!학습`)",
       ].join("\n");
     }
@@ -612,6 +745,32 @@ export async function handleLearningCommand(text, ctx = {}) {
         `• 학습 금지어 ${state.words.length}개 · 학습 차단 도메인 ${state.domains.length}개 · 지식 자료 ${state.knowledge.length}개(공개 ${state.knowledge.filter((k) => k.public).length}개) · 대화 취향 ${state.preferences.length}개 · 지식(FAQ) ${state.faq.length}개 · 복습 후보 ${state.questions.length}개 · 관심 주제 ${state.topics.length}개 · 활동 ${state.activity.length}건`,
         `\n📝 승인 대기 후보:\n${formatPending(state)}`,
       ].join("\n");
+    }
+    if (sub === "feedback" || sub === "피드백") {
+      const raw = rest0.trim();
+      if (!raw) return "쓰는 법: `!학습 피드백 좋음 번호` · `!학습 피드백 나쁨 번호` (번호는 `!학습 자료 목록` 기준)";
+      const [verdictRaw, idxRaw = ""] = splitOnce(raw);
+      const verdict = /^(좋음|좋아요|도움됨|good|up|helpful)$/i.test(String(verdictRaw ?? ""))
+        ? "good"
+        : /^(나쁨|별로|아쉬움|틀림|bad|down|wrong|nothelpful)$/i.test(String(verdictRaw ?? ""))
+          ? "bad"
+          : "";
+      if (!verdict) return "쓰는 법: `!학습 피드백 좋음 번호` · `!학습 피드백 나쁨 번호` (번호는 `!학습 자료 목록` 기준)";
+      if (!String(idxRaw).trim()) return "피드백할 지식 번호를 적어 주세요. 예: `!학습 피드백 좋음 1`";
+      const p = parseIndexes(idxRaw, state.knowledge.length);
+      if (p.error) return p.error;
+      const now = new Date().toISOString();
+      const changed = p.indexes.map((i) => {
+        const k = state.knowledge[i];
+        if (verdict === "good") k.helpful = Math.min(9999, (Number(k.helpful) || 0) + 1);
+        else k.wrong = Math.min(9999, (Number(k.wrong) || 0) + 1);
+        k.lastFeedbackAt = now;
+        return k;
+      });
+      if (!save()) return saveFail;
+      const list = changed.map((k, j) => `#${p.indexes[j] + 1} **${mdInline(k.title, 80)}** (👍 ${k.helpful} · 👎 ${k.wrong})`).join(", ");
+      if (verdict === "good") return `👍 도움됨으로 기록했어요: ${list}`;
+      return `👎 아쉬움으로 기록했어요: ${list}\n틀린 내용은 \`!학습 정정 번호 새 내용\`으로 고치거나 \`!학습 자료 삭제 번호\`로 지울 수 있어요.`;
     }
     if (sub === "doc" || sub === "자료") {
       let rest = rest0.trim();
@@ -804,8 +963,28 @@ export async function handleLearningCommand(text, ctx = {}) {
       return `🔎 **학습한 지식 검색 결과**\n${hits.map((h, i) => `${i + 1}. **${mdInline(h.title, 120)}**${h.source ? ` (${mdInline(h.source, 120)})` : ""}\n   ${mdInline(h.text, 300)}`).join("\n")}\n\n일반 대화로 질문하면 이 자료를 바탕으로 답해요.`;
     }
     if (sub === "fix" || sub === "정정") {
-      const body = rest0.trim();
-      if (body.length < 2) return "정정할 내용을 적어 주세요. 예: `!학습 정정 대한민국 수도는 서울이다`";
+      const rest = rest0.trim();
+      const numbered = /^#?(\d+)\s+([\s\S]+)$/.exec(rest);
+      if (numbered) {
+        const idx = Number(numbered[1]) - 1;
+        const body = numbered[2].trim();
+        if (idx < 0 || idx >= state.knowledge.length) return `해당 번호가 없어요. (1~${state.knowledge.length})`;
+        if (body.length < 2) return "정정할 내용을 2자 이상 적어 주세요.";
+        if (hasSecret(body)) return "⚠️ 비밀값처럼 보이는 내용은 학습할 수 없어요.";
+        const k = state.knowledge[idx];
+        const before = { text: k.text, wrong: k.wrong, corrections: k.corrections, updatedAt: k.updatedAt };
+        k.text = body.slice(0, 30_000);
+        k.updatedAt = new Date().toISOString();
+        k.wrong = 0;
+        k.corrections = Math.min(9999, (Number(k.corrections) || 0) + 1);
+        if (!save()) {
+          Object.assign(k, before);
+          return saveFail;
+        }
+        return `✏️ #${idx + 1} 지식을 정정했어요: **${mdInline(k.title, 100)}** (출처: ${mdInline(k.source || "없음", 200)})\n아쉬움 표시를 지우고 새 내용으로 바꿨어요.`;
+      }
+      const body = rest;
+      if (body.length < 2) return "정정할 내용을 적어 주세요. 예: `!학습 정정 대한민국 수도는 서울이다` 또는 `!학습 정정 1 새 내용`";
       if (hasSecret(body)) return "⚠️ 비밀값처럼 보이는 내용은 학습할 수 없어요.";
       const res = addKnowledge(state, { title: `정정: ${oneLine(body, 40)}`, text: body, source: "대화 정정", kind: "chat", public: false, by: String(ctx.authorId ?? ""), at: new Date().toISOString() });
       if (!res.ok) return `⚠️ ${res.error}`;
@@ -1012,7 +1191,7 @@ export async function handleLearningCommand(text, ctx = {}) {
         "아직 기억한 서버 지식(FAQ)이 없어요.",
         20,
       );
-      return `📚 **서버 지식(FAQ) (${state.faq.length}개)**\n${body}\n\n추가: \`!지식 추가 질문 | 답변\` · 삭제: \`!지식 삭제 번호\` · 찾기: \`!지식 찾기 검색어\``;
+      return `📚 **서버 지식(FAQ) (${state.faq.length}개)**\n${body}\n\n추가: \`!지식 추가 질문 | 답변\` · 수정: \`!지식 수정 번호 질문 | 답변\` · 삭제: \`!지식 삭제 번호\` · 찾기: \`!지식 찾기 검색어\``;
     }
     if (sub === "add" || sub === "추가") {
       const raw = rest0.trim();
@@ -1028,6 +1207,33 @@ export async function handleLearningCommand(text, ctx = {}) {
       state.faq.push({ question, answer, by: String(ctx.authorId ?? ""), at: new Date().toISOString() });
       if (!save()) return saveFail;
       return `📚 서버 지식(FAQ)으로 기억했어요 (#${state.faq.length}): **Q.** ${mdInline(question, 200)}\n   **A.** ${mdInline(answer, 300)}`;
+    }
+    if (sub === "edit" || sub === "수정") {
+      const raw = rest0.trim();
+      const m = /^#?(\d+)\s+([\s\S]+)$/.exec(raw);
+      if (!m) return "쓰는 법: `!지식 수정 번호 질문 | 답변` (예: `!지식 수정 1 규칙이 뭐야? | 욕설 금지`)";
+      const idx = Number(m[1]) - 1;
+      if (idx < 0 || idx >= state.faq.length) return `해당 번호가 없어요. (1~${state.faq.length})`;
+      const body = m[2];
+      const bar = body.indexOf("|");
+      if (bar < 0) return "질문과 답변을 `|`로 나눠 적어 주세요. 예: `!지식 수정 1 규칙이 뭐야? | 욕설 금지`";
+      const question = body.slice(0, bar).replace(/\s+/g, " ").trim();
+      const answer = body.slice(bar + 1).trim();
+      if (!question || !answer) return "질문과 답변을 모두 적어 주세요.";
+      if (question.length > 200) return "질문은 200자 이하로 적어 주세요.";
+      if (answer.length > 2000) return "답변은 2000자 이하로 적어 주세요.";
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(question + answer)) return "질문과 답변에 쓸 수 없는 문자가 있어요.";
+      if (hasSecret(question) || hasSecret(answer)) return "⚠️ 비밀값처럼 보이는 내용은 지식으로 저장할 수 없어요.";
+      const f = state.faq[idx];
+      const before = { question: f.question, answer: f.answer, updatedAt: f.updatedAt };
+      f.question = question;
+      f.answer = answer;
+      f.updatedAt = new Date().toISOString();
+      if (!save()) {
+        Object.assign(f, before);
+        return saveFail;
+      }
+      return `✏️ 서버 지식(FAQ) #${idx + 1}을(를) 고쳤어요: **Q.** ${mdInline(question, 200)}\n   **A.** ${mdInline(answer, 300)}`;
     }
     if (sub === "del" || sub === "삭제" || sub === "remove" || sub === "delete") {
       const p = parseIndexes(rest0, state.faq.length);
@@ -1047,7 +1253,7 @@ export async function handleLearningCommand(text, ctx = {}) {
       if (!hits.length) return "그 내용과 맞는 지식(FAQ)이 없어요.";
       return formatList(hits.slice(0, 5), (f) => `**Q.** ${mdInline(f.question, 200)}\n   **A.** ${mdInline(f.answer, 500)}`, "", 5);
     }
-    return "쓰는 법: `!지식 추가 질문 | 답변` · `!지식 목록` · `!지식 삭제 번호` · `!지식 찾기 검색어`";
+    return "쓰는 법: `!지식 추가 질문 | 답변` · `!지식 목록` · `!지식 수정 번호 질문 | 답변` · `!지식 삭제 번호` · `!지식 찾기 검색어`";
   }
 }
 

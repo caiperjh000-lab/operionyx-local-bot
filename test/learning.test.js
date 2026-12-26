@@ -319,3 +319,101 @@ test("복습 후보 질문과 파인튜닝용 데이터셋 내보내기", async 
   out = await handleLearningCommand("!learn export", { ...ctx, exportDataset: async () => empty });
   assert.match(out, /내보낼 지식/);
 });
+
+test("지식 검색 정확도: BM25·한국어 변형·문자 n-gram·관련도 임계값·출처 다양성·FAQ 통합", () => {
+  const state = emptyLearning();
+  addKnowledge(state, { title: "고구려 역사", text: "고구려는 기원전 37년에 세워졌다. 수도는 국내성이다.", source: "history.md", kind: "file" });
+  addKnowledge(state, { title: "고구려 요리", text: "고구려라는 이름의 식당 메뉴와 조리법을 소개한다.", source: "food.md", kind: "note" });
+  const hits = searchKnowledge(state, "고구려는 언제 세워졌나?", { limit: 2 });
+  assert.equal(hits[0].title, "고구려 역사");
+  assert.ok(hits[0].score > hits[1].score);
+  assert.equal(searchKnowledge(state, "고구려 역사가 뭐야?")[0].title, "고구려 역사", "조사가 붙은 질문도 어간으로 찾는다");
+
+  // 관련도가 낮은 한 단어 일치만으로는 안다고 판단하지 않는다
+  const weak = emptyLearning();
+  addKnowledge(weak, { title: "날씨", text: "날씨에 관한 아주 짧은 메모", source: "memo.md", kind: "note" });
+  assert.equal(hasKnowledgeFor(weak, "서울 날씨 알려줘"), false);
+  assert.equal(hasKnowledgeFor(weak, "날씨"), true);
+  const strong = emptyLearning();
+  addKnowledge(strong, { title: "광개토대왕", text: "광개토대왕은 391년에 즉위했다.", source: "역사 노트", kind: "note" });
+  assert.equal(hasKnowledgeFor(strong, "광개토대왕은 몇 년도에 즉위했나?"), true);
+
+  // FAQ도 같은 색인에서 소유자·게스트 모두 검색한다
+  const faqState = emptyLearning();
+  faqState.faq.push({ question: "대한민국 수도는 어디야?", answer: "서울이다.", by: "1", at: "2026-12-26T00:00:00.000Z", updatedAt: "2026-12-26T00:00:00.000Z" });
+  const faqHit = searchKnowledge(faqState, "대한민국 수도");
+  assert.equal(faqHit.length, 1);
+  assert.equal(faqHit[0].kind, "faq");
+  assert.equal(faqHit[0].source, "FAQ");
+  assert.equal(searchKnowledge(faqState, "대한민국 수도", { publicOnly: true }).length, 1);
+  const faqCtx = formatKnowledgeContext(faqState, "대한민국 수도가 뭐야?");
+  assert.match(faqCtx, /FAQ: 대한민국 수도는 어디야\?/);
+  assert.match(faqCtx, /서울이다/);
+  assert.equal(formatKnowledgeContext(faqState, "대한민국 수도", { includeFaq: false }), "");
+
+  // 상위 결과가 한 출처의 조각으로만 채워지지 않게 출처를 섞는다
+  const div = emptyLearning();
+  addKnowledge(div, { title: "우주 긴 문서", text: "우주 탐사는 넓은 세계를 이해하는 일이다. " + "우주 ".repeat(400), source: "space.md", kind: "note" });
+  addKnowledge(div, { title: "우주 정거장", text: "우주 정거장은 지구 궤도를 돈다.", source: "station.md", kind: "note" });
+  const divHits = searchKnowledge(div, "우주", { limit: 2 });
+  assert.equal(divHits.length, 2);
+  assert.deepEqual(new Set(divHits.map((h) => h.source)), new Set(["space.md", "station.md"]));
+});
+
+test("학습 피드백·정정: 도움됨/아쉬움 점수가 검색 순위에 반영되고 지식·FAQ를 번호로 고친다", async () => {
+  const state = emptyLearning();
+  const ctx = makeCtx(state);
+  addKnowledge(state, { title: "A 환율", text: "환율 환율 환율", source: "a.md", kind: "note", at: "2026-12-26T00:00:00.000Z" });
+  addKnowledge(state, { title: "B 환율", text: "환율 환율 환율", source: "b.md", kind: "note", at: "2026-12-26T00:00:00.000Z" });
+  assert.equal(searchKnowledge(state, "환율")[0].title, "A 환율");
+  let out = await handleLearningCommand("!learn feedback bad 1", ctx);
+  assert.match(out, /아쉬움으로 기록했어요/);
+  assert.equal(state.knowledge[0].wrong, 1);
+  assert.match(state.knowledge[0].lastFeedbackAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(searchKnowledge(state, "환율")[0].title, "B 환율", "아쉬움 점수가 검색 순위를 낮춘다");
+  out = await handleLearningCommand("!learn feedback good 2", ctx);
+  assert.match(out, /도움됨으로 기록했어요/);
+  assert.equal(state.knowledge[1].helpful, 1);
+  assert.match(await handleLearningCommand("!learn feedback", ctx), /쓰는 법/);
+  assert.match(await handleLearningCommand("!learn feedback good 99", ctx), /해당 번호가 없어요/);
+
+  // 번호를 붙인 정정은 새 자료를 만들지 않고 기존 자료의 본문·출처를 유지한 채 고친다
+  const beforeCount = state.knowledge.length;
+  out = await handleLearningCommand("!learn 정정 1 대한민국 수도는 서울이다.", ctx);
+  assert.match(out, /#1 지식을 정정했어요/);
+  assert.match(out, /출처: a\.md/);
+  assert.equal(state.knowledge.length, beforeCount);
+  assert.equal(state.knowledge[0].text, "대한민국 수도는 서울이다.");
+  assert.equal(state.knowledge[0].source, "a.md");
+  assert.equal(state.knowledge[0].wrong, 0);
+  assert.equal(state.knowledge[0].corrections, 1);
+  assert.equal(searchKnowledge(state, "대한민국 수도")[0].title, "A 환율");
+  out = await handleLearningCommand("!learn 정정 1 SECRET_TOKEN_123", ctx);
+  assert.match(out, /비밀값/);
+  assert.equal(state.knowledge[0].text, "대한민국 수도는 서울이다.");
+  out = await handleLearningCommand("!learn 정정 99 없는 번호", ctx);
+  assert.match(out, /해당 번호가 없어요/);
+
+  // 번호 없는 정정은 기존처럼 새 대화 지식을 추가한다
+  out = await handleLearningCommand("!learn 정정 조선은 1392년에 세워졌다.", ctx);
+  assert.match(out, /정정 내용을 지식으로 기억했어요/);
+  assert.equal(state.knowledge.length, beforeCount + 1);
+
+  // FAQ도 번호로 고치고, 고친 내용이 검색에 반영된다
+  await handleLearningCommand("!knowledge add 규칙이 뭐야? | 욕설 금지", ctx);
+  out = await handleLearningCommand("!knowledge edit 1 규칙이 뭐야? | 서로 존중하기", ctx);
+  assert.match(out, /서버 지식\(FAQ\) #1을\(를\) 고쳤어요/);
+  assert.equal(state.faq[0].answer, "서로 존중하기");
+  assert.match(state.faq[0].updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(searchKnowledge(state, "규칙이 뭐야")[0].kind, "faq");
+  assert.match(formatKnowledgeContext(state, "규칙이 뭐야"), /서로 존중하기/);
+  assert.match(await handleLearningCommand("!knowledge edit 1 잘못된 형식", ctx), /\|/);
+
+  // 저장·불러오기에서도 피드백·정정 기록이 유지된다
+  const file = path.join(tmp, "learning-feedback.json");
+  saveLearning(file, state);
+  const loaded = loadLearning(file);
+  assert.equal(loaded.knowledge[0].wrong, 0);
+  assert.equal(loaded.knowledge[0].corrections, 1);
+  assert.equal(loaded.knowledge[1].helpful, 1);
+});

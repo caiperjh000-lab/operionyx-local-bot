@@ -768,6 +768,13 @@
         "test/web-learning.test.js › 자동 주제 잡음 필터: 잡담·명령문은 자동 등록하지 않고 예전 잡음 자동 주제도 정리한다",
         "test/web-learning.test.js › 스니펫 지식 정리: 오래되거나 많은 검색 요약을 지우고 읽은 페이지는 유지한다"
       ]
+    },
+    {
+      "task": "learning-upgrade",
+      "tests": [
+        "test/learning.test.js › 지식 검색 정확도: BM25·한국어 변형·문자 n-gram·관련도 임계값·출처 다양성·FAQ 통합",
+        "test/learning.test.js › 학습 피드백·정정: 도움됨/아쉬움 점수가 검색 순위에 반영되고 지식·FAQ를 번호로 고친다"
+      ]
     }
   ],
   "reasons": {

@@ -9,119 +9,24 @@
   "cases": [],
   "lines": [
     {
-      "file": "test/local-agent.test.js",
-      "line": "  // 1) DuckDuckGo가 봇 확인(202)을 내면 Bing HTML로 넘어간다",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
+      "file": "test/server-admin.test.js",
+      "line": "  // 소유자 대화에는 FAQ·대화 취향이 들어가고, 모르겠다고 답한 질문은 복습 후보로 모인다",
+      "reason": "FAQ를 질문 관련 검색 결과로만 프롬프트에 넣도록 바꿔 시험 기대값 갱신"
     },
     {
-      "file": "test/local-agent.test.js",
-      "line": "    if (u.hostname === \"lite.duckduckgo.com\") return webResponse(\"<html>challenge</html>\", { status: 202 });",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
+      "file": "test/server-admin.test.js",
+      "line": "  assert.match(requests[0].body.messages[0].content, /욕설 금지, 서로 존중하기/, \"오너 프롬프트에 FAQ\");",
+      "reason": "FAQ를 질문 관련 검색 결과로만 프롬프트에 넣도록 바꿔 시험 기대값 갱신"
     },
     {
-      "file": "test/local-agent.test.js",
-      "line": "  assert.equal(calls.length, 2);",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
+      "file": "test/server-admin.test.js",
+      "line": "  // 두 번째 대화는 같은 사용자·채널의 앞 대화를 이어받고, 공개 지식·FAQ를 참고 자료로 받는다",
+      "reason": "FAQ를 질문 관련 검색 결과로만 프롬프트에 넣도록 바꿔 시험 기대값 갱신"
     },
     {
-      "file": "test/local-agent.test.js",
-      "line": "  const ddgUrl = new URL(calls[0]);",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "  assert.equal(ddgUrl.hostname, \"lite.duckduckgo.com\");",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "  assert.equal(ddgUrl.searchParams.get(\"q\"), \"서울 날씨\");",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "  assert.equal(ddgUrl.searchParams.get(\"df\"), \"d\");",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "  const bingUrl = new URL(calls[1]);",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "  // 2) DuckDuckGo가 살아 있으면 그것만 부른다",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "  const ddgOnly = await executeWebTool(",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "        return webResponse(DDG_TEST_HTML);",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "  assert.match(ddgOnly, /Source: DuckDuckGo; recency filter: past week/);",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "  assert.equal(new URL(ddgCalls[0]).searchParams.get(\"df\"), \"w\");",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "  assert.match(ddgOnly, /https:\\/\\/example\\.com\\/news\\?a=1&b=2/);",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "  assert.equal(ddgCalls.length, 1);",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "  // 3) Bing HTML에 결과가 없으면 Bing RSS로 넘어가고, 신선도 필터를 못 쓴 사실을 밝힌다",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "        if (u.searchParams.get(\"format\") === \"rss\") return webResponse(RSS_TEST_XML, { contentType: \"application/xml; charset=utf-8\" });",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "  assert.match(failed, /^Error: real-time web search failed \\(DuckDuckGo: .*HTTP 503.*Bing: .*HTTP 503.*Bing RSS: .*HTTP 503/);",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "  MAX_AUTO_TOPICS, MAX_WEB_TOPICS, TOPIC_QUEUE_MAX, TOPIC_SEARCHED_MAX, addWebTopic, canonicalSource, createAutoWebLearner, createBackgroundWebLearner,",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "  enqueueTopicExpansion, formatLearningActivity, formatWebLearnResult, formatWebTopics, inferRecency, learnFromWeb, parseWebLearnArgs,",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "  parseWebTopicArgs, planAutoWebLearning, recordLearningActivity, topicBase,",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "  assert.equal(state.knowledge[0].kind, \"search\", \"maxPages=0이면 검색 요약만\");",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
-    },
-    {
-      "file": "test/web-learning.test.js",
-      "line": "    count: 1, locale: \"global\",",
-      "reason": "웹 검색 1순위를 Bing HTML로 바꾸고 자동 주제 잡음 필터·스니펫 지식 정리 시험을 갱신"
+      "file": "test/server-admin.test.js",
+      "line": "  assert.match(msgs[0].content, /욕설 금지, 서로 존중하기/, \"공개 FAQ\");",
+      "reason": "FAQ를 질문 관련 검색 결과로만 프롬프트에 넣도록 바꿔 시험 기대값 갱신"
     }
   ],
   "tools": []

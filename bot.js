@@ -971,12 +971,13 @@ try {
 const learnedPromptExtras = ({ query = "", includeFaq = true, includePrefs = true, publicOnly = false } = {}) => {
   const opts = { redact: learningRedact };
   const parts = [];
-  if (includeFaq) {
+  // 질문이 있으면 FAQ도 지식 검색 색인에서 질문과 관련된 것만 뽑아 넣는다.
+  if (includeFaq && !query) {
     const faq = formatFaqForPrompt(learning, opts);
     if (faq) parts.push(faq);
   }
   if (query) {
-    const knowledge = formatKnowledgeContext(learning, query, { publicOnly, redact: learningRedact, limit: 4 });
+    const knowledge = formatKnowledgeContext(learning, query, { publicOnly, redact: learningRedact, limit: 4, includeFaq });
     if (knowledge) parts.push(knowledge);
   }
   if (includePrefs) {
@@ -4016,11 +4017,11 @@ const KO_SUBCOMMANDS = {
   "!learn": {
     금지어: "word", 도메인: "domain", 적용: "apply", 삭제: "del", 목록: "list", 취향: "pref",
     자료: "doc", 동기화: "sync", URL: "url", url: "url", 링크: "url", 찾기: "search", 질문: "search", 정정: "fix",
-    복습: "review", 내보내기: "export", 웹: "web", 주제: "topic", 활동: "activity",
+    복습: "review", 내보내기: "export", 웹: "web", 주제: "topic", 활동: "activity", 피드백: "feedback",
   },
   "!banword": { 추가: "add", 삭제: "del", 목록: "list" },
   "!bandomain": { 추가: "add", 삭제: "del", 목록: "list" },
-  "!knowledge": { 추가: "add", 삭제: "del", 목록: "list", 찾기: "find" },
+  "!knowledge": { 추가: "add", 삭제: "del", 목록: "list", 찾기: "find", 수정: "edit" },
 };
 
 /** 한국어 느낌표 명령을 영어 명령으로 바꾼다. 해당 없으면 그대로 돌려준다. */

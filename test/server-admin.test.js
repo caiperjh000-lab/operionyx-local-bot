@@ -450,13 +450,13 @@ test("봇 handleMessage: 소유자는 서버 관리 명령을 쓰고, 게스트�
   });
   assert.match(guestTry.join("\n"), /소유자만/);
 
-  // 소유자 대화에는 FAQ·대화 취향이 들어가고, 모르겠다고 답한 질문은 복습 후보로 모인다
+  // 소유자 대화에는 대화 취향이 들어가고, 질문과 무관한 FAQ는 넣지 않으며, 모르겠다고 답한 질문은 복습 후보로 모인다
   requests.length = 0;
   const ownerSaid = [];
   await bot.execute("c-learn", "광개토대왕은 몇 년도에 즉위했나?", async (t) => void ownerSaid.push(String(t)));
   assert.match(ownerSaid.join("\n"), /모르겠어요/);
   assert.equal(requests.length, 1);
-  assert.match(requests[0].body.messages[0].content, /욕설 금지, 서로 존중하기/, "오너 프롬프트에 FAQ");
+  assert.doesNotMatch(requests[0].body.messages[0].content, /욕설 금지, 서로 존중하기/, "질문과 무관한 FAQ는 넣지 않음");
   assert.match(requests[0].body.messages[0].content, /존댓말로 짧게 답하기/, "오너 프롬프트에 대화 취향");
   assert.match(await learn("!학습 복습"), /광개토대왕/);
   assert.match(await learn("!학습 복습 삭제 1"), /뺐어요/);
@@ -752,7 +752,7 @@ test("게스트 기본 대화: 도구 없이 로컬 모델과 대화하고, 기�
   assert.equal(body1.messages.at(-1).content, "안녕하세요");
   assert.ok(!JSON.stringify(body1).includes(ws), "작업 폴더 경로를 프롬프트에 넣지 않음");
 
-  // 두 번째 대화는 같은 사용자·채널의 앞 대화를 이어받고, 공개 지식·FAQ를 참고 자료로 받는다
+  // 두 번째 대화는 같은 사용자·채널의 앞 대화를 이어받고, 질문과 관련된 공개 지식만 참고 자료로 받는다
   requests.length = 0;
   const second = await send("대한민국 수도가 뭐야?");
   assert.match(second, /게스트 응답: 대한민국 수도가 뭐야\?/);
@@ -760,7 +760,7 @@ test("게스트 기본 대화: 도구 없이 로컬 모델과 대화하고, 기�
   const msgs = requests[0].body.messages;
   assert.ok(msgs.some((m) => m.role === "assistant" && m.content === "게스트 응답: 안녕하세요"), "이전 답을 기억");
   assert.ok(msgs.filter((m) => m.role === "user").length >= 2);
-  assert.match(msgs[0].content, /욕설 금지, 서로 존중하기/, "공개 FAQ");
+  assert.doesNotMatch(msgs[0].content, /욕설 금지, 서로 존중하기/, "질문과 무관한 FAQ는 넣지 않음");
   assert.match(msgs[0].content, /대한민국 수도는 서울이다/, "공개 지식 검색");
   assert.doesNotMatch(msgs[0].content, /프로젝트 내부 코드는 공개 금지/, "비공개 지식은 게스트에게 안 감");
   assert.doesNotMatch(msgs[0].content, /비밀 취향 메모/, "소유자 대화 취향은 게스트에게 안 감");
