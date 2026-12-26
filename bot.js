@@ -550,6 +550,7 @@ if (TRANSIT_CHANNEL_ID && !TRANSIT_BUS_STOPS.length && !TRANSIT_SUBWAY_STATIONS.
 }
 const TRANSIT_FILE = path.join(STATE_DIR, "transit.json");
 const HOME_FILE = path.join(STATE_DIR, "home.json");
+const STOPS_FILE = path.join(STATE_DIR, "stops.json");
 // ── 봇 업데이트 내역 (로컬 git 커밋, 지정한 채널에 몇 시간마다 자동 전송) ──
 const UPDATE_CHANNEL_ID = str("UPDATE_CHANNEL_ID");
 const UPDATE_INTERVAL_HOURS = int("UPDATE_INTERVAL_HOURS", UPDATE_DEFAULT_INTERVAL_HOURS, { min: 1, max: 24 });
@@ -764,7 +765,7 @@ const ENV_FILE = path.join(CONFIG_DIR, ".env");
 {
   const fixed = tightenFiles([
     ENV_FILE,
-    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "updates.json", "review.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
+    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "stops.json", "updates.json", "review.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
   ]);
   if (fixed.length) {
     console.warn(`[보안] 다른 사용자가 읽을 수 있던 파일의 권한을 '나만 읽기'로 좁혔습니다: ${fixed.map((f) => path.basename(f)).join(", ")}`);
@@ -967,6 +968,31 @@ const weatherState = loadJson(WEATHER_FILE, {});
 const transitState = loadJson(TRANSIT_FILE, {});
 // 집 기준 버스 정류소(home.json). 소유자가 !집 등록으로 지정한다.
 const homeState = loadJson(HOME_FILE, {});
+// 지정 정류장(stops.json). 소유자가 !정류장 등록으로 추가·삭제하며 자동 교통 카드와 !교통에 쓰인다.
+const stopsState = loadJson(STOPS_FILE, {});
+const normalizeDesignatedStops = (list) => {
+  const out = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(list) ? list : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const id = String(raw.id ?? "").trim();
+    if (!/^\d{6,14}$/.test(id) || seen.has(id)) continue;
+    const label = String(raw.label ?? raw.name ?? "").replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40) || `정류소 ${id}`;
+    const routes = String(raw.routes ?? "").replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 200);
+    seen.add(id);
+    out.push({ id, label, routes });
+    if (out.length >= 5) break;
+  }
+  return out;
+};
+const envDesignatedStops = () => TRANSIT_BUS_STOPS.map((s) => ({ id: s.id, label: s.label, routes: "" }));
+const designatedBusStops = () => (stopsState.initialized === true ? normalizeDesignatedStops(stopsState.stops) : envDesignatedStops());
+const snapshotStopsState = () => JSON.parse(JSON.stringify(stopsState));
+const restoreStopsState = (snap) => {
+  for (const k of Object.keys(stopsState)) delete stopsState[k];
+  Object.assign(stopsState, snap);
+};
+const saveStopsState = () => trySave(STOPS_FILE, stopsState);
 const HOME_ALIASES = new Set(["집", "우리집", "내집", "집앞"]);
 const isHomeAlias = (text) => HOME_ALIASES.has(String(text ?? "").replace(/\s+/g, ""));
 const homeStopInfo = () => {
@@ -4261,7 +4287,7 @@ const KO_COMMANDS = {
   학습: "!learn", 금지어: "!banword", 차단도메인: "!bandomain", 지식: "!knowledge",
   // 대구 교통 (BIS) · 날씨
   버스: "!bus", 지하철: "!subway", 교통: "!transit", 날씨: "!weather",
-  집: "!home",
+  집: "!home", 정류장: "!stops", 지정정류장: "!stops",
 };
 const KO_SUBCOMMANDS = {
   "!schedule": { 목록: "list", 삭제: "del" },
@@ -4279,6 +4305,7 @@ const KO_SUBCOMMANDS = {
   "!bandomain": { 추가: "add", 삭제: "del", 목록: "list" },
   "!knowledge": { 추가: "add", 삭제: "del", 목록: "list", 찾기: "find", 수정: "edit" },
   "!home": { 등록: "set", 설정: "set", 보기: "show", 삭제: "del", 해제: "del", 버스: "bus" },
+  "!stops": { 등록: "add", 추가: "add", 설정: "add", 목록: "list", 보기: "list", 삭제: "del", 해제: "del" },
 };
 
 /** 한국어 느낌표 명령을 영어 명령으로 바꾼다. 해당 없으면 그대로 돌려준다. */
@@ -4365,6 +4392,15 @@ export function slashCommands({ totp = !!TOTP_SECRET, remote = REMOTE } = {}) {
         { type: OPT_SUB, name: "보기", description: "등록한 집 정류소를 보여줘요" },
         { type: OPT_SUB, name: "버스", description: "집 정류소의 실시간 버스 도착을 보여줘요" },
         { type: OPT_SUB, name: "삭제", description: "등록한 집 정류소를 지워요" },
+      ],
+    },
+    {
+      name: "정류장",
+      description: "지정 정류장을 등록하고 목록을 관리해요",
+      options: [
+        { type: OPT_SUB, name: "등록", description: "지정 정류장을 추가해요", options: [textOpt("정류소", "정류소 이름 (예: 동대구역)")] },
+        { type: OPT_SUB, name: "목록", description: "지정 정류장 목록을 보여줘요" },
+        { type: OPT_SUB, name: "삭제", description: "지정 정류장을 빼요", options: [{ type: OPT_INTEGER, name: "번호", description: "지정 정류장 목록의 번호", required: true, min_value: 1 }] },
       ],
     },
     {
@@ -4483,6 +4519,11 @@ export function slashToText(name, opt, sub = null) {
       if (sub === "삭제") return "!home del";
       return "!home";
     }
+    case "정류장": {
+      if (sub === "등록") return `!stops add ${String(opt("정류소") ?? "").trim()}`.trim();
+      if (sub === "삭제") return `!stops del ${opt("번호")}`;
+      return "!stops";
+    }
     case "날씨": {
       const loc = String(opt("지역") ?? "").trim();
       return loc ? `!weather ${loc}` : "!weather";
@@ -4530,6 +4571,7 @@ const BUS_HELP = [
   "`!버스 정류장 이름` · `!버스 노선 번호`로 검색 종류를 정할 수 있어요.",
   "`!집 등록 정류소이름` 집 정류소 등록 · `!집` 보기 · `!집 삭제`",
   "`!버스 집` (또는 `!집 버스`) 집 정류소 실시간 도착 · `/집` 슬래시 명령",
+  "`!정류장 등록 정류소이름` 지정 정류장 등록 · `!정류장` 목록 · `!정류장 삭제 번호`",
 ].join("\n");
 const HOME_HELP = [
   "🏠 **집 정류소 등록** (대구 버스 BIS)",
@@ -4537,6 +4579,13 @@ const HOME_HELP = [
   "`!집` 또는 `!집 보기` 등록한 집 정류소 보기",
   "`!집 버스` · `!버스 집` 집 정류소 실시간 버스 도착",
   "`!집 삭제` 등록한 집 정류소 지우기 · `/집` 슬래시 명령도 돼요.",
+].join("\n");
+const STOPS_HELP = [
+  "🚏 **지정 정류장 등록** (대구 버스 BIS)",
+  "`!정류장 등록 정류소이름` 지정 정류장 추가 (최대 5개, 예: `!정류장 등록 동대구역`)",
+  "`!정류장` 또는 `!정류장 목록` 지정 정류장 보기",
+  "`!정류장 삭제 번호` 지정 정류장 빼기",
+  "등록한 정류장은 자동 교통 카드와 `!교통`에 사용돼요 · `/정류장` 슬래시 명령도 돼요.",
 ].join("\n");
 const SUBWAY_HELP = [
   "🚇 **대구 지하철 실시간 도착** (대구광역시 BIS)",
@@ -4759,7 +4808,7 @@ export function settingsSummary() {
     `  자동 관리        자동 모더레이션 ${AUTOMOD ? `켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 차단 도메인 ${AUTOMOD_BLOCKED_DOMAINS.length}개 · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 금지어 ${AUTOMOD_WORD_STRIKES || "타임아웃 없음"}회/${AUTOMOD_WORD_WINDOW_MIN}분 · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)` : "끔"} · 환영 ${WELCOME_CHANNEL_ID ? "켬" : "끔"} · 자동 역할 ${AUTO_ROLE_IDS.size ? `${AUTO_ROLE_IDS.size}개` : "없음"}`,
     `  학습             금지어 +${learning.words.length} · 도메인 +${learning.domains.length} · 지식 ${learning.knowledge.length}개(공개 ${learning.knowledge.filter((k) => k.public).length}) · FAQ ${learning.faq.length} · 취향 ${learning.preferences.length} · 관심 주제 ${learning.topics.length} · 자동 웹 학습 ${AUTO_WEB_LEARN ? `켬(배경 ${BACKGROUND_WEB_LEARN_MIN ? `${BACKGROUND_WEB_LEARN_MIN}분마다` : "끔"})` : "끔"} · 지식 폴더 ${KNOWLEDGE_DIR}`,
     `  날씨             ${WEATHER_CHANNEL_ID ? `켬 (${WEATHER_LOCATION}, ${WEATHER_INTERVAL_HOURS}시간마다)` : "끔"}`,
-    `  교통             ${TRANSIT_CHANNEL_ID ? `켬 (정류소 ${TRANSIT_BUS_STOPS.length}개 · 역 ${TRANSIT_SUBWAY_STATIONS.length}개, ${TRANSIT_INTERVAL_HOURS}시간마다)` : "끔"}`,
+    `  교통             ${TRANSIT_CHANNEL_ID ? `켬 (정류소 ${designatedBusStops().length}개 · 역 ${TRANSIT_SUBWAY_STATIONS.length}개, ${TRANSIT_INTERVAL_HOURS}시간마다)` : "끔"}`,
     `  업데이트         ${UPDATE_CHANNEL_ID ? `켬 (${UPDATE_INTERVAL_HOURS}시간마다)` : "끔"}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
@@ -5231,14 +5280,89 @@ export async function handleMessage(msg) {
     return msg.reply(HOME_HELP);
   }
 
+  // ── 지정 정류장 등록 (!정류장 / !stops) ──
+  if (text === "!stops" || text.startsWith("!stops ")) {
+    const [, ...args] = text.trim().split(/\s+/);
+    const sub = String(args.shift() ?? "").toLowerCase();
+    const arg = args.join(" ").trim();
+    if (!sub || sub === "list" || sub === "목록" || sub === "보기") {
+      const list = designatedBusStops();
+      if (!list.length) return msg.reply("🚏 등록된 지정 정류장이 없어요.\n`!정류장 등록 정류소이름`으로 등록해 주세요. 예: `!정류장 등록 동대구역`");
+      const lines = [
+        `🚏 **지정 정류장 (${list.length}/5)**`,
+        ...list.map((s, i) => `${i + 1}. **${s.label}** (ID ${s.id})${s.routes ? `\n   경유 노선: ${s.routes}` : ""}`),
+        "등록: `!정류장 등록 정류소이름` · 삭제: `!정류장 삭제 번호`",
+      ];
+      return msg.reply(R(lines.join("\n")));
+    }
+    if (sub === "add" || sub === "등록" || sub === "추가" || sub === "설정") {
+      if (!arg) return msg.reply("등록할 정류소 이름을 적어 주세요. 예: `!정류장 등록 동대구역`");
+      const stopTyping = typeof msg.typing === "function" ? msg.typing() : () => {};
+      try {
+        const results = await searchBusStops(arg.slice(0, 60));
+        if (!results.length) {
+          return await msg.reply(`🔎 '${arg.slice(0, 60)}' 정류소를 찾지 못했어요.\n정류소 이름을 확인해 다시 등록해 주세요. 예: \`!정류장 등록 동대구역\``);
+        }
+        const pick = results[0];
+        const current = designatedBusStops();
+        if (current.some((s) => s.id === pick.id)) return await msg.reply(`🚏 이미 지정 정류장에 등록되어 있어요: **${pick.name}** (ID ${pick.id})`);
+        if (current.length >= 5) return await msg.reply("지정 정류장은 최대 5개까지 등록할 수 있어요. `!정류장 삭제 번호`로 하나를 지운 뒤 다시 등록해 주세요.");
+        const before = snapshotStopsState();
+        stopsState.stops = [...current, { id: pick.id, label: pick.name, routes: String(pick.routes ?? "").slice(0, 200) }];
+        stopsState.initialized = true;
+        stopsState.by = String(msg.authorId ?? "");
+        stopsState.at = new Date().toISOString();
+        if (!saveStopsState()) {
+          restoreStopsState(before);
+          return await msg.reply("⚠️ 지정 정류장을 저장하지 못했어요. 상태 폴더 권한과 디스크 공간을 확인하세요.");
+        }
+        log.info(`지정 정류장 등록: user=${msg.authorId} stop=${pick.id}`);
+        const others = results.slice(1, 4).map((s) => `${s.name} (${s.id})`);
+        const lines = [
+          `🚏 지정 정류장에 등록했어요: **${pick.name}** (ID ${pick.id})`,
+          `현재 지정 정류장: ${stopsState.stops.length}/5`,
+          "자동 교통 카드와 `!교통`에 바로 반영됩니다.",
+          others.length ? `다른 후보: ${others.join(" · ")} (더 정확한 이름으로 다시 등록할 수 있어요)` : "",
+        ].filter(Boolean);
+        return await msg.reply(R(lines.join("\n")));
+      } catch (e) {
+        log.warn(`지정 정류장 등록 실패: ${e?.message || e}`);
+        return await msg.reply(`❌ ${R(String(e?.message || "정류소를 검색하지 못했어요.").slice(0, 200))}`);
+      } finally {
+        stopTyping();
+      }
+    }
+    if (sub === "del" || sub === "delete" || sub === "삭제" || sub === "해제") {
+      const current = designatedBusStops();
+      const idx = Number(arg);
+      if (!Number.isInteger(idx) || idx < 1 || idx > current.length) {
+        return msg.reply(`지정 정류장 번호를 확인해 주세요. (1~${current.length || 0}) 예: \`!정류장 삭제 1\``);
+      }
+      const before = snapshotStopsState();
+      const [removed] = current.splice(idx - 1, 1);
+      stopsState.stops = current;
+      stopsState.initialized = true;
+      stopsState.by = String(msg.authorId ?? "");
+      stopsState.at = new Date().toISOString();
+      if (!saveStopsState()) {
+        restoreStopsState(before);
+        return msg.reply("⚠️ 지정 정류장을 저장하지 못했어요. 상태 폴더 권한과 디스크 공간을 확인하세요.");
+      }
+      log.info(`지정 정류장 삭제: user=${msg.authorId} stop=${removed.id}`);
+      return msg.reply(`🗑️ 지정 정류장에서 뺐어요: **${removed.label}** (남은 정류장 ${current.length}/5)`);
+    }
+    return msg.reply(STOPS_HELP);
+  }
+
   // ── 지금 대구 실시간 교통 (설정한 정류소·역) ──
   if (text === "!transit" || text.startsWith("!transit ")) {
-    if (!TRANSIT_BUS_STOPS.length && !TRANSIT_SUBWAY_STATIONS.length) {
-      return msg.reply("표시할 교통 정류소·역이 설정되어 있지 않아요. `.env`의 `TRANSIT_BUS_STOPS` 또는 `TRANSIT_SUBWAY_STATIONS`를 지정하거나 `!버스`·`!지하철`로 검색해 주세요.");
+    const busStops = designatedBusStops();
+    if (!busStops.length && !TRANSIT_SUBWAY_STATIONS.length) {
+      return msg.reply("표시할 교통 정류소·역이 없어요. `!정류장 등록 정류소이름`으로 지정 정류장을 등록하거나 `.env`의 `TRANSIT_BUS_STOPS`·`TRANSIT_SUBWAY_STATIONS`를 지정해 주세요.");
     }
     const stop = typeof msg.typing === "function" ? msg.typing() : () => {};
     try {
-      const report = await fetchTransitReport({ busStops: TRANSIT_BUS_STOPS, subwayStations: TRANSIT_SUBWAY_STATIONS });
+      const report = await fetchTransitReport({ busStops, subwayStations: TRANSIT_SUBWAY_STATIONS });
       const total = report.busStops.length + report.subwayStations.length;
       const okCount = report.busStops.filter((s) => s.ok).length + report.subwayStations.filter((s) => s.ok).length;
       if (total > 0 && okCount === 0) throw new Error("모든 교통 정보 조회에 실패했습니다.");
@@ -5940,7 +6064,8 @@ async function start() {
         if (transitState.lastKey === key) return;
         transitSending = true;
         try {
-          const report = await fetchTransitReport({ busStops: TRANSIT_BUS_STOPS, subwayStations: TRANSIT_SUBWAY_STATIONS });
+          const busStops = designatedBusStops();
+          const report = await fetchTransitReport({ busStops, subwayStations: TRANSIT_SUBWAY_STATIONS });
           const total = report.busStops.length + report.subwayStations.length;
           const okCount = report.busStops.filter((s) => s.ok).length + report.subwayStations.filter((s) => s.ok).length;
           if (total > 0 && okCount === 0) throw new Error("모든 교통 정보 조회에 실패했습니다.");
@@ -5964,7 +6089,7 @@ async function start() {
       };
       setTimeout(sendTransitUpdate, 4000).unref?.();
       setInterval(sendTransitUpdate, 60_000).unref?.();
-      log.info(`실시간 교통: 정류소 ${TRANSIT_BUS_STOPS.length}개 · 역 ${TRANSIT_SUBWAY_STATIONS.length}개 · ${TRANSIT_INTERVAL_HOURS}시간마다 자동 전송`);
+      log.info(`실시간 교통: 정류소 ${designatedBusStops().length}개 · 역 ${TRANSIT_SUBWAY_STATIONS.length}개 · ${TRANSIT_INTERVAL_HOURS}시간마다 자동 전송`);
     }
 
     // 봇 업데이트 내역: 1분마다 git 기록을 확인해 새 커밋이 생기면 바로, 아니면 UPDATE_INTERVAL_HOURS시간 구간마다 최근 내역을 보낸다.

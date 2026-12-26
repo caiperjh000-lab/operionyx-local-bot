@@ -837,6 +837,12 @@
       "tests": [
         "test/weather-commands.test.js › !집(/집): 집 정류소를 등록하고 집 기준 버스 도착을 조회한다"
       ]
+    },
+    {
+      "task": "designated-stops",
+      "tests": [
+        "test/weather-commands.test.js › !정류장(/정류장): 지정 정류장을 등록·조회·삭제하고 !교통에 반영한다"
+      ]
     }
   ],
   "reasons": {

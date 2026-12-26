@@ -231,3 +231,78 @@ test("!집(/집): 집 정류소를 등록하고 집 기준 버스 도착을 조�
   assert.equal(JSON.parse(fs.readFileSync(homeFile, "utf8")).stop, null);
   assert.match(await send("!집 버스"), /아직 등록된 집 정류소가 없어요/);
 });
+
+test("!정류장(/정류장): 지정 정류장을 등록·조회·삭제하고 !교통에 반영한다", async (t) => {
+  const cmds = bot.slashCommands({ totp: false, remote: false });
+  const stopsCmd = cmds.find((c) => c.name === "정류장");
+  assert.ok(stopsCmd, "/정류장 슬래시 명령");
+  assert.deepEqual(stopsCmd.options.map((o) => o.name), ["등록", "목록", "삭제"]);
+  const sl = (sub, vals = {}) => bot.slashToText("정류장", (k) => vals[k] ?? "", sub);
+  assert.equal(sl("등록", { 정류소: " 지정정류소 " }), "!stops add 지정정류소");
+  assert.equal(sl("목록"), "!stops");
+  assert.equal(sl("삭제", { 번호: 2 }), "!stops del 2");
+  assert.equal(bot.normalizeCommand("!정류장"), "!stops");
+  assert.equal(bot.normalizeCommand("!정류장 목록"), "!stops list");
+  assert.equal(bot.normalizeCommand("!정류장 등록 지정정류소"), "!stops add 지정정류소");
+  assert.equal(bot.normalizeCommand("!정류장 삭제 1"), "!stops del 1");
+  assert.equal(bot.normalizeCommand("!지정정류장 등록 지정정류소"), "!stops add 지정정류소");
+
+  const originalFetch = globalThis.fetch;
+  const now = new Date(Date.now() + 9 * 3600_000);
+  const future = new Date(now.getTime() + 5 * 60_000);
+  const atTm = `${pad2(future.getUTCHours())}${pad2(future.getUTCMinutes())}${pad2(future.getUTCSeconds())}`;
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname.endsWith("/bs/search")) {
+      assert.equal(u.searchParams.get("searchText"), "지정정류소");
+      return good([{ bsId: "7000000010", bsNm: "지정정류소", routeList: "402", ngisXPos: 1, ngisYPos: 2, substIds: "" }]);
+    }
+    if (u.pathname.endsWith("/realtime/arr2/7011006700")) {
+      return good({ block: false, list: [{ routeNo: "156", arrList: [{ routeNo: "156", arrState: "3분", bsNm: "동대구역복합환승센터앞", bsGap: 4, prevBsGap: 3 }] }] });
+    }
+    if (u.pathname.endsWith("/realtime/arr2/7000000010")) {
+      return good({ block: false, list: [{ routeNo: "402", arrList: [{ routeNo: "402", arrState: "5분", bsNm: "지정정류소앞", bsGap: 3, prevBsGap: 2 }] }] });
+    }
+    if (u.pathname.endsWith("/getSubwayArrInfo")) {
+      return good([{ substNm: "동대구역", subRouteId: "1", routeNote: "하양", arTime: "5", atTm }]);
+    }
+    throw new Error(`unexpected fetch ${u.hostname}${u.pathname}`);
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const replies = [];
+  const send = async (text) => {
+    const n = replies.length;
+    await bot.handleMessage(fakeMessage(text, replies));
+    return String(replies[n] ?? "");
+  };
+  // 명령을 쓰기 전에는 .env 기본 정류소를 지정 정류장으로 보여 준다
+  const initial = await send("!정류장");
+  assert.match(initial, /지정 정류장 \(1\/5\)/);
+  assert.match(initial, /동대구역/);
+  const reg = await send("!정류장 등록 지정정류소");
+  assert.match(reg, /지정 정류장에 등록했어요: \*\*지정정류소\*\* \(ID 7000000010\)/);
+  assert.match(reg, /현재 지정 정류장: 2\/5/);
+  const stopsFile = path.join(tmp, "state", "stops.json");
+  const saved = JSON.parse(fs.readFileSync(stopsFile, "utf8"));
+  assert.equal(saved.initialized, true);
+  assert.deepEqual(saved.stops.map((s) => s.id), ["7011006700", "7000000010"]);
+  assert.match(await send("!정류장 목록"), /지정정류소/);
+  assert.match(await send("!정류장 등록 지정정류소"), /이미 지정 정류장에 등록되어 있어요/);
+  const transit = await send("!교통");
+  assert.match(transit, /🚏 동대구역/);
+  assert.match(transit, /🚏 지정정류소/);
+  assert.match(transit, /402: 5분/);
+  const del1 = await send("!정류장 삭제 1");
+  assert.match(del1, /동대구역/);
+  assert.match(del1, /남은 정류장 1\/5/);
+  const list2 = await send("!정류장");
+  assert.doesNotMatch(list2, /동대구역/);
+  assert.match(list2, /지정정류소/);
+  assert.match(await send("!정류장 삭제 9"), /번호를 확인해 주세요/);
+  const del2 = await send("!정류장 삭제 1");
+  assert.match(del2, /지정정류소/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(stopsFile, "utf8")).stops, []);
+  assert.match(await send("!정류장"), /등록된 지정 정류장이 없어요/);
+});
