@@ -477,6 +477,8 @@ export async function startVoiceBot({
     throw new Error("음성 채널 연결 시간 초과");
   }
 
+  const listeners = new Map();
+  let ignoreUntil = 0; // 봇이 말한 직후 스피커 울림이 남는 동안은 듣지 않는다
   const player = createAudioPlayer();
   connection.subscribe(player);
   let playDone = null;
@@ -489,6 +491,13 @@ export async function startVoiceBot({
   };
   player.on(AudioPlayerStatus.Idle, finishPlay);
   player.on("stateChange", (_oldState, newState) => {
+    if (newState.status === AudioPlayerStatus.Playing) {
+      // 봇이 말하는 동안 들어오는 소리(특히 스피커 울림)는 사용자 발화로 처리하지 않는다.
+      for (const entry of listeners.values()) entry.resetCapture?.();
+    } else if (newState.status === AudioPlayerStatus.Idle) {
+      ignoreUntil = Date.now() + 450;
+      for (const entry of listeners.values()) entry.resetCapture?.();
+    }
     if (newState.status === AudioPlayerStatus.Playing || newState.status === AudioPlayerStatus.Idle || newState.status === AudioPlayerStatus.AutoPaused) {
       log("info", `음성 재생 상태: ${newState.status}`);
     }
@@ -525,7 +534,6 @@ export async function startVoiceBot({
   });
 
   const receiver = connection.receiver;
-  const listeners = new Map();
   const maxBytes = Math.floor((48_000 * 2 * 2 * maxUtteranceMs) / 1000);
   const bytesPerSec = 48_000 * 4; // 48kHz 스테레오 16-bit = 초당 192,000 bytes
   const maxPreRollBytes = Math.round(bytesPerSec * 0.3);
@@ -568,6 +576,24 @@ export async function startVoiceBot({
         bargeLoudMs = Math.max(0, bargeLoudMs - 20);
       }
     };
+    const resetCapture = () => {
+      if (silenceTimer) {
+        clearTimeout(silenceTimer);
+        silenceTimer = null;
+      }
+      capturing = false;
+      chunks = [];
+      preRoll = [];
+      preRollBytes = 0;
+      totalBytes = 0;
+      firstLoud = -1;
+      lastLoud = -1;
+      peakRms = 0;
+      loudSum = 0;
+      loudCount = 0;
+      bargeLoudMs = 0;
+      bargeTriggered = false;
+    };
     const finishCapture = () => {
       if (silenceTimer) {
         clearTimeout(silenceTimer);
@@ -604,6 +630,11 @@ export async function startVoiceBot({
       loudCount = 0;
     };
     decoder.on("data", (chunk) => {
+      // 봇이 재생 중이거나 재생 직후 울림이 남은 동안은 마이크 입력을 버린다 (혼잣말/자기 목소리 재인식 방지)
+      if (player.state?.status === AudioPlayerStatus.Playing || Date.now() < ignoreUntil) {
+        if (capturing || preRoll.length) resetCapture();
+        return;
+      }
       let sumSq = 0;
       const samples = Math.floor(chunk.length / 2);
       for (let i = 0; i < samples; i++) {
@@ -655,6 +686,7 @@ export async function startVoiceBot({
     listeners.set(userId, {
       stream,
       decoder,
+      resetCapture,
       destroy() {
         if (silenceTimer) clearTimeout(silenceTimer);
         try {
