@@ -54,7 +54,7 @@ const USAGE = `쓰는 법: node tools/backup.mjs <명령> [옵션]
     --no-state            sessions.json 같은 상태 파일을 뺌
     --no-memory           기억 폴더를 뺌
     --no-workspace        작업 폴더를 뺌
-    --encrypt             AES-256-GCM으로 암호화 (BACKUP_PASSWORD 또는 --password-env)
+    --encrypt             AES-256-GCM으로 암호화 (.env·환경 변수의 BACKUP_PASSWORD 또는 --password-env)
     --password-env <이름> 비밀번호를 읽을 환경 변수 이름 (기본 BACKUP_PASSWORD)
     --keep <N>            최근 N개만 보관 (0 = 개수 제한 없음, 기본 ${DEFAULT_BACKUP_KEEP})
     --max-age-days <D>    D일이 지난 백업 삭제 (0 = 기간 제한 없음, 기본 ${DEFAULT_BACKUP_MAX_AGE_DAYS})
@@ -73,7 +73,7 @@ const USAGE = `쓰는 법: node tools/backup.mjs <명령> [옵션]
     --allow-running       봇이 실행 중이어도 강행 (권장하지 않음: 먼저 봇을 끄세요)
     --start               manage 스크립트가 복원 뒤 봇을 다시 켤 때 넘김 (이 도구는 무시)
     --password-env <이름> 암호화 백업 비밀번호를 읽을 환경 변수 이름 (기본 BACKUP_PASSWORD)
-    (암호화 백업은 비밀번호가 없으면 터미널에서 직접 입력받습니다)
+    (암호화 백업은 .env·환경 변수에 BACKUP_PASSWORD가 없으면 터미널에서 직접 입력받습니다)
 
   prune                   보관 정책으로 오래된 백업 정리
     --keep <N>            최근 N개만 보관 (0 = 개수 제한 없음)
@@ -136,9 +136,22 @@ function intOpt(name, raw) {
   return n;
 }
 
-function envPassword(opts) {
+function envPassword(opts, botDir) {
   const envName = opts.passwordEnv || "BACKUP_PASSWORD";
-  const value = process.env[envName] || "";
+  let value = process.env[envName] || "";
+  // 환경 변수에 없으면 봇 폴더 .env에서도 읽는다 — 봇 자동 백업과 같은 비밀번호를 쓰게 한다.
+  // --password-env로 이름을 바꾼 경우는 환경 변수만 보고 없으면 예외(기존 동작 유지). 비밀번호는 화면에 찍지 않는다.
+  if (!value && !opts.passwordEnv && botDir) {
+    try {
+      const envPath = path.join(botDir, ".env");
+      if (fs.existsSync(envPath)) {
+        const fromFile = parseEnvText(fs.readFileSync(envPath, "utf8"))[envName];
+        if (typeof fromFile === "string") value = fromFile.trim();
+      }
+    } catch {
+      // .env를 못 읽으면 빈 값으로 둔다 — 터미널 입력으로 이어진다
+    }
+  }
   if (opts.passwordEnv && !value) throw new CliError(`환경 변수 ${envName}에 백업 비밀번호가 없습니다`);
   return value;
 }
@@ -165,8 +178,8 @@ function promptHidden(question) {
   });
 }
 
-async function resolvePassword(opts, { required = false, confirm = false, prompt = "백업 비밀번호: " } = {}) {
-  let pw = envPassword(opts);
+async function resolvePassword(opts, botDir, { required = false, confirm = false, prompt = "백업 비밀번호: " } = {}) {
+  let pw = envPassword(opts, botDir);
   if (!pw && process.stdin.isTTY && process.stdout.isTTY) {
     pw = await promptHidden(prompt);
     if (confirm) {
@@ -174,7 +187,7 @@ async function resolvePassword(opts, { required = false, confirm = false, prompt
       if (again !== pw) throw new CliError("비밀번호가 서로 다릅니다");
     }
   }
-  if (required && !pw) throw new CliError("암호화하려면 BACKUP_PASSWORD 환경 변수나 --password-env, 또는 터미널 입력으로 비밀번호를 지정하세요");
+  if (required && !pw) throw new CliError("암호화하려면 .env의 BACKUP_PASSWORD, BACKUP_PASSWORD 환경 변수나 --password-env, 또는 터미널 입력으로 비밀번호를 지정하세요");
   return pw;
 }
 
@@ -353,7 +366,7 @@ async function main() {
     const maxAgeDays = opts.maxAgeDays !== undefined ? intOpt("--max-age-days", opts.maxAgeDays) : DEFAULT_BACKUP_MAX_AGE_DAYS;
     const maxFileMB = intOpt("--max-file-mb", opts.maxFileMb);
     const maxTotalMB = intOpt("--max-total-mb", opts.maxTotalMb);
-    const password = opts.encrypt ? await resolvePassword(opts, { required: true, confirm: true, prompt: "새 백업 비밀번호: " }) : "";
+    const password = opts.encrypt ? await resolvePassword(opts, botDir, { required: true, confirm: true, prompt: "새 백업 비밀번호: " }) : "";
     // 원격 설정이 잘못됐으면 백업을 만들기 전에 멈춘다 (설정 오류 안에 .env 내용을 찍지 않는다)
     let config = null;
     if (!opts.noRemote) {
@@ -402,7 +415,7 @@ async function main() {
   if (command === "verify") {
     want(1);
     const archive = path.resolve(process.cwd(), opts._[0]);
-    const password = (await isEncryptedBackup(archive)) ? await resolvePassword(opts, { required: true, prompt: "백업 비밀번호: " }) : "";
+    const password = (await isEncryptedBackup(archive)) ? await resolvePassword(opts, botDir, { required: true, prompt: "백업 비밀번호: " }) : "";
     const r = await verifyBackup(archive, { password });
     if (opts.json) console.log(JSON.stringify(stripVerifyManifest(r), null, 2));
     else printVerify(r);
@@ -412,7 +425,7 @@ async function main() {
   if (command === "restore") {
     want(1);
     const archive = path.resolve(process.cwd(), opts._[0]);
-    const password = (await isEncryptedBackup(archive)) ? await resolvePassword(opts, { required: true, prompt: "백업 비밀번호: " }) : "";
+    const password = (await isEncryptedBackup(archive)) ? await resolvePassword(opts, botDir, { required: true, prompt: "백업 비밀번호: " }) : "";
     const r = await restoreBackup(archive, {
       botDir,
       force: !!opts.force,

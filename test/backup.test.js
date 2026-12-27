@@ -601,7 +601,9 @@ test("암호화 백업: AES-256-GCM으로 저장하고 비밀번호가 맞아야
 
     const noPwEnv = { ...process.env };
     delete noPwEnv.BACKUP_PASSWORD;
-    r = run(["verify", archive], { env: noPwEnv });
+    // --bot-dir로 .env에 BACKUP_PASSWORD가 없는 폴더를 봐야 '비밀번호가 전혀 없는' 경로를 시험한다
+    // (기본 봇 폴더의 .env에는 BACKUP_PASSWORD가 들어 있을 수 있으므로)
+    r = run(["verify", archive, "--bot-dir", src.bot], { env: noPwEnv });
     assert.notEqual(r.status, 0, r.out);
     assert.match(r.out, /암호화된 백업|비밀번호/);
     r = run(["verify", archive], { env: { ...process.env, BACKUP_PASSWORD: "wrong password" } });
@@ -637,6 +639,41 @@ test("암호화 백업: AES-256-GCM으로 저장하고 비밀번호가 맞아야
     r = run(["list", "--bot-dir", src.bot], { env });
     assert.equal(r.status, 0, r.out);
     assert.match(r.out, /\[암호화\]/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI가 봇 .env의 BACKUP_PASSWORD를 쓴다 (환경 변수 없이=create·verify, 환경 변수가 더 우선)", () => {
+  const root = mktemp();
+  try {
+    const src = makeSource(root);
+    const password = "env-file-password-DO-NOT-PRINT-1234567890";
+    fs.appendFileSync(path.join(src.bot, ".env"), `BACKUP_PASSWORD=${password}\n`);
+    const archive = path.join(root, "envfile-backup.tar.gz.enc");
+    const noEnv = { ...process.env };
+    delete noEnv.BACKUP_PASSWORD;
+    let r = run(["create", "--bot-dir", src.bot, "--out", archive, "--encrypt", "--keep", "0", "--max-age-days", "0"], { env: noEnv });
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /암호화: AES-256-GCM/);
+    assert.ok(!r.out.includes(password), "비밀번호는 출력에 찍지 않는다");
+    r = run(["verify", archive, "--bot-dir", src.bot], { env: noEnv });
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /AES-256-GCM/);
+    // 환경 변수가 .env보다 우선한다
+    r = run(["verify", archive, "--bot-dir", src.bot], { env: { ...noEnv, BACKUP_PASSWORD: "wrong" } });
+    assert.equal(r.status, 1, r.out);
+    // .env가 없는 새 폴더(새 PC 상황)로 복원할 때는 환경 변수로 비밀번호를 준다
+    // 기본 복원 경로(~/claude-workspace, ~/.operionyx/memory)는 실제 홈 폴더를 가리킨다.
+    // 시험이 진짜 홈 폴더를 쓰거나 지우지 않게 HOME을 임시 폴더로 정한다 (위의 "복원 기본 경로" 시험과 같은 방법).
+    const fakeHome = path.join(root, "home-envfile");
+    fs.mkdirSync(fakeHome);
+    const dst = path.join(root, "dst-envfile");
+    fs.mkdirSync(dst);
+    r = run(["restore", archive, "--bot-dir", dst, "--no-install"], { env: { ...noEnv, HOME: fakeHome, USERPROFILE: fakeHome, BACKUP_PASSWORD: password } });
+    assert.equal(r.status, 0, r.out);
+    assert.ok(fs.readFileSync(path.join(dst, ".env"), "utf8").includes(`BACKUP_PASSWORD=${password}`));
+    assert.equal(fs.readFileSync(path.join(fakeHome, "claude-workspace", "hello.txt"), "utf8"), "hello\n", "데이터는 가짜 홈의 기본 경로에 풀린다");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
