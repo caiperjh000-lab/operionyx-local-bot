@@ -238,6 +238,13 @@ function printRestore(r) {
   console.log(`  작업 폴더: ${r.target.workingDir}`);
   console.log(`  기억 폴더: ${r.target.memoryDir}`);
   console.log(`  상태 폴더: ${r.target.stateDir}`);
+  if (r.crossPlatform) {
+    const from = r.source?.platform || "다른 OS";
+    console.log(
+      `  다른 운영체제 백업(${from} → ${process.platform}): 경로를 이 운영체제에 맞게 바꿈` +
+        (r.sessionsReset ? ` · 세션 ID ${r.sessionsReset}개 초기화(대화 요약·로컬 기록은 유지)` : ""),
+    );
+  }
   if (r.checksumVerified) console.log(`  체크섬 파일: 확인됨 (SHA-256 ${r.archiveSha256})`);
   console.log(`  복원: ${r.files}개 파일, ${r.dirs}개 폴더 (${formatBytes(r.contentBytes)})`);
   if (r.envWritten) {

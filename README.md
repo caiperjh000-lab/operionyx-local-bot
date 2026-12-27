@@ -531,7 +531,8 @@ manage.bat backup
 
    - 봇이 켜져 있으면 먼저 끄고 복원합니다. 켜져 있었다면 복원 뒤 다시 켭니다. 봇이 꺼져 있어도 `--start`를 붙이면 복원 뒤 켭니다.
    - `.env`, 상태 파일, 기억, 작업 폴더를 복원하고, `node_modules`가 없으면 `npm install`을 실행합니다.
-   - `.env`의 경로는 Linux에서 바로 쓸 수 있게 바꿔 씁니다: `WORKING_DIR=~/claude-workspace`, `LOCAL_MEMORY_DIR=~/.operionyx/memory`, `STATE_DIR=.`. 다른 경로에 두려면 `--working-dir`, `--memory-dir`, `--state-dir`로 지정합니다. `BACKUP_DIR`에 윈도우 절대 경로가 적혀 있으면 `backups`로, 다른 운영체제의 절대 경로인 `KNOWLEDGE_DIR`은 기본값(`STATE_DIR/knowledge`)으로 바꿉니다. 학습한 지식 본문은 `learning.json`에도 들어 있어, 사용자 지정 지식 폴더가 없어도 복원 직후 파일 자료가 사라지지 않습니다.
+   - `.env`의 경로는 Linux에서 바로 쓸 수 있게 바꿔 씁니다: `WORKING_DIR=~/claude-workspace`, `LOCAL_MEMORY_DIR=~/.operionyx/memory`, `STATE_DIR=.`. 다른 경로에 두려면 `--working-dir`, `--memory-dir`, `--state-dir`로 지정합니다. 다른 운영체제의 절대 경로인 `BACKUP_DIR`·`KNOWLEDGE_DIR`·`CLAUDE_BIN`은 각각 `backups`·기본값(`STATE_DIR/knowledge`)·`claude`로 바꾸고, `SANDBOX_DENY_READ`에서는 다른 운영체제의 절대 경로만 빼고 유효한 항목은 남깁니다. 같은 운영체제의 상대 경로에 섞인 역슬래시는 `/`로 고칩니다. 학습한 지식 본문은 `learning.json`에도 들어 있어, 사용자 지정 지식 폴더가 없어도 복원 직후 파일 자료가 사라지지 않습니다.
+   - 다른 운영체제에서 만든 백업이면 `sessions.json`의 Claude Code 세션 이어가기 ID를 지워 첫 요청부터 새 세션으로 안전하게 시작합니다(대화 요약 `carry`와 로컬 모델 기록 `local.messages`는 유지). 복원 출력에 `다른 운영체제 백업(win32 → linux)`과 초기화한 세션 수가 표시됩니다. `LOCAL_BASE_URL`(로컬 모델 서버 주소)과 Claude Code 로그인 상태는 백업에 포함되지 않으므로 우분투에서 직접 준비하고, `node tools/selftest.mjs check`로 확인하세요.
    - 같은 위치에 파일이 이미 있으면 덮어쓰지 않고 멈춥니다. `--force`를 붙이면 기존 `.env`와 상태 파일을 먼저 `backups/pre-restore-.../`에 보관한 뒤 덮어씁니다.
    - Windows 작업 스케줄러 자동 시작은 따라오지 않습니다. Linux에서는 `./manage.sh install`로 systemd 사용자 서비스 자동 시작을 등록하세요.
 4. 점검하고 켭니다.
@@ -548,7 +549,7 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (649개: 통과 618, 건너뜀 31, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (652개: 통과 621, 건너뜀 31, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
@@ -560,6 +561,7 @@ node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재�
 - `test/report-guide.test.js`는 디스코드 봇 작업 결과 보고 지침(`REPORT_GUIDE_TEXT`)에 필수 10개 항목, 4단계 검증 수준, A/B/C 마무리, 실행하지 않은 테스트를 통과로 쓰지 않기, GitHub 반영과 실제 봇 적용 구분, 질문을 승인으로 해석하지 않기, 기존 존댓말·안전·단순 질문 원칙이 함께 들어가는지 확인하고, 참고 파일을 분석해 유사한 기능·코드·테스트를 개발하는 절차 지침도 확인합니다.
 - `test/report-structure.test.js`는 업데이트 상세가 커밋 메시지 본문의 작업 결과 보고 항목(10개 + A/B/C)을 구조화해 그대로 보여 주고 없는 항목은 `확인하지 못함`으로 채우는지, 학습 보고 요약 카드가 같은 보고 항목과 자율 학습 오늘 한도를 표시하며 카드 길이 제한 때문에 뒤쪽 항목이 잘리지 않는지 확인합니다.
 - `test/backup.test.js`는 백업 만들기·검사·복원(`learning.json`·`state/knowledge` 포함), `--force` 이전 파일 보관, 경로 이탈 거부, 자동 백업 실행기(주기·재시도·성공/실패 알림), 보관 정책(`--keep`·`--max-age-days`·`prune`), AES-256-GCM 암호화(잘못된 비밀번호 거부), `.backupignore`·파일 크기 제한, `manage.bat` 연결을 확인하고, `test/local-setup.test.js`는 `AGENT_BACKEND=local`일 때 설치 도우미가 Claude Code 설치·로그인을 건너뛰는지 확인합니다. Linux·macOS에서만 도는 시험은 Windows에서 건너뜁니다.
+- `test/backup-migrate.test.js`는 윈도우↔리눅스 백업 이전 시험 3개로, 다른 OS 백업의 `.env` 경로·`CLAUDE_BIN`·`SANDBOX_DENY_READ` 변환, 다른 OS의 Claude 세션 이어가기 ID 초기화와 대화 요약·로컬 기록 유지, 같은 OS 백업의 세션 유지, 복원된 `.env`로 봇이 실제 설정을 읽고 감사 로그를 초기화하는 시작 경로, CLI 이전 안내와 비밀값 비노출을 확인합니다.
 - `test/backup-server.test.js`는 서버급 백업 시험 7개로, SHA-256 곁파일 생성·변조 거부(검사·복원 모두), 동시 실행 잠금과 오래된 잠금 회수, 전체 용량 보관 정책(가장 최근 백업 보존·곁파일 동시 삭제), S3 호환 설정·SigV4 서명·암호화 강제·재시도·비밀값 비노출, 로컬 HTTP 대역을 쓴 CLI 원격 업로드, 자동 백업 상태·보고 카드의 SHA-256·용량 기준·오프사이트 결과를 확인합니다.
 - `test/security-server.test.js`는 서버급 보안 시험 6개로, TOTP 재사용·실패·잠금 상태의 재시작 영속화(`lock.json`), 감사 로그 HMAC-SHA256 체인(변조·삭제·추가·열쇠 불일치 탐지), 봇의 `audit.key`·`audit-integrity.json` 생성과 변조 감지, 베어러·Stripe·백업 자격 증명 가리기와 `childEnv` 차단, `!보안`의 백업 암호화·원격 백업·감사 무결성 표시를 확인합니다.
 - `test/backup-report.test.js`는 자동 백업 데이터 보고 카드가 성공 시 백업 파일명·생성 시각·크기·포함 항목·암호화·건너뜀·보관 정리를, 실패 시 오류·최근 성공·재시도 안내를 표시하며 전체 경로·비밀번호를 노출하지 않는지 확인합니다.

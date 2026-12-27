@@ -349,6 +349,88 @@ function envString(env, key, def = "") {
   return typeof v === "string" ? v.trim() || def : def;
 }
 
+/**
+ * 다른 운영체제에서 만든 .env를 이 운영체제에서 바로 쓸 수 있게 바꿀 값들을 계산한다.
+ * - 작업 폴더·기억 폴더·상태 폴더는 새 기본값(또는 사용자가 준 값)으로
+ * - 다른 OS의 절대 경로인 BACKUP_DIR·KNOWLEDGE_DIR·CLAUDE_BIN·SANDBOX_DENY_READ는 안전한 기본값·유효한 항목만 남김
+ */
+export function restoreEnvUpdates(archiveEnv, { platform = process.platform, workingDir, memoryDir, stateDir } = {}) {
+  const env = archiveEnv && typeof archiveEnv === "object" ? archiveEnv : {};
+  const isWin = platform === "win32";
+  const isOtherOsAbs = (v) => {
+    if (!v) return false;
+    if (!isWin) return isWindowsAbsPath(v);
+    return v.startsWith("/") && !/^\/[A-Za-z]:/.test(v);
+  };
+  const backend = envString(env, "AGENT_BACKEND", "claude").toLowerCase() === "local" ? "local" : "claude";
+  const hasMemoryKey = Object.prototype.hasOwnProperty.call(env, "LOCAL_MEMORY_DIR");
+  const updates = {};
+  updates.WORKING_DIR = workingDir ?? "~/claude-workspace";
+  updates.STATE_DIR = stateDir ?? ".";
+  if (memoryDir !== undefined) updates.LOCAL_MEMORY_DIR = memoryDir;
+  else if (hasMemoryKey || backend === "local") updates.LOCAL_MEMORY_DIR = "~/.operionyx/memory";
+
+  const backupRaw = envString(env, "BACKUP_DIR", "");
+  if (backupRaw) {
+    if (isOtherOsAbs(backupRaw)) updates.BACKUP_DIR = "backups";
+    else if (!isWin && backupRaw.includes("\\")) updates.BACKUP_DIR = backupRaw.replace(/\\/g, "/");
+  }
+  // 다른 운영체제의 절대 경로로 적힌 지식 폴더는 기본(STATE_DIR/knowledge)으로 되돌린다 (학습 내용은 learning.json에 있음)
+  const knowledgeRaw = envString(env, "KNOWLEDGE_DIR", "");
+  if (knowledgeRaw) {
+    if (isOtherOsAbs(knowledgeRaw)) updates.KNOWLEDGE_DIR = "";
+    else if (!isWin && knowledgeRaw.includes("\\")) updates.KNOWLEDGE_DIR = knowledgeRaw.replace(/\\/g, "/");
+  }
+  // 윈도우의 claude.exe·claude.cmd 경로는 리눅스에서 실행할 수 없으므로 PATH의 claude를 쓰게 한다
+  const claudeRaw = envString(env, "CLAUDE_BIN", "");
+  if (claudeRaw && (isOtherOsAbs(claudeRaw) || (!isWin && (claudeRaw.includes("\\") || /\.(?:exe|cmd|bat)$/i.test(claudeRaw))))) {
+    updates.CLAUDE_BIN = "claude";
+  }
+  // 샌드박스 읽기 금지 목록에서 다른 운영체제의 절대 경로만 빼고 유효한 항목은 남긴다
+  const denyRaw = envString(env, "SANDBOX_DENY_READ", "");
+  if (denyRaw) {
+    const parts = denyRaw.split(",").map((s) => s.trim()).filter(Boolean);
+    const kept = parts.filter((p) => !isOtherOsAbs(p));
+    if (kept.length !== parts.length) updates.SANDBOX_DENY_READ = kept.join(",");
+  }
+  return updates;
+}
+
+/**
+ * 다른 운영체제에서 만든 sessions.json에서 Claude Code 세션 이어가기 ID를 지운다.
+ * 세션 파일은 그 PC의 홈 폴더에만 있어 옮겨지지 않으므로, 다음 요청은 새 세션으로 시작하고
+ * 대화 요약(carry)과 로컬 모델 기록(local.messages)은 그대로 유지한다.
+ */
+async function resetForeignSessions(filePath) {
+  const st = await lstatOrNull(filePath);
+  if (!st || !st.isFile() || st.isSymbolicLink()) return 0;
+  let data;
+  try {
+    data = JSON.parse(await fsp.readFile(filePath, "utf8"));
+  } catch {
+    return 0; // 깨진 세션 파일은 봇이 기존처럼 .broken-…으로 남기고 새로 시작한다
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return 0;
+  let count = 0;
+  for (const entry of Object.values(data)) {
+    if (entry && typeof entry === "object" && !Array.isArray(entry) && Object.prototype.hasOwnProperty.call(entry, "id")) {
+      delete entry.id;
+      count += 1;
+    }
+  }
+  if (!count) return 0;
+  const tmp = `${filePath}.operionyx-restore-${process.pid}-${crypto.randomBytes(4).toString("hex")}.tmp`;
+  try {
+    await fsp.writeFile(tmp, JSON.stringify(data, null, 2), { encoding: "utf8", mode: 0o600 });
+    if (!IS_WIN) await fsp.chmod(tmp, 0o600);
+    await fsp.rename(tmp, filePath);
+  } catch (e) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw new BackupError(`세션 파일을 이 운영체제에 맞게 조정하지 못했습니다: ${e.message}`);
+  }
+  return count;
+}
+
 function checkPathSetting(name, value) {
   if (/[\r\n\0]/.test(value)) {
     throw new BackupError(`.env의 ${name} 값에 줄바꿈이나 탭이 들어 있습니다. 큰따옴표 대신 작은따옴표로 감싸거나 따옴표 없이 적으세요.`);
@@ -981,25 +1063,12 @@ export async function restoreBackup(archivePath, opts = {}) {
   let envWillBeWritten = false;
   let effectiveEnv;
   if (archiveHasEnv) {
-    const backend = envString(archiveEnv, "AGENT_BACKEND", "claude").toLowerCase() === "local" ? "local" : "claude";
-    const hasMemoryKey = Object.prototype.hasOwnProperty.call(archiveEnv, "LOCAL_MEMORY_DIR");
-    updates.WORKING_DIR = providedWorking ?? "~/claude-workspace";
-    updates.STATE_DIR = providedState ?? ".";
-    if (providedMemory !== undefined) updates.LOCAL_MEMORY_DIR = providedMemory;
-    else if (hasMemoryKey || backend === "local") updates.LOCAL_MEMORY_DIR = "~/.operionyx/memory";
-    const backupRaw = envString(archiveEnv, "BACKUP_DIR", "");
-    if (backupRaw) {
-      const winAbs = isWindowsAbsPath(backupRaw);
-      const posixAbs = backupRaw.startsWith("/") && !/^\/[A-Za-z]:/.test(backupRaw);
-      if ((process.platform !== "win32" && winAbs) || (process.platform === "win32" && posixAbs)) updates.BACKUP_DIR = "backups";
-    }
-    // 다른 운영체제의 절대 경로로 적힌 지식 폴더는 기본(STATE_DIR/knowledge)으로 되돌린다 (학습 내용은 learning.json에 있음)
-    const knowledgeRaw = envString(archiveEnv, "KNOWLEDGE_DIR", "");
-    if (knowledgeRaw) {
-      const winAbs = isWindowsAbsPath(knowledgeRaw);
-      const posixAbs = knowledgeRaw.startsWith("/") && !/^\/[A-Za-z]:/.test(knowledgeRaw);
-      if ((process.platform !== "win32" && winAbs) || (process.platform === "win32" && posixAbs)) updates.KNOWLEDGE_DIR = "";
-    }
+    Object.assign(updates, restoreEnvUpdates(archiveEnv, {
+      platform: process.platform,
+      workingDir: providedWorking,
+      memoryDir: providedMemory,
+      stateDir: providedState,
+    }));
     effectiveEnv = parseEnvText(rewriteEnvText(archiveEnvText, updates));
     envWillBeWritten = true;
   } else if (existingEnvText !== null) {
@@ -1176,6 +1245,10 @@ export async function restoreBackup(archivePath, opts = {}) {
 
   const finalEnv = envTextToWrite !== null ? parseEnvText(envTextToWrite) : effectiveEnv;
   const finalPaths = resolveBotPaths(botDir, finalEnv);
+  // 다른 운영체제에서 만든 백업이면 세션 이어가기 ID를 지워 첫 요청부터 새 세션으로 안전하게 시작하게 한다
+  const sourcePlatform = typeof manifest.source?.platform === "string" ? manifest.source.platform : "";
+  const crossPlatform = Boolean(sourcePlatform) && sourcePlatform !== process.platform;
+  const sessionsReset = crossPlatform ? await resetForeignSessions(path.join(finalPaths.stateDir, "sessions.json")) : 0;
   const hasEnvNow = !!(await lstatOrNull(envPath));
   const warnings = [];
   if (!hasEnvNow) warnings.push("설정 파일(.env)이 없습니다. npm run setup 으로 설정을 만든 뒤 봇을 켜세요.");
@@ -1186,6 +1259,8 @@ export async function restoreBackup(archivePath, opts = {}) {
     ...checksum,
     createdAt: manifest.createdAt,
     source: manifest.source,
+    crossPlatform,
+    sessionsReset,
     includes: manifest.includes,
     files: filesRestored,
     dirs: dirsRestored,

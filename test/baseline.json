@@ -911,6 +911,14 @@
         "test/security-server.test.js › 서버급 보안: !보안 카드가 백업 암호화·원격 백업·감사 로그 무결성을 보여주고 비밀값은 찍지 않는다",
         "test/security-server.test.js › 서버급 보안: 봇 밖에서 audit.log를 바꾸면 다음 시작에서 변조 의심으로 표시하고 봉인을 갱신한다"
       ]
+    },
+    {
+      "task": "ubuntu-migrate",
+      "tests": [
+        "test/backup-migrate.test.js › 다른 OS 백업 복원: .env 경로·CLAUDE_BIN·샌드박스 경로를 바꾸고 세션 이어가기 ID를 초기화한다",
+        "test/backup-migrate.test.js › 다른 OS 백업 복원: 같은 OS 백업은 세션 ID를 그대로 두고, CLI가 이전 안내를 비밀값 없이 보여 준다",
+        "test/backup-migrate.test.js › restoreEnvUpdates: 리눅스·윈도우 방향 모두에서 경로를 안전하게 바꾼다"
+      ]
     }
   ],
   "reasons": {
