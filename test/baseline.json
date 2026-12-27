@@ -935,6 +935,15 @@
         "test/memory-notes.test.js › 기억 요청: 일하는 중에는 저장하지 않고 끝난 뒤에 보내라고 한다",
         "test/memory-notes.test.js › 기억 요청: 저장한 뒤에는 다음 답변에서 🧠 알림을 반복하지 않는다"
       ]
+    },
+    {
+      "task": "restart-check",
+      "tests": [
+        "test/restart-check.test.js › 재시작 보안 점검: 채널이 정해지면 결과를 그 채널에 올린다",
+        "test/restart-check.test.js › 재시작 보안 점검: 채널이 비어 있으면 로그만 남기고 채널을 찾지 않는다",
+        "test/restart-check.test.js › 재시작 보안 점검: 채널을 못 찾거나 보내기 실패해도 던지지 않는다",
+        "test/restart-check.test.js › 보안 점검 경고 줄 골라내기와 점검 상태 저장"
+      ]
     }
   ],
   "reasons": {

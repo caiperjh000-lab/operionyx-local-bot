@@ -157,7 +157,7 @@ LOCAL_MEMORY_DIR=
 | 역할 이름 | `PERSONAS`, `OWNER_NAME`, `REVIEWER_NAME`, `ARBITER_NAME`, `OWNER_AVATAR`, `REVIEWER_AVATAR`, `ARBITER_AVATAR` | 오너·리뷰어·중재자를 각자의 이름과 그림으로 표시 |
 | 채팅 승인 | `APPROVALS`, `APPROVAL_TIMEOUT_SEC` | 허용 목록에 없는 명령을 버튼으로 허용·거부 |
 | 다른 기기 | `REMOTE` | 등록한 기기에 ssh로 접속해 작업 (코드 잠금과 채팅 승인이 필요) |
-| 보안 | `TOTP_SECRET`, `UNLOCK_HOURS`, `APPROVAL_TOTP`, `REDACT_SECRETS`, `SANDBOX`, `SANDBOX_ALLOWED_DOMAINS`, `SANDBOX_DENY_READ`, `ALLOW_RISKY_WORKING_DIR` | 인증 앱 코드 잠금(평시 무마찰·`!잠금` 응급 정지, 잠긴 상태와 재사용 방지·실패 기록을 `lock.json`에 저장해 재시작해도 유지, 잠금 파일 깨짐은 잠긴 것으로 간주), 비밀값 가리기(베어러·Stripe·백업 자격 증명 포함), 샌드박스, 작업 폴더 위치 검사, `audit.log` HMAC-SHA256 체인 무결성(`audit.key`·`audit-integrity.json`) |
+| 보안 | `TOTP_SECRET`, `UNLOCK_HOURS`, `SECURITY_CHANNEL_ID`, `APPROVAL_TOTP`, `REDACT_SECRETS`, `SANDBOX`, `SANDBOX_ALLOWED_DOMAINS`, `SANDBOX_DENY_READ`, `ALLOW_RISKY_WORKING_DIR` | 인증 앱 코드 잠금(평시 무마찰·`!잠금` 응급 정지, 잠긴 상태와 재사용 방지·실패 기록을 `lock.json`에 저장해 재시작해도 유지, 잠금 파일 깨짐은 잠긴 것으로 간주), 재시작 보안 점검(봇을 켤 때마다 `!보안` 점검을 자동 실행해 결과를 이 채널에 게시 — 비우면 로그만, 점검 실패가 시작을 막지는 않음), 비밀값 가리기(베어러·Stripe·백업 자격 증명 포함), 샌드박스, 작업 폴더 위치 검사, `audit.log` HMAC-SHA256 체인 무결성(`audit.key`·`audit-integrity.json`) |
 | 검토 | `REVIEW_MODE`, `REVIEW_ROUNDS`, `REVIEW_TOOLS`, `REVIEW_MODEL`, `REVIEW_MAX_TURNS`, `REVIEW_SKIP_IF_NO_CHANGES`, `REVIEW_DIFF_MAX_CHARS`, `REPORT_MAX_CHARS` | 검토를 언제 붙일지, 안전 상한, 리뷰어의 도구·모델·턴 수, 넘겨줄 내용의 길이 |
 | 중재 | `ARBITER_MODE`, `ARBITER_WHEN`, `ARBITER_MODEL`, `ARBITER_TOOLS`, `ARBITER_MAX_TURNS`, `VERIFY_FINAL_FIX`, `FINAL_FIX_ROUNDS`, `NOTE_TTL_HOURS` | 중재자 사용 여부와 조건, 최종 수정 확인과 상한, 오너에게 전할 메모의 보관 시간 |
 | 예약 | `SCHEDULE_NEW_SESSION`, `SCHEDULE_MODEL`, `SCHEDULE_OVERLAP` | 예약 작업의 세션, 모델, 겹칠 때의 처리 |

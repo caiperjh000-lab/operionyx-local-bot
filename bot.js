@@ -511,6 +511,8 @@ const SANDBOX_ALLOWED_DOMAINS = str("SANDBOX_ALLOWED_DOMAINS").split(",").map((s
 const SANDBOX_DENY_READ = str("SANDBOX_DENY_READ").split(",").map((s) => s.trim()).filter(Boolean);
 // 작업 폴더가 위험한 곳이어도 시작하려면 true (권장하지 않음)
 const ALLOW_RISKY_WORKING_DIR = bool("ALLOW_RISKY_WORKING_DIR", false);
+// 재시작 보안 점검 결과를 보낼 채널 (비우면 로그만 — 콘솔 + audit.log)
+const SECURITY_CHANNEL_ID = str("SECURITY_CHANNEL_ID");
 // 원격 기기 관리: 등록한 다른 기기(우분투 데스크탑 등)에 ssh로 접속해 작업 (on | off, 기본 off)
 // 켜면 디스코드 계정 하나로 등록한 모든 기기를 조작할 수 있게 되므로,
 // 인증 앱 코드 잠금과 채팅 승인이 함께 켜져 있어야만 켤 수 있다.
@@ -540,6 +542,8 @@ const HOSTS_FILE = path.join(STATE_DIR, "hosts.json");
 const USAGE_FILE = path.join(STATE_DIR, "usage.json");
 const REVIEW_FILE = path.join(STATE_DIR, "review.json");
 const LOG_FILE = path.join(STATE_DIR, "audit.log");
+// 재시작 보안 점검 상태 (마지막 점검의 ⚠️ 줄 — 재시작 뒤에도 같은 위험이 이어지는지 비교에 씀)
+const SECURITY_CHECK_FILE = path.join(STATE_DIR, "security-check.json");
 // ── 실시간 날씨 (Open-Meteo, 지정한 채널에 몇 시간마다 자동 전송) ──
 const WEATHER_CHANNEL_ID = str("WEATHER_CHANNEL_ID");
 const WEATHER_LOCATION = str("WEATHER_LOCATION", WEATHER_DEFAULT_LOCATION) || WEATHER_DEFAULT_LOCATION;
@@ -5332,7 +5336,7 @@ export function settingsSummary() {
     `  업데이트         ${UPDATE_CHANNEL_ID ? `켬 (${UPDATE_INTERVAL_HOURS}시간마다)` : "끔"}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
-    `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)}`,
+    `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)} · 재시작 점검 ${SECURITY_CHANNEL_ID ? "채널 보고" : "로그만"}`,
     ...(TOTP_SECRET ? [] : ["  ⚠ 코드 잠금이 꺼져 있어요. 디스코드 계정이 도용되면 그 사람이 봇을 쓸 수 있습니다."]),
     "  설정 바꾸기: npm run setup    설명과 함께 보기: npm run setup -- --show",
     "  끄려면 Ctrl+C",
@@ -5423,6 +5427,59 @@ export function securityReport(now = Date.now()) {
     fields,
     footer: `${warns ? `확인할 항목 ${warns}개 · ` : "모두 정상 · "}이 점검은 봇 설정만 봅니다. PC의 악성코드나 디스코드 계정 자체의 보안은 확인하지 못해요.`,
   });
+}
+
+/** 점검 보고에서 ⚠️ 줄만 골라낸다 (재시작 점검: 같은 위험이 이어지는지 비교에 씀). */
+export function securityWarnLines(report) {
+  return String(report?.body ?? "")
+    .split("\n")
+    .filter((line) => line.startsWith("⚠️"));
+}
+
+/** 재시작 보안 점검 상태 저장 (security-check.json). 저장 실패는 경고 로그만 남기고 넘어간다. */
+export function saveSecurityCheckState(warns) {
+  try {
+    saveJson(SECURITY_CHECK_FILE, { version: 1, at: new Date().toISOString(), warns: warns.map((w) => String(w)) });
+  } catch (e) {
+    log.warn(`보안 점검 상태를 저장하지 못했어요: ${e?.message || e}`);
+  }
+}
+
+/** 마지막 재시작 보안 점검 상태. 파일이 없거나 깨졌으면 null (이전 기록이 없는 것으로 본다). */
+export function loadSecurityCheckState() {
+  const s = loadJson(SECURITY_CHECK_FILE, null);
+  if (!s || typeof s !== "object" || Array.isArray(s) || !Array.isArray(s.warns)) return null;
+  return { at: String(s.at ?? ""), warns: s.warns.map((w) => String(w)) };
+}
+
+/**
+ * 재시작 보안 점검 (필수 — 스위치 없음): 봇을 켤 때마다 !보안 점검을 자동으로 실행한다.
+ * SECURITY_CHANNEL_ID가 정해지면 결과를 그 채널에 보내고, 비어 있으면 로그만 남긴다 (콘솔 + audit.log).
+ * 봇 시작을 막지 않는다: 실패해도 경고 로그만 남긴다. ⚠️ 줄은 security-check.json에 남겨
+ * 다음 점검(재시작)과 같은 위험이 이어지는지 비교한다 (위험 지속 = 승격은 오토타 가드가 씀).
+ */
+export async function runRestartSecurityCheck(client) {
+  const report = securityReport();
+  const warns = securityWarnLines(report);
+  saveSecurityCheckState(warns);
+  log.info(`재시작 보안 점검: ${warns.length ? `확인할 항목 ${warns.length}개` : "모두 정상"} (점검 채널 ${SECURITY_CHANNEL_ID || "없음 — 로그만"})`);
+  if (!SECURITY_CHANNEL_ID) {
+    for (const line of String(report).split("\n")) log.info(`재시작 점검 │ ${line}`);
+    return { posted: false, warns };
+  }
+  try {
+    const channel = await client.channels.fetch(SECURITY_CHANNEL_ID).catch(() => null);
+    if (!channel || typeof channel.send !== "function") {
+      log.warn(`보안 점검 채널을 찾지 못했어요: ${SECURITY_CHANNEL_ID}`);
+      return { posted: false, warns };
+    }
+    await sendOut((payload) => channel.send(payload), report);
+    log.info(`재시작 보안 점검: ${SECURITY_CHANNEL_ID} 채널에 보고를 올렸어요`);
+    return { posted: true, warns };
+  } catch (e) {
+    log.warn(`재시작 보안 점검을 보내지 못했어요: ${e?.message || e}`);
+    return { posted: false, warns };
+  }
 }
 
 // ── 다른 사용자(게스트) 기본 대화 ─────────────────────
@@ -6658,6 +6715,12 @@ async function start() {
     log.info(`스케줄러 시작 (${TIMEZONE})`);
     console.log(settingsSummary());
     showPresence();
+    // 재시작 보안 점검 (필수): 매 시작마다 !보안 점검을 자동 실행해 SECURITY_CHANNEL_ID 채널에 결과를 보낸다 (비우면 로그만).
+    // 봇 시작을 막지 않는다: 3초 뒤 돌리고, 실패하면 경고 로그만 남긴다.
+    setTimeout(() => {
+      if (closing) return;
+      runRestartSecurityCheck(c).catch((e) => log.warn(`재시작 보안 점검 오류: ${e?.message || e}`));
+    }, 3000).unref?.();
     // 슬래시(/) 명령어 등록. 모든 서버와 DM에서 보인다 (바뀐 내용이 디스코드에 보이기까지 조금 걸릴 수 있음).
     c.application.commands
       .set(slashCommands())
