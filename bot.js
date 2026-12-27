@@ -5546,6 +5546,17 @@ export async function handleGuestMessage(msg, text, attachments = []) {
   return msg.reply(R(answer) + suffix);
 }
 
+// 잠긴 상태에서 온 메시지를 보관해 두고, 코드를 치는 그 자리에서 풀고 바로 실행한다 (사용자별 최신 메시지, 10분 보관)
+const pendingUnlock = new Map(); // authorId → { msg, at }
+const PENDING_UNLOCK_MS = 10 * 60_000;
+/** 잠금 풀고 나면, 잠길 때 보관했던 메시지를 바로 실행한다 (오래된 것은 그냥 버린다). */
+async function runHeldMessage(msg) {
+  const held = pendingUnlock.get(msg.authorId);
+  pendingUnlock.delete(msg.authorId);
+  if (!held || Date.now() - held.at > PENDING_UNLOCK_MS) return;
+  await handleMessage(held.msg); // 다시 넣는다: 이제 풀려 있어서 잠금 관문을 통과한다
+}
+
 /**
  * 메시지 한 건 처리. 디스코드 라이브러리와 분리해 두어 따로 시험할 수 있다.
  * msg = { text, channelId, authorId, reply(text), send(text), typing(),
@@ -5560,8 +5571,10 @@ export async function handleMessage(msg) {
   const epoch = lockEpoch; // 이 요청을 받은 뒤에 !잠금이 있었는지 알아보려고 적어 둔다
   let text = normalizeCommand(msg.text); // 한국어 명령(!검토 등)을 영어 명령으로
   const attachments = msg.attachments || [];
+  // 잠금 해제 코드(!unlock 명령과 6자리만 보낸 메시지)는 로그에 남기지 않는다
+  const logText = text.replace(/^(!unlock)\s+\S+/, "$1 ***").replace(/^\d{6}$/, "***");
   log.info(
-    `요청: user=${msg.authorId} channel=${cid} text=${JSON.stringify(R(text.replace(/^(!unlock)\s+\S+/, "$1 ***")).slice(0, 200))}` +
+    `요청: user=${msg.authorId} channel=${cid} text=${JSON.stringify(R(logText).slice(0, 200))}` +
       (attachments.length ? ` 첨부=${attachments.length}` : ""),
   );
 
@@ -5579,6 +5592,7 @@ export async function handleMessage(msg) {
     if (text === "!lock") {
       unlockGate.lockAll(); // 계정 도용이 의심될 때 바로 쓰는 명령이라, 허용된 모든 사용자를 잠근다
       lockEpoch++; // 차례를 기다리던 작업도 시작되지 않게 한다 (시작할 때 이 번호가 달라졌는지 본다)
+      pendingUnlock.clear(); // 코드를 기다리던 보관 메시지도 버린다 (다시 잠갔으므로 실행하지 않는다)
       // 하던 작업도 모두 멈춘다 (도용한 사람이 시켜 둔 작업이 잠근 뒤에도 계속 돌지 않게)
       const stopped = running.size;
       for (const [c, child] of running) {
@@ -5602,12 +5616,14 @@ export async function handleMessage(msg) {
         log.info(`잠금 해제: user=${msg.authorId} (${UNLOCK_HOURS}시간)`);
         const wasPaused = schedulesPaused;
         setSchedulesPaused(false, msg.authorId);
-        return msg.reply(
+        await msg.reply(
           `🔓 ${UNLOCK_HOURS}시간 동안 풀었어요. 다 쓰면 \`!잠금\`으로 바로 잠글 수 있어요.` +
             (wasPaused && schedules.length
               ? `\n-# 멈춰 있던 예약 작업 ${schedules.length}개가 다시 실행돼요. 본인이 만든 것이 맞는지 \`!예약 목록\`으로 확인하세요.`
               : ""),
         );
+        await runHeldMessage(msg); // 잠길 때 보관했던 메시지가 있으면 바로 실행
+        return;
       }
       log.warn(`잠금 해제 실패(${r.reason}): user=${msg.authorId} channel=${cid}`);
       if (r.reason === "blocked") {
@@ -5617,8 +5633,40 @@ export async function handleMessage(msg) {
       return msg.reply("코드가 맞지 않아요. 인증 앱의 6자리 코드를 `!잠금해제 123456`처럼 보내세요.");
     }
     if (!unlockGate.isUnlocked(msg.authorId)) {
-      log.warn(`잠긴 상태에서 요청 거부: user=${msg.authorId} channel=${cid}`);
-      return msg.reply("🔒 봇이 잠겨 있어요. 인증 앱의 6자리 코드를 `!잠금해제 123456`처럼 보내서 풀어 주세요.");
+      // 6자리 숫자만 보냈다면: 잠금 해제 코드로 삼아 그 자리에서 푼다 (보류했던 메시지가 있으면 함께 실행)
+      const trimmed = text.trim();
+      if (/^\d{6}$/.test(trimmed)) {
+        await msg.deleteSource?.().catch(() => {}); // 코드가 채팅에 남지 않게 (서버 채널에서만 가능, DM은 디스코드가 허용하지 않음)
+        const r = unlockGate.unlock(msg.authorId, trimmed);
+        if (r.ok) {
+          log.info(`잠금 해제(현장 코드): user=${msg.authorId} (${UNLOCK_HOURS}시간)`);
+          const wasPaused = schedulesPaused;
+          setSchedulesPaused(false, msg.authorId);
+          await msg.reply(
+            `🔓 ${UNLOCK_HOURS}시간 동안 풀었어요. 다 쓰면 \`!잠금\`으로 바로 잠글 수 있어요.` +
+              (wasPaused && schedules.length
+                ? `\n-# 멈춰 있던 예약 작업 ${schedules.length}개가 다시 실행돼요. 본인이 만든 것이 맞는지 \`!예약 목록\`으로 확인하세요.`
+                : ""),
+          );
+          await runHeldMessage(msg);
+          return;
+        }
+        log.warn(`잠금 해제 실패(${r.reason}): user=${msg.authorId} channel=${cid}`);
+        if (r.reason === "blocked") {
+          return msg.reply(`⛔ 코드를 여러 번 틀려서 ${Math.ceil(r.retryMs / 60000)}분 뒤에 다시 시도할 수 있어요. 직접 시도한 게 아니라면 디스코드 계정이 털린 것일 수 있으니 비밀번호를 바꾸세요.`);
+        }
+        if (r.reason === "reused") return msg.reply("이미 쓴 코드예요. 인증 앱에 새 코드가 나오면 그걸로 다시 보내세요.");
+        return msg.reply("코드가 맞지 않아요. 인증 앱의 6자리 코드를 그냥 보내 주세요 (6자리만 보내면 그 자리에서 풀려요).");
+      }
+      // 이 메시지를 보관한다: 코드를 치는 그 자리에서 풀고 바로 실행해 준다
+      const heldNow = Date.now();
+      for (const [u, p] of pendingUnlock) if (heldNow - p.at > PENDING_UNLOCK_MS) pendingUnlock.delete(u);
+      pendingUnlock.set(msg.authorId, { msg, at: heldNow });
+      log.warn(`잠긴 상태에서 요청 거부·보류(코드 기다림): user=${msg.authorId} channel=${cid}`);
+      return msg.reply(
+        "🔒 봇이 잠겨 있어요. 방금 보낸 메시지를 10분 동안 보관할게요 — 인증 앱의 6자리 코드만 보내 주세요. " +
+          "코드를 받으면 잠금을 풀면서 그 메시지를 바로 실행해요. (`!잠금해제 코드`로도 풀 수 있어요)",
+      );
     }
   }
 
@@ -6480,7 +6528,7 @@ async function start() {
           // 작업 도중에 !lock으로 잠갔으면, 그 뒤에는 '거부'만 누를 수 있다
           if (i.customId === "approve" && unlockGate.enabled && !unlockGate.isUnlocked(i.user.id)) {
             log.warn(`승인 버튼 거부(잠김): user=${i.user.id} channel=${channel.id}`);
-            await i.reply({ content: "봇이 잠겨 있어서 허용할 수 없어요. `!잠금해제 코드`로 푼 뒤 다시 누르세요.", flags: MessageFlags.Ephemeral }).catch(() => {});
+            await i.reply({ content: "봇이 잠겨 있어서 허용할 수 없어요. 채팅에 6자리 코드만 보내거나 `!잠금해제 코드`로 푼 뒤 다시 누르세요.", flags: MessageFlags.Ephemeral }).catch(() => {});
             return false;
           }
           return true;
@@ -7069,7 +7117,7 @@ async function start() {
     }
     if (unlockGate.enabled && !unlockGate.isUnlocked(it.user.id)) {
       log.warn(`중단 버튼 거부(잠김): user=${it.user.id} channel=${it.channelId}`);
-      return it.reply({ content: "봇이 잠겨 있어요. `!잠금해제 코드`로 푼 뒤 다시 누르세요.", flags: MessageFlags.Ephemeral });
+      return it.reply({ content: "봇이 잠겨 있어요. 채팅에 6자리 코드만 보내거나 `!잠금해제 코드`로 푼 뒤 다시 누르세요.", flags: MessageFlags.Ephemeral });
     }
     await it.deferUpdate(); // 눌렀다는 것만 알린다. 상태 카드는 작업이 멈추면서 지워진다
     log.info(`중단 버튼: user=${it.user.id} channel=${it.channelId}`);

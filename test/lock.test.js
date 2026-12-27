@@ -112,3 +112,58 @@ test("!security: 잠겨 있으면 보여주지 않고, 풀면 점검 결과를 �
   assert.doesNotMatch(report, new RegExp(SECRET), "비밀값은 나오지 않음");
   assert.doesNotMatch(report, /test-token/);
 });
+
+test("잠긴 상태에서 코드만 보내면 그 자리에서 풀리고, 보류했던 메시지가 바로 실행된다", async () => {
+  // 코드 칸(usedCounter)은 모든 사용자에게 공통이라 앞 시험들과 칸이 충돌할 수 있다 — 매 경우 전에 게이트 상태를 되돌린다
+  const resetGate = () => {
+    bot.unlockGate.until.clear();
+    bot.unlockGate.fails.clear();
+    bot.unlockGate.usedCounter = -1;
+  };
+  try {
+    // 1) 틀린 코드는 거부하고 보관 메시지는 남긴다. 맞는 코드를 치면 풀리면서 보관했던 메시지가 바로 실행된다
+    resetGate();
+    const held = fakeMsg("!status");
+    await bot.handleMessage(held.msg);
+    assert.equal(held.replies.length, 1);
+    assert.match(held.replies[0], /잠겨 있어요/, "보관 안내가 나옴");
+    assert.match(held.replies[0], /코드/, "코드를 요구함");
+    const bad = fakeMsg("000000");
+    await bot.handleMessage(bad.msg);
+    assert.match(bad.replies[0], /맞지 않아요/);
+    assert.equal(held.replies.length, 1, "틀린 코드에서는 실행하지 않음");
+    const good = fakeMsg(totpAt(SECRET, totpCounter()));
+    await bot.handleMessage(good.msg);
+    assert.match(good.replies[0], /풀었어요/);
+    assert.equal(good.msg.deleted, true, "코드 메시지는 지우려고 시도");
+    assert.equal(bot.unlockGate.isUnlocked("1"), true);
+    assert.equal(held.replies.length, 2, "보류했던 메시지가 바로 실행됨");
+    assert.match(held.replies[1], /코드 잠금 켬/);
+
+    // 2) !잠금해제 명령 경로에서도 보관 메시지가 실행된다
+    resetGate();
+    const held2 = fakeMsg("!status");
+    await bot.handleMessage(held2.msg);
+    assert.match(held2.replies[0], /잠겨 있어요/);
+    const viaCmd = fakeMsg(`!잠금해제 ${totpAt(SECRET, totpCounter())}`);
+    await bot.handleMessage(viaCmd.msg);
+    assert.match(viaCmd.replies[0], /풀었어요/);
+    assert.equal(held2.replies.length, 2, "!잠금해제로 풀어도 보류 메시지가 실행됨");
+    assert.match(held2.replies[1], /코드 잠금 켬/);
+
+    // 3) !lock으로 잠그면 보관 메시지는 버린다 (나중에 풀어도 실행되지 않음)
+    resetGate();
+    const held3 = fakeMsg("!status");
+    await bot.handleMessage(held3.msg);
+    assert.match(held3.replies[0], /잠겨 있어요/);
+    const lock = fakeMsg("!lock");
+    await bot.handleMessage(lock.msg);
+    assert.match(lock.replies[0], /잠갔어요/);
+    const after = fakeMsg(totpAt(SECRET, totpCounter()));
+    await bot.handleMessage(after.msg);
+    assert.match(after.replies[0], /풀었어요/);
+    assert.equal(held3.replies.length, 1, "!lock으로 잠그면 보류 메시지는 버려짐");
+  } finally {
+    bot.unlockGate.lockAll(); // 다른 시험에 영향 없게 다시 잠근다
+  }
+});
