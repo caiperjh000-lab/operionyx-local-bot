@@ -9,26 +9,10 @@
   "cases": [
     {
       "file": "test/fixtures/behavior-golden.json",
-      "case": "화면/!보안",
-      "reason": "서버급 보안: !보안 카드에 백업 암호화·원격 백업(S3)·감사 로그 HMAC 무결성 점검 줄 추가"
-    },
-    {
-      "file": "test/fixtures/behavior-golden.json",
-      "case": "화면/!보안 (.env 있음 · 윈도우)",
-      "reason": "서버급 보안: !보안 카드에 백업 암호화·원격 백업(S3)·감사 로그 HMAC 무결성 점검 줄 추가"
-    },
-    {
-      "file": "test/fixtures/behavior-golden.json",
       "case": "화면/!보안 (.env 있음 · 리눅스·macOS)",
-      "reason": "서버급 보안: !보안 카드에 백업 암호화·원격 백업(S3)·감사 로그 HMAC 무결성 점검 줄 추가"
+      "reason": "우분투 자동 확인에서 드러난 고정 파일 오타 수정: 리눅스에서 .env 권한이 600이면 실제 출력은 '✅ .env 파일 권한: 나만 읽을 수 있음'이므로 접두사를 ➖에서 ✅로 바로잡음"
     }
   ],
-  "lines": [
-    {
-      "file": "test/backup.test.js",
-      "line": "    for (const f of [\"manage.bat\", \"stop-windows-bot.bat\", \"version.js\", \"scripts/windows-bot.ps1\", \"tools/backup.mjs\", \"tools/backup-core.mjs\", \"tools/backup-env.mjs\", \"tools/backup-tar.mjs\"]) {",
-      "reason": "서버급 백업: S3 원격 업로드 도구 tools/backup-remote.mjs가 관리 스크립트와 함께 배포되는지 시험 목록에 추가"
-    }
-  ],
+  "lines": [],
   "tools": []
 }
