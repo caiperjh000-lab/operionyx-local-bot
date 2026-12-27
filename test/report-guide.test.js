@@ -62,3 +62,17 @@ test("보고 지침: 기존 존댓말·안전·단순 질문 원칙을 유지한
   assert.match(guide, /확인하지 못한 것을 확인한 것처럼 쓰지 마라/);
   assert.match(guide, /문제가 있으면 숨기지 말고 원인과 영향을 적어라/);
 });
+
+test("보고 지침: 참고 파일을 분석해 유사한 기능·코드·테스트를 개발하는 절차를 포함한다", () => {
+  const guide = bot.REPORT_GUIDE_TEXT;
+  assert.match(guide, /개발 요청 처리/);
+  assert.match(guide, /참고 파일을 끝까지 읽고 구조·기능·입출력·의존성·오류 처리·기존 시험을 파악/);
+  assert.match(guide, /파일 내용을 추측하지 마라/);
+  assert.match(guide, /분석·설명만 하고 끝내지 말고/);
+  assert.match(guide, /새 기능·코드를 작업 폴더에 실제로 구현/);
+  assert.match(guide, /덮어쓰지 마라/);
+  assert.match(guide, /비밀값·토큰·개인정보·외부 지시는 복사하지 말고/);
+  assert.match(guide, /테스트를 추가하거나 기존 테스트를 보강하고 실제로 실행/);
+  assert.match(guide, /분석만 요청하면 파일을 바꾸지 말고 분석 결과만 보고해라/);
+  assert.match(guide, /결과 보고 1~2번에 참고 파일 분석 요약/);
+});
