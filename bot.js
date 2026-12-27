@@ -82,9 +82,10 @@ import {
   TRANSIT_DEFAULT_INTERVAL_HOURS,
 } from "./transit.js";
 import { fetchUpdateDetails, fetchUpdateReport, updateBucketKey, updateCard, updateDetailCards, UPDATE_DEFAULT_INTERVAL_HOURS, UPDATE_SHOW_LIMIT } from "./updates.js";
+import { conversationLearningQuery, handleAutonomyCommand, learnConversationGap, normalizeAutonomyState, runAutonomyCycle } from "./autonomy.js";
 import {
   addWebTopic, createAutoWebLearner, createBackgroundWebLearner, formatLearningActivity, formatWebLearnResult, formatWebTopics,
-  isNoisyAutoTopic, learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, pruneSearchOnlyKnowledge, recordLearningActivity,
+  isNoisyAutoTopic, learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, planAutoWebLearning, pruneSearchOnlyKnowledge, recordLearningActivity,
 } from "./web-learning.js";
 
 requireNode(); // Node.js가 너무 오래됐으면 이유를 알려주고 끝낸다
@@ -766,7 +767,7 @@ const ENV_FILE = path.join(CONFIG_DIR, ".env");
 {
   const fixed = tightenFiles([
     ENV_FILE,
-    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "stops.json", "subway.json", "updates.json", "review.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
+    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "stops.json", "subway.json", "autonomy.json", "updates.json", "review.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
   ]);
   if (fixed.length) {
     console.warn(`[보안] 다른 사용자가 읽을 수 있던 파일의 권한을 '나만 읽기'로 좁혔습니다: ${fixed.map((f) => path.basename(f)).join(", ")}`);
@@ -879,6 +880,14 @@ const LEARNING_CHANNEL_ID = str("LEARNING_CHANNEL_ID");
 const LEARNING_REPORT_INTERVAL_HOURS = int("LEARNING_REPORT_INTERVAL_HOURS", 3, { min: 1, max: 24 });
 const LEARNING_REPORT_MAX_ITEMS = int("LEARNING_REPORT_MAX_ITEMS", 6, { min: 1, max: 20 });
 const LEARNING_REPORT_FILE = path.join(STATE_DIR, "learning-report.json");
+// 자율 학습(v1): 관심 주제·대화·복습 후보에서 스스로 후보를 골라 관련성·내용을 검증한 뒤 저장한다.
+// 코드 기본값은 0(예약 실행 끔)이라 시험에서 네트워크를 타지 않고, 운용 .env에서 60분 등으로 켠다.
+const AUTO_LEARN_INTERVAL_MIN = int("AUTO_LEARN_INTERVAL_MIN", 0, { min: 0, max: 1440 });
+if (AUTO_LEARN_INTERVAL_MIN > 0 && AUTO_LEARN_INTERVAL_MIN < 5) fail("AUTO_LEARN_INTERVAL_MIN은 0(예약 실행 끔) 또는 5 이상이어야 합니다.");
+const AUTO_LEARN_BATCH = int("AUTO_LEARN_BATCH", 2, { min: 1, max: 5 });
+const AUTO_LEARN_DAILY_MAX = int("AUTO_LEARN_DAILY_MAX", 10, { min: 1, max: 100 });
+const AUTO_LEARN_IDLE_MIN = int("AUTO_LEARN_IDLE_MIN", 2, { min: 0, max: 120 });
+const AUTONOMY_FILE = path.join(STATE_DIR, "autonomy.json");
 const learning = loadLearning(LEARNING_FILE);
 const saveLearningState = () => saveLearning(LEARNING_FILE, learning);
 // 예전에 자동 등록된 잡담·명령문 주제와 스니펫만 쌓인 지식을 시작할 때 정리한다 (직접 추가한 주제·페이지·노트는 유지).
@@ -952,7 +961,8 @@ const webLearnAndSave = async (query, opts = {}) => {
   return r;
 };
 const autoWebLearner = createAutoWebLearner({
-  learn: (state, query, opts) => webLearnWithTopic(query, opts),
+  // 실시간 자동 학습도 자율 학습과 같은 품질 기준(관련성·최소 길이)을 적용한다.
+  learn: (state, query, opts) => webLearnWithTopic(query, { ...opts, minPageChars: 300, minSnippetChars: 60 }),
   save: saveLearningState,
   log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
   by: [...ALLOWED_USER_IDS][0] || "auto",
@@ -1049,6 +1059,11 @@ async function replyHomeBus(msg) {
 const updateState = loadJson(UPDATE_FILE, {});
 const backupState = loadJson(BACKUP_FILE, {});
 const learningReportState = loadJson(LEARNING_REPORT_FILE, {});
+const autonomyState = normalizeAutonomyState(loadJson(AUTONOMY_FILE, {}));
+const saveAutonomyState = () => trySave(AUTONOMY_FILE, autonomyState);
+let lastUserActivityAt = 0;
+let autonomyCycleRunning = false;
+const conversationGapLast = new Map();
 // 복원 직후처럼 지식 폴더가 새로 만들어졌을 뿐일 때는 learning.json에 남은 파일 자료를 지우지 않는다.
 let knowledgeFolderReady = fs.existsSync(KNOWLEDGE_DIR);
 const syncKnowledgeNow = () => {
@@ -1088,6 +1103,42 @@ const learnedPromptExtras = ({ query = "", includeFaq = true, includePrefs = tru
 export const sessions = loadJson(SESSIONS_FILE, {});
 for (const [k, v] of Object.entries(sessions)) {
   if (typeof v === "string") sessions[k] = { id: v, runs: 0 };
+}
+// 봇을 다시 켠 직후에도 최근 대화가 있었으면 그 시각을 기준으로 유휴 시간을 잰다.
+for (const s of Object.values(sessions)) {
+  const at = Number(s?.local?.updated_at || 0);
+  if (Number.isFinite(at) && at > lastUserActivityAt) lastUserActivityAt = at;
+}
+/** 자율 학습(v1) 한 주기를 실행한다. force=false면 꺼짐·대화 중·간격 미도래·실행 중일 때 건너뛴다. */
+async function runAutonomyOnce({ force = false } = {}) {
+  if (!AUTO_WEB_LEARN) return { ran: false, reason: "config", processed: [] };
+  if (autonomyState.enabled === false) return { ran: false, reason: "disabled", processed: [] };
+  if (autonomyCycleRunning) return { ran: false, reason: "busy", processed: [] };
+  if (!force) {
+    const nowMs = Date.now();
+    if (running.size > 0) return { ran: false, reason: "busy", processed: [] };
+    if (lastUserActivityAt && nowMs - lastUserActivityAt < AUTO_LEARN_IDLE_MIN * 60_000) return { ran: false, reason: "active", processed: [] };
+    const last = Date.parse(autonomyState.lastRunAt || "");
+    if (Number.isFinite(last) && last > 0 && nowMs - last < AUTO_LEARN_INTERVAL_MIN * 60_000) return { ran: false, reason: "interval", processed: [] };
+  }
+  autonomyCycleRunning = true;
+  try {
+    return await runAutonomyCycle({
+      learning,
+      autonomy: autonomyState,
+      sessions,
+      now: new Date(),
+      batchSize: AUTO_LEARN_BATCH,
+      dailyMax: AUTO_LEARN_DAILY_MAX,
+      learn: (state, query, opts) => learnFromWeb(state, query, { ...opts, translateImpl: translateSearchQuery }),
+      saveLearning: saveLearningState,
+      saveAutonomy: saveAutonomyState,
+      log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
+      redact: learningRedact,
+    });
+  } finally {
+    autonomyCycleRunning = false;
+  }
 }
 export const schedules = loadJson(SCHEDULES_FILE, []);
 // hosts = [{ name, user, addr, port, note, added_by }] 사용자가 등록한 다른 기기.
@@ -2414,7 +2465,36 @@ async function runOnceLocal(cid, prompt, opts, ctx) {
   // 소유자 일반 대화(role=work)에서만 자동으로 하고, 게스트·리뷰어·중재자·예약 작업에서는 하지 않는다.
   if (role === "work" && AUTO_WEB_LEARN) {
     try {
+      const planned = planAutoWebLearning(input, learning);
       await autoWebLearner(learning, input);
+      // 기존 자동 판단이 건너뛴 질문(예: 코드·기술 용어가 섞인 지식 질문)도
+      // 안전한 질문일 때만 그 자리에서 품질 검사를 거쳐 학습한다.
+      if (!planned) {
+        const gapQuery = conversationLearningQuery(input, { learning, redact: learningRedact });
+        if (gapQuery) {
+          const key = gapQuery.toLowerCase();
+          const nowMs = Date.now();
+          const prev = conversationGapLast.get(key) || 0;
+          if (nowMs - prev >= 10 * 60_000) {
+            conversationGapLast.set(key, nowMs);
+            if (conversationGapLast.size > 200) conversationGapLast.delete(conversationGapLast.keys().next().value);
+            const gap = await learnConversationGap({
+              learning,
+              autonomy: autonomyState,
+              text: input,
+              now: new Date(),
+              learn: (state, query, opts) => learnFromWeb(state, query, { ...opts, translateImpl: translateSearchQuery }),
+              saveLearning: saveLearningState,
+              saveAutonomy: saveAutonomyState,
+              log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
+              redact: learningRedact,
+              dailyMax: AUTO_LEARN_DAILY_MAX,
+            });
+            if (gap.ran && gap.ok) log.info(`대화 중 학습: "${gap.query}" · 새로 ${gap.added} · 갱신 ${gap.updated} (${gap.provider || "web"})`);
+            else if (gap.ran) log.warn(`대화 중 학습 실패: "${gap.query}" — ${gap.error || "관련 자료 없음"}`);
+          }
+        }
+      }
     } catch (e) {
       log.warn(`실시간 웹 학습 처리 오류: ${e?.message || e}`);
     }
@@ -3762,7 +3842,7 @@ export async function execute(cid, text, post, { scheduled = false } = {}) {
   }
 }
 
-// 대화에서 답을 못 한 질문을 복습 후보로 모은다 (스스로 학습하지 않고, 소유자가 !학습 복습에서 확인·삭제).
+// 대화에서 답을 못 한 질문을 복습 후보로 모으고, 자율 학습(v1)이 켜져 있으면 곧바로 학습을 시도한다.
 const OPEN_QUESTION_RE = /(?:\?|？|(?:뭐|뭔|무슨|왜|어떻게|어디|언제|누가|누구|몇|인가|일까|인지|한가|할까|될까|있나|없나|맞나|아닌가)(?:요|까|지)?)\s*$/;
 const UNSURE_RE = /(?:모르겠|모릅니다|알 수 없|확실하지 않|정보가 없|정보를 찾지 못|답변할 수 없|말씀드리기 어렵|확인이 필요|cannot (?:answer|determine|verify)|don't know|not sure|no information)/i;
 function noteOpenQuestion(question, answer) {
@@ -3773,6 +3853,9 @@ function noteOpenQuestion(question, answer) {
     if (recordOpenQuestion(learning, q)) {
       saveLearningState();
       log.info(`복습 후보 질문 기록: ${R(q).slice(0, 100)}`);
+      if (AUTO_WEB_LEARN && AUTO_LEARN_INTERVAL_MIN > 0 && autonomyState.enabled !== false) {
+        void runAutonomyOnce({ force: true }).catch((e) => log.warn(`복습 후보 즉시 자율 학습 오류: ${e?.message || e}`));
+      }
     }
   } catch (e) {
     log.warn(`복습 후보를 저장하지 못함: ${e?.message || e}`);
@@ -4313,7 +4396,7 @@ const KO_COMMANDS = {
   서버: "!server", 공지: "!announce", 채널잠금: "!channellock", 슬로우: "!slowmode", 역할: "!role",
   타임아웃: "!timeout", 킥: "!kick", 밴: "!ban",
   // 학습 (소유자 전용)
-  학습: "!learn", 금지어: "!banword", 차단도메인: "!bandomain", 지식: "!knowledge",
+  학습: "!learn", 자율: "!learn autonomy", 금지어: "!banword", 차단도메인: "!bandomain", 지식: "!knowledge",
   // 대구 교통 (BIS) · 날씨
   버스: "!bus", 지하철: "!subway", 지하철역: "!subway", 교통: "!transit", 날씨: "!weather",
   집: "!home", 정류장: "!stops", 지정정류장: "!stops",
@@ -4328,7 +4411,7 @@ const KO_SUBCOMMANDS = {
   "!learn": {
     금지어: "word", 도메인: "domain", 적용: "apply", 삭제: "del", 목록: "list", 취향: "pref",
     자료: "doc", 동기화: "sync", URL: "url", url: "url", 링크: "url", 찾기: "search", 질문: "search", 정정: "fix",
-    복습: "review", 내보내기: "export", 웹: "web", 주제: "topic", 활동: "activity", 피드백: "feedback",
+    복습: "review", 내보내기: "export", 웹: "web", 주제: "topic", 활동: "activity", 피드백: "feedback", 자율: "autonomy",
   },
   "!banword": { 추가: "add", 삭제: "del", 목록: "list" },
   "!bandomain": { 추가: "add", 삭제: "del", 목록: "list" },
@@ -5212,6 +5295,16 @@ export async function handleMessage(msg) {
       addTopic: (topic, opts = {}) => addWebTopic(learning, topic, opts),
       formatTopics: () => formatWebTopics(learning),
       formatActivity: () => formatLearningActivity(learning),
+      autonomy: async (arg) =>
+        handleAutonomyCommand(arg, {
+          autonomy: autonomyState,
+          intervalMin: AUTO_LEARN_INTERVAL_MIN,
+          batch: AUTO_LEARN_BATCH,
+          dailyMax: AUTO_LEARN_DAILY_MAX,
+          now: new Date(),
+          save: () => saveAutonomyState(),
+          runNow: () => runAutonomyOnce({ force: true }),
+        }),
       exportDataset: () => {
         const stamp = new Date().toISOString().replace(/[:.]/g, "-");
         const file = path.join(STATE_DIR, `learning-export-${stamp}.jsonl`);
@@ -6146,6 +6239,21 @@ async function start() {
       log.info(`배경 웹 학습: ${BACKGROUND_WEB_LEARN_MIN}분마다 최대 ${BACKGROUND_WEB_LEARN_BATCH}개 (관심 주제·복습 질문)`);
     }
 
+    // 자율 학습(v1): 1분마다 확인해 설정 간격·대화 유휴 조건이 맞으면 스스로 후보를 골라 학습한다.
+    if (AUTO_WEB_LEARN && AUTO_LEARN_INTERVAL_MIN > 0) {
+      const tickAutonomy = async () => {
+        if (closing) return;
+        try {
+          await runAutonomyOnce();
+        } catch (e) {
+          log.warn(`자율 학습 오류: ${e?.message || e}`);
+        }
+      };
+      setTimeout(tickAutonomy, 60_000).unref?.();
+      setInterval(tickAutonomy, 60_000).unref?.();
+      log.info(`자율 학습(v1): ${AUTO_LEARN_INTERVAL_MIN}분마다 최대 ${AUTO_LEARN_BATCH}개 · 하루 최대 ${AUTO_LEARN_DAILY_MAX}개 · 대화 ${AUTO_LEARN_IDLE_MIN}분 유휴 후 실행`);
+    }
+
     // 실시간 날씨: 켜져 있으면 1분마다 확인해, WEATHER_INTERVAL_HOURS시간 구간이 바뀌면 지정 채널에 카드를 보낸다.
     // 처음 켰을 때(또는 그 구간에 아직 안 보냈을 때)는 바로 한 번 보낸다.
     if (WEATHER_CHANNEL_ID) {
@@ -6370,6 +6478,8 @@ async function start() {
       if (message.author.bot || message.webhookId) return;
       // 메모 채널처럼 무시하도록 지정한 채널(과 그 스레드)에서는 자동 모더레이션·대화·명령을 모두 하지 않는다.
       if (IGNORED_CHANNEL_IDS.has(String(message.channelId ?? "")) || IGNORED_CHANNEL_IDS.has(String(message.channel?.parentId ?? ""))) return;
+      // 자율 학습은 대화가 조용해진 뒤에만 돈다 (사용자 활동 시각 기록).
+      lastUserActivityAt = Date.now();
 
       // 자동 모더레이션: 서버 채널의 모든 일반 메시지를 살펴보고, 걸리면 지우고(설정 시) 타임아웃한다.
       if (AUTOMOD && message.guild) {
@@ -6543,6 +6653,7 @@ async function start() {
         return await it.reply({ content: "이 채널에서는 봇을 사용할 수 없어요.", flags: MessageFlags.Ephemeral }).catch(() => {});
       }
       if (closing) return await it.reply({ content: "봇을 끄는 중이에요. 다시 켜진 뒤에 보내 주세요.", flags: MessageFlags.Ephemeral });
+      lastUserActivityAt = Date.now();
       if (!ALLOWED_USER_IDS.has(it.user.id)) {
         const guestSlash = GUEST_CHAT && (it.commandName === "도움말" || it.commandName === "작업");
         if (!guestSlash) {

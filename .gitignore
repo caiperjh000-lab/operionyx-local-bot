@@ -19,6 +19,7 @@ transit.json
 home.json
 stops.json
 subway.json
+autonomy.json
 updates.json
 backup.json
 review.json

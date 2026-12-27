@@ -23,15 +23,32 @@ const RELEVANCE_STOP = new Set([
   "검색", "검색해서", "찾아줘", "찾아", "배워", "배우", "학습", "웹", "웹에서", "정보", "설명", "설명해",
   "정리", "정리해", "해줘", "하고", "있는", "하는", "그리고", "그럼", "좀", "수", "것", "등", "및", "위해", "통해",
   "어떤", "어떻게", "언제", "어디", "누가", "왜", "몇", "인가요", "일까요", "있나요", "없나요",
+  "얼마", "얼마해", "얼마야", "얼마예요", "얼마인가요", "얼마정도",
   "the", "and", "for", "with", "what", "is", "are", "how", "why", "who", "when", "where", "please", "tell", "me", "about",
   "latest", "recent", "today", "news", "info", "information", "search", "find", "learn", "learned",
 ]);
+const KO_PARTICLE_RE = /(?:에서|으로|부터|까지|보다|처럼|하고|한테|에게|이랑|이나|은|는|이|가|을|를|의|에|로|와|과|도|만|요|까|해|야|죠|네)$/;
 
+/**
+ * 관련성 검사에 쓸 핵심 낱말. 붙여 쓴 영문/숫자와 한글을 나누고(A4000중고 → a4000, 중고),
+ * 한글 조사·질문 꼬리를 떼어 낸다(가격이 → 가격, 얼마해 → 얼마).
+ */
 function relevanceTerms(query) {
   const out = [];
-  for (const raw of String(query ?? "").toLowerCase().match(/[a-z0-9가-힣]{2,}/g) || []) {
-    if (RELEVANCE_STOP.has(raw) || out.includes(raw)) continue;
-    out.push(raw);
+  const add = (t) => {
+    const v = String(t ?? "").toLowerCase();
+    if (v.length < 2 || RELEVANCE_STOP.has(v) || out.includes(v)) return;
+    out.push(v);
+  };
+  for (const token of String(query ?? "").toLowerCase().match(/[a-z0-9가-힣]+/g) || []) {
+    if (token.length < 2) continue;
+    for (const part of token.match(/[a-z0-9]+|[가-힣]+/g) || [token]) {
+      add(part);
+      if (/^[가-힣]+$/.test(part)) {
+        const stem = part.replace(KO_PARTICLE_RE, "");
+        if (stem.length >= 2 && stem !== part) add(stem);
+      }
+    }
   }
   return out;
 }
@@ -169,6 +186,8 @@ export async function learnFromWeb(
     translateImpl = null,
     includeForeign = true,
     requireRelevance = false,
+    minPageChars = 0,
+    minSnippetChars = 0,
   } = {},
 ) {
   const topic = cleanLine(rawTopic).slice(0, 200);
@@ -263,8 +282,10 @@ export async function learnFromWeb(
     recencyApplied: !recency || (original?.recencyApplied !== false && (!foreign || foreign.recencyApplied !== false)),
   };
 
+  // 검색 결과 자체가 요약(noFetch, 예: 네이버 가격비교)이면 페이지를 읽지 않고 그 요약을 쓴다.
+  const fetchTargets = results.filter((r) => !r?.noFetch).slice(0, maxFetch);
   const fetched = await Promise.all(
-    results.slice(0, maxFetch).map(async (r) => {
+    fetchTargets.map(async (r) => {
       try {
         const page = await fetchPageImpl(r.url, { maxChars });
         return { result: r, page };
@@ -273,6 +294,7 @@ export async function learnFromWeb(
       }
     }),
   );
+  const fetchedByResult = new Map(fetched.map((f) => [f.result, f]));
 
   const nowValue = typeof now === "function" ? now() : now;
   const at = (nowValue instanceof Date ? nowValue : new Date(nowValue ?? Date.now())).toISOString();
@@ -287,6 +309,8 @@ export async function learnFromWeb(
     const title = cleanLine(page?.title || r.title || source).slice(0, 120) || `웹: ${topic}`;
     const body = (page ? cleanText(page.text) : cleanLine(r.snippet)).slice(0, 30_000);
     if (!body) return;
+    const minLen = page ? Math.max(0, Number(minPageChars) || 0) : Math.max(0, Number(minSnippetChars) || 0);
+    if (body.length < minLen) return;
     const kind = page ? "web" : "search";
     const existing = state.knowledge.find((k) => k && k.kind !== "file" && canonicalSource(k.source) === source);
     if (existing) {
@@ -318,7 +342,8 @@ export async function learnFromWeb(
     }
   };
 
-  for (const f of fetched) {
+  for (const r of results) {
+    const f = fetchedByResult.get(r) || { result: r, page: null };
     let page = f.page;
     if (f.error) failedPages += 1;
     const pageText = page ? cleanText(page.text) : "";
@@ -329,7 +354,6 @@ export async function learnFromWeb(
     }
     store(f.result, page);
   }
-  for (const r of results.slice(maxFetch)) store(r, null);
 
   if (!added && !updated) {
     return { ok: false, error: "검색 결과에서 저장할 내용을 찾지 못했어요.", query: topic, provider: found?.provider || "", failedPages };
@@ -378,7 +402,7 @@ export function formatWebLearnResult(r) {
 }
 
 const FRESH_RE = /(최신|오늘|어제|지금|현재|실시간|속보|뉴스|시세|가격|환율|주가|날씨|출시|업데이트|버전|순위|일정|결과|근황|트렌드|변동|202[4-9])/;
-const QUESTION_RE = /(?:\?|？|(?:뭐|뭔|무슨|왜|어떻게|어디|언제|누가|누구|몇|인가|일까|인지|한가|할까|될까|알려|알고\s*싶|뜻|의미|차이|방법|이유|정리해|설명해))/;
+const QUESTION_RE = /(?:\?|？|(?:뭐|뭔|무슨|왜|어떻게|어디|언제|누가|누구|몇|얼마|인가|일까|인지|한가|할까|될까|알려|알고\s*싶|뜻|의미|차이|방법|이유|정리해|설명해))/;
 const REFERENCE_RE = /^(?:내|내가|나의|우리|아까|방금|위에|앞서|이전에|이거|저거|그거)(?:\s|$)|(?:아까|방금|위에|앞서)\s|(?:한|했던)\s*(?:작업|일)|(?:기억해|기억\s*보여|대화\s*요약|예약\s*(?:목록|추가|삭제)|작업\s*폴더|이\s*(?:코드|파일|프로젝트|저장소))/;
 const CODE_RE = /(코드|함수|에러|오류|버그|파일|폴더|테스트|구현|수정|고쳐|만들|설치|실행|커밋|깃|git|npm|node|스크립트|로그|설정|디스코드|봇|서버|리팩터|클래스|변수|import|export)/i;
 const TASK_VERB_RE = /(고쳐|만들|커밋|푸시|설치|실행|삭제해|추가해|리팩터)/;

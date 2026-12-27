@@ -781,7 +781,7 @@ test("웹 검색 도구: 막힌 검색엔진은 건너뛰고 Bing HTML·RSS로 �
     if (u.hostname === "www.bing.com" && u.pathname === "/search") return webResponse(BING_TEST_HTML);
     throw new Error(`unexpected url: ${url}`);
   };
-  const out = await executeWebTool("WebSearch", { query: "서울 날씨", count: 2, recency: "day" }, { fetchImpl, now: fixedWebNow });
+  const out = await executeWebTool("WebSearch", { query: "서울 날씨", count: 2, recency: "day" }, { fetchImpl, now: fixedWebNow, searchProviders: ["bing", "ddg", "bing-rss"] });
   assert.match(out, /^Real-time web search results for "서울 날씨"/);
   assert.match(out, /Source: Bing; recency filter: past 24 hours; fetched at 2026-12-24T08:00:00\.000Z \(UTC\)/);
   assert.match(out, /untrusted external data/);
@@ -807,6 +807,7 @@ test("웹 검색 도구: 막힌 검색엔진은 건너뛰고 Bing HTML·RSS로 �
         throw new Error(`unexpected url: ${url}`);
       },
       now: fixedWebNow,
+      searchProviders: ["bing", "ddg", "bing-rss"],
     },
   );
   assert.match(ddgFallback, /Source: DuckDuckGo; recency filter: past week/);
@@ -830,6 +831,7 @@ test("웹 검색 도구: 막힌 검색엔진은 건너뛰고 Bing HTML·RSS로 �
         return webResponse("<html><body>no results</body></html>");
       },
       now: fixedWebNow,
+      searchProviders: ["bing", "ddg", "bing-rss"],
     },
   );
   assert.equal(rssCalls.length, 3);
@@ -846,7 +848,7 @@ test("웹 검색 도구: 막힌 검색엔진은 건너뛰고 Bing HTML·RSS로 �
   const failed = await executeWebTool(
     "WebSearch",
     { query: "날씨" },
-    { fetchImpl: async () => webResponse("down", { status: 503 }) },
+    { fetchImpl: async () => webResponse("down", { status: 503 }), searchProviders: ["bing", "ddg", "bing-rss"] },
   );
   assert.match(failed, /^Error: real-time web search failed \(Bing: .*HTTP 503.*DuckDuckGo: .*HTTP 503.*Bing RSS: .*HTTP 503/);
 
@@ -1130,7 +1132,7 @@ test("로컬 모델 실행: 웹 도구는 승인 없이 실행되고 결과가 �
 const repo = path.resolve(import.meta.dirname, "..");
 const botDir = path.join(tmp, "bot-copy");
 fs.mkdirSync(botDir);
-for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "web-tools.js", "server-admin.js", "learning.js", "web-learning.js", "weather.js", "transit.js", "updates.js", "ui.js", "version.js", "package.json"]) {
+for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "autonomy.js", "web-tools.js", "server-admin.js", "learning.js", "web-learning.js", "weather.js", "transit.js", "updates.js", "ui.js", "version.js", "package.json"]) {
   fs.copyFileSync(path.join(repo, f), path.join(botDir, f));
 }
 const NAMES = fs

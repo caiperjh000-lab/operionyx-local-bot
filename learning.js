@@ -971,6 +971,10 @@ export async function handleLearningCommand(text, ctx = {}) {
     if (sub === "activity" || sub === "활동") {
       return typeof ctx.formatActivity === "function" ? ctx.formatActivity() : "학습 활동 기록을 표시할 수 없어요.";
     }
+    if (sub === "autonomy" || sub === "자율") {
+      if (typeof ctx.autonomy === "function") return await ctx.autonomy(rest0.trim());
+      return "자율 학습 명령을 사용할 수 없어요.";
+    }
     if (sub === "search" || sub === "찾기" || sub === "질문") {
       const q = rest0.trim();
       if (!q) return "찾을 질문이나 검색어를 적어 주세요. 예: `!학습 찾기 조선시대`";

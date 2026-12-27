@@ -63,6 +63,12 @@ test("한국어 느낌표 명령을 영어 명령으로 바꾼다", () => {
   assert.equal(n("!차단도메인 삭제 bad.example"), "!bandomain del bad.example");
   assert.equal(n("!지식 추가 규칙 | 존중"), "!knowledge add 규칙 | 존중");
   assert.equal(n("!지식 찾기 규칙"), "!knowledge find 규칙");
+  // 자율 학습
+  assert.equal(n("!학습 자율"), "!learn autonomy");
+  assert.equal(n("!학습 자율 켜기"), "!learn autonomy 켜기");
+  assert.equal(n("!학습 자율 끄기"), "!learn autonomy 끄기");
+  assert.equal(n("!학습 자율 지금"), "!learn autonomy 지금");
+  assert.equal(n("!자율 상태"), "!learn autonomy 상태");
 });
 
 test("해당 없는 글은 그대로 둔다", () => {
@@ -88,6 +94,9 @@ test("한국어 명령이 실제로 동작한다", async () => {
   assert.match(await send("!상태"), /작업 폴더/);
   assert.equal(await send("!예약 목록"), "예약된 작업이 없어요.");
   assert.match(await send("!중단"), /실행 중인 작업이 없어요/);
+  const autonomy = await send("!학습 자율");
+  assert.match(autonomy, /자율 학습\(v1\)/);
+  assert.match(autonomy, /!학습 자율 켜기/);
 });
 
 // 디스코드의 슬래시 명령 규칙: https://discord.com/developers/docs/interactions/application-commands

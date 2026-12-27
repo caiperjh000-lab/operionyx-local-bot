@@ -1,7 +1,8 @@
 /**
  * 로컬 에이전트용 실시간 웹 도구(WebSearch, WebFetch).
  *
- * API 키 없이 Bing HTML(1순위), DuckDuckGo Lite(2순위), Bing RSS(3순위)에서 검색 결과를 읽고,
+ * API 키 없이 한국어 검색은 Naver HTML(1순위) → Bing HTML → DuckDuckGo Lite → Bing RSS,
+ * 그 밖의 검색은 Bing HTML → DuckDuckGo Lite → Bing RSS 순서로 검색 결과를 읽고,
  * 결과 페이지나 사용자가 준 URL의 본문을 읽기 쉬운 글자로 뽑아 준다.
  * 외부에서 가져온 글은 모두 신뢰하지 않는 자료로 안내하며, WebFetch는 사설·로컬
  * 주소(SSRF)와 위험한 리디렉트를 막는다. 새 의존성은 쓰지 않는다.
@@ -24,10 +25,10 @@ const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
 const RECENCY = {
-  day: { ddg: "d", bingMinutes: 1440, label: "past 24 hours" },
-  week: { ddg: "w", bingMinutes: 10_080, label: "past week" },
-  month: { ddg: "m", bingMinutes: 43_200, label: "past month" },
-  year: { ddg: "y", bingMinutes: 525_600, label: "past year" },
+  day: { ddg: "d", bingMinutes: 1440, naverPeriod: "1d", label: "past 24 hours" },
+  week: { ddg: "w", bingMinutes: 10_080, naverPeriod: "1w", label: "past week" },
+  month: { ddg: "m", bingMinutes: 43_200, naverPeriod: "1m", label: "past month" },
+  year: { ddg: "y", bingMinutes: 525_600, naverPeriod: "1y", label: "past year" },
 };
 
 // ── 도구 스키마 ───────────────────────────────────────
@@ -406,6 +407,117 @@ export function parseBingResults(html, count = DEFAULT_COUNT) {
   return dedupeResults(results, Math.max(1, Math.min(MAX_COUNT, Number(count) || DEFAULT_COUNT)));
 }
 
+const NAVER_INTERNAL_HOST_RE = /(^|\.)naver\.com$/;
+const NAVER_ALLOWED_UGC_HOST_RE = /^(?:blog|cafe|in|kin|post|tv)\.naver\.com$/;
+const NAVER_DATE_RE = /^(?:\d+\s*(?:초|분|시간|일|주|개월|년)\s*전|\d{4}\.\s*\d{1,2}\.\s*\d{1,2}\.?|\d{1,2}:\d{2})$/;
+const NAVER_PRICE_INTENT_RE = /(?:가격|시세|얼마|최저가|중고|매입|판매|구매|할인|비용|견적)/;
+
+const naverText = (html) => decodeHtmlEntities(htmlToInlineText(html).replace(/<[^>]*>/g, " ")).replace(/새 창 열림/g, " ").replace(/\s+/g, " ").trim();
+
+function naverShoppingResults(html) {
+  const text = String(html ?? "");
+  const start = text.search(/data-slog-container="shp_dui"/);
+  if (start < 0) return [];
+  const tail = text.slice(start);
+  const next = tail.slice(1).search(/data-slog-container="/);
+  const chunk = next >= 0 ? tail.slice(0, next + 1) : tail;
+  const out = [];
+  const seenTitles = new Set();
+  for (const m of chunk.matchAll(/<li\b[^>]*data-slog-content="shp_dui:[^"]*"[^>]*>([\s\S]*?)<\/li>/gi)) {
+    const block = m[1];
+    const link = /<a\b[^>]*\bhref\s*=\s*["'](https:\/\/cr3\.shopping\.naver\.com\/v2\/bridge\/searchGate\?[^"']+)["']/i.exec(block);
+    if (!link) continue;
+    const url = decodeHtmlEntities(link[1].replaceAll("&amp;", "&"));
+    const alt = /<img\b[^>]*\balt\s*=\s*["']([^"']+)["']/i.exec(block);
+    let title = naverText(alt?.[1] || "");
+    let itemText = naverText(block);
+    if (!title) title = itemText.split(/\s{2,}|(?=\s*(?:[\d,]+\s*원|배송비|무료배송))/, 1)[0]?.trim() || "";
+    if (title.length < 2) continue;
+    const key = title.toLowerCase();
+    if (seenTitles.has(key)) continue;
+    seenTitles.add(key);
+    const price = /([\d,]+\s*원)/.exec(itemText)?.[1] || "";
+    const snippet = `${price ? `네이버 가격비교 ${price} · ` : "네이버 가격비교 · "}${itemText}`.slice(0, 260);
+    out.push({ title: title.slice(0, 120), url, snippet, timestamp: "", source: "Naver", noFetch: true });
+    if (out.length >= 2) break;
+  }
+  return out;
+}
+
+/**
+ * 네이버 PC 검색(where=web) 결과를 읽는다. 유기적 웹 문서·블로그·뉴스만 고르고 광고(pwl_*)와
+ * 네이버 내부 링크는 뺀다. 가격 질문이면 '네이버 가격비교' 상품도 한 줄 요약으로 넣는다.
+ */
+export function parseNaverResults(html, count = DEFAULT_COUNT, { includeShopping = false } = {}) {
+  const text = String(html ?? "");
+  const groups = new Map();
+  const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = anchorRe.exec(text))) {
+    const attrs = m[1];
+    const area = decodeHtmlEntities(attr(attrs, "data-nlog-area"));
+    const am =
+      /^(urB_[A-Za-z0-9]+)\.([a-z]+)\.(bread|link)$/.exec(area) ||
+      /^(nws_(?:all|1st))\.([a-z0-9]+)\.(tit|body)$/.exec(area);
+    if (!am) continue;
+    const [, section, kind, field] = am;
+    const url = decodeSearchRedirect(attr(attrs, "href"));
+    if (!url) continue;
+    let host = "";
+    try {
+      host = new URL(url).hostname.toLowerCase();
+    } catch {
+      continue;
+    }
+    if (NAVER_INTERNAL_HOST_RE.test(host) && !NAVER_ALLOWED_UGC_HOST_RE.test(host)) continue;
+    const body = naverText(m[2]);
+    if (!body) continue;
+    const key = url.replace(/#.*$/, "").replace(/\/+$/, "");
+    if (!groups.has(key)) groups.set(key, { url: key, host, section, links: [], bread: "", body: "", order: groups.size });
+    const g = groups.get(key);
+    if (field === "bread") {
+      if (!g.bread) g.bread = body;
+    } else if (field === "body") {
+      if (!g.body) g.body = body;
+    } else {
+      g.links.push({ kind, text: body, pos: m.index });
+    }
+  }
+
+  const organic = [];
+  for (const g of groups.values()) {
+    const links = g.links.filter((x) => !NAVER_DATE_RE.test(x.text));
+    let title = "";
+    let snippet = "";
+    if (links.length) {
+      title = links[0].text;
+      if (title.length < 3 || title.toLowerCase() === g.host) {
+        const alt = links.find((x) => x.text !== title && x.text.length >= 3);
+        if (alt) {
+          title = alt.text;
+          links.splice(links.indexOf(alt), 1);
+        }
+      }
+      const rest = links.slice(1).map((x) => x.text).filter((t) => t && t !== title);
+      snippet = g.body || (rest.length ? rest.sort((a, b) => b.length - a.length)[0] : "");
+    } else if (g.bread) {
+      title = g.bread.split("›").pop().trim() || g.bread;
+    }
+    if (title.length < 2) continue;
+    organic.push({ title: title.slice(0, 160), url: g.url, snippet: snippet.slice(0, 400), timestamp: "", source: "Naver", order: g.order });
+  }
+  organic.sort((a, b) => a.order - b.order);
+  const cleanOrganic = organic.map(({ order, ...r }) => r);
+
+  const prices = includeShopping ? naverShoppingResults(text) : [];
+  const mixed = [];
+  for (let i = 0; i < Math.max(cleanOrganic.length, prices.length); i++) {
+    if (prices[i]) mixed.push(prices[i]);
+    if (cleanOrganic[i]) mixed.push(cleanOrganic[i]);
+  }
+  return dedupeResults(mixed, Math.max(1, Math.min(MAX_COUNT, Number(count) || DEFAULT_COUNT)));
+}
+
 // ── HTTP 요청 도우미 ──────────────────────────────────
 function headerValue(res, name) {
   const h = res?.headers;
@@ -749,23 +861,67 @@ async function searchBingRss(query, { count, globalLocale = false, fetchImpl, si
   return { provider: "Bing", results, recencyApplied: false };
 }
 
-const PROVIDER_LABEL = { ddg: "DuckDuckGo", bing: "Bing", "bing-rss": "Bing RSS" };
+/** 네이버 검색용 질의 정리: 붙여 쓴 한글·영문/숫자를 띄우고 끝의 질문 꼬리를 뗀다 (A4000중고 가격이 얼마해 → A4000 중고 가격이). */
+export function cleanNaverQuery(raw) {
+  const original = String(raw ?? "").trim();
+  let s = original
+    .replace(/([A-Za-z0-9])([가-힣])/g, "$1 $2")
+    .replace(/([가-힣])([A-Za-z0-9])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+  for (let i = 0; i < 3; i++) {
+    const next = s
+      .replace(/\s*(?:에\s*대해\s*)?(?:알려\s*줘|알려\s*주세요|알려줘|얼마(?:야|해|예요|인가요|정도)?|뭐야|뭔가요|뭔지|어때|궁금해)[?.!。]*$/i, "")
+      .replace(/[?.!。]+$/g, "")
+      .trim();
+    if (next === s) break;
+    s = next;
+  }
+  return s.length >= 2 ? s : original;
+}
+
+async function searchNaver(query, { count, recency, fetchImpl, signal, timeoutMs }) {
+  const q = cleanNaverQuery(query);
+  const u = new URL("https://search.naver.com/search.naver");
+  u.searchParams.set("where", "web");
+  u.searchParams.set("query", q);
+  if (recency && RECENCY[recency]?.naverPeriod) u.searchParams.set("nso", `so:r,p:${RECENCY[recency].naverPeriod},a:all`);
+  const res = await fetchLimited({ fetchImpl, url: u.href, headers: SEARCH_HEADERS, signal, timeoutMs, maxBytes: MAX_SEARCH_BYTES });
+  if (!res.ok) throw new Error(`Naver returned HTTP ${res.status}`);
+  const { text } = decodeBytes(res.bytes, res.contentType);
+  const includeShopping = NAVER_PRICE_INTENT_RE.test(q);
+  let results = parseNaverResults(text, includeShopping ? Math.min(MAX_COUNT, count + 2) : count, { includeShopping });
+  // 가격비교 위젯은 비슷한 다른 제품을 섞어 보여 줄 수 있으니, 질문에 숫자 모델명이 있으면 그 모델이 들어간 요약만 남긴다.
+  const modelTokens = (q.toLowerCase().match(/[a-z0-9]*\d[a-z0-9]*/g) || []).filter((t) => t.length >= 2);
+  if (includeShopping && modelTokens.length) {
+    results = results.filter((r) => !r.noFetch || modelTokens.every((t) => `${r.title} ${r.snippet}`.toLowerCase().includes(t))).slice(0, count);
+  }
+  if (!results.length) throw new Error("Naver returned no parseable results");
+  return { provider: "Naver", results };
+}
+
+const PROVIDER_LABEL = { naver: "Naver", ddg: "DuckDuckGo", bing: "Bing", "bing-rss": "Bing RSS" };
+const PROVIDERS_DOMESTIC = ["naver", "bing", "ddg", "bing-rss"];
+const PROVIDERS_GLOBAL = ["bing", "ddg", "bing-rss"];
 
 /**
- * Bing HTML로 먼저 찾고, 막히거나 결과가 없으면 DuckDuckGo Lite →
- * Bing RSS 순서로 넘어간다. 모두 API 키 없이 공개 검색 페이지를 읽는다.
+ * 한국어 검색은 Naver HTML을 먼저 읽고, 막히거나 결과가 없으면 Bing HTML → DuckDuckGo Lite →
+ * Bing RSS 순서로 넘어간다. 전 세계 검색(locale=global)이나 한국어가 없는 검색은 Bing부터 쓴다.
+ * 모두 API 키 없이 공개 검색 페이지를 읽는다.
  */
-export async function searchWeb(query, { count = DEFAULT_COUNT, recency = "", locale = "", fetchImpl = globalThis.fetch, signal, timeoutMs = SEARCH_TIMEOUT_MS, providers = ["bing", "ddg", "bing-rss"] } = {}) {
+export async function searchWeb(query, { count = DEFAULT_COUNT, recency = "", locale = "", fetchImpl = globalThis.fetch, signal, timeoutMs = SEARCH_TIMEOUT_MS, providers = null } = {}) {
   const q = String(query ?? "").trim().slice(0, QUERY_MAX_CHARS);
   if (!q) throw new Error("query is required");
   const n = Math.max(1, Math.min(MAX_COUNT, Number.isFinite(Number(count)) ? Math.floor(Number(count)) : DEFAULT_COUNT));
   const fresh = String(recency || "").toLowerCase();
   const rec = Object.hasOwn(RECENCY, fresh) ? fresh : "";
   const globalLocale = locale === "global" || locale === "en";
+  const order = Array.isArray(providers) && providers.length ? providers : globalLocale || !/[가-힣]/.test(q) ? PROVIDERS_GLOBAL : PROVIDERS_DOMESTIC;
   const errors = [];
-  for (const p of providers) {
+  for (const p of order) {
     try {
       if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
+      if (p === "naver") return await searchNaver(q, { count: n, recency: rec, fetchImpl, signal, timeoutMs });
       if (p === "ddg") return await searchDuckDuckGo(q, { count: n, recency: rec, globalLocale, fetchImpl, signal, timeoutMs });
       if (p === "bing") return await searchBing(q, { count: n, recency: rec, globalLocale, fetchImpl, signal, timeoutMs });
       if (p === "bing-rss") return await searchBingRss(q, { count: n, globalLocale, fetchImpl, signal, timeoutMs });
