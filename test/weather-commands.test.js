@@ -306,3 +306,79 @@ test("!정류장(/정류장): 지정 정류장을 등록·조회·삭제하고 !
   assert.deepEqual(JSON.parse(fs.readFileSync(stopsFile, "utf8")).stops, []);
   assert.match(await send("!정류장"), /등록된 지정 정류장이 없어요/);
 });
+
+test("!지하철(/지하철역): 지정 지하철역을 등록·조회·삭제하고 !교통에 반영한다", async (t) => {
+  const cmds = bot.slashCommands({ totp: false, remote: false });
+  const subwayCmd = cmds.find((c) => c.name === "지하철역");
+  assert.ok(subwayCmd, "/지하철역 슬래시 명령");
+  assert.deepEqual(subwayCmd.options.map((o) => o.name), ["등록", "목록", "삭제"]);
+  const sl = (sub, vals = {}) => bot.slashToText("지하철역", (k) => vals[k] ?? "", sub);
+  assert.equal(sl("등록", { 역: " 동대구역 " }), "!subway add 동대구역");
+  assert.equal(sl("목록"), "!subway list");
+  assert.equal(sl("삭제", { 번호: 2 }), "!subway del 2");
+  assert.equal(bot.normalizeCommand("!지하철 등록 동대구역"), "!subway add 동대구역");
+  assert.equal(bot.normalizeCommand("!지하철 목록"), "!subway list");
+  assert.equal(bot.normalizeCommand("!지하철 삭제 1"), "!subway del 1");
+  assert.equal(bot.normalizeCommand("!지하철역 등록 반월당"), "!subway add 반월당");
+  assert.equal(bot.normalizeCommand("!지하철 동대구역"), "!subway 동대구역");
+
+  const originalFetch = globalThis.fetch;
+  const now = new Date(Date.now() + 9 * 3600_000);
+  const future = new Date(now.getTime() + 5 * 60_000);
+  const atTm = `${pad2(future.getUTCHours())}${pad2(future.getUTCMinutes())}${pad2(future.getUTCSeconds())}`;
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname.endsWith("/getSubwayArrInfo")) {
+      const ids = u.searchParams.get("substIdList");
+      if (ids === "135") return good([{ substNm: "동대구역", subRouteId: "1", routeNote: "하양", arTime: "5", atTm }]);
+      if (ids === "130,230") {
+        return good([
+          { substNm: "반월당", subRouteId: "1", routeNote: "하양", arTime: "7", atTm },
+          { substNm: "반월당", subRouteId: "2", routeNote: "영남대", arTime: "4", atTm },
+        ]);
+      }
+      throw new Error(`unexpected subway ids ${ids}`);
+    }
+    throw new Error(`unexpected fetch ${u.hostname}${u.pathname}`);
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const replies = [];
+  const send = async (text) => {
+    const n = replies.length;
+    await bot.handleMessage(fakeMessage(text, replies));
+    return String(replies[n] ?? "");
+  };
+  const initial = await send("!지하철 목록");
+  assert.match(initial, /지정 지하철역 \(1\/5\)/);
+  assert.match(initial, /동대구역/);
+  const reg = await send("!지하철 등록 반월당");
+  assert.match(reg, /지정 지하철역에 등록했어요: \*\*반월당\*\* \(1호선 \/ 2호선 · ID 130\+230\)/);
+  assert.match(reg, /현재 지정 지하철역: 2\/5/);
+  const subwayFile = path.join(tmp, "state", "subway.json");
+  const saved = JSON.parse(fs.readFileSync(subwayFile, "utf8"));
+  assert.equal(saved.initialized, true);
+  assert.deepEqual(saved.stations.map((s) => s.ids), [["135"], ["130", "230"]]);
+  assert.match(await send("!지하철 등록 반월당"), /이미 지정 지하철역에 등록되어 있어요/);
+  assert.match(await send("!지하철 등록 없는역"), /지하철역을 찾지 못했어요/);
+  const list = await send("!지하철 목록");
+  assert.match(list, /동대구역/);
+  assert.match(list, /반월당/);
+  const transit = await send("!교통");
+  assert.match(transit, /🚇 동대구역/);
+  assert.match(transit, /🚇 반월당/);
+  assert.match(transit, /1호선 하양 방면 · 7분 후 도착 예정/);
+  assert.match(transit, /2호선 영남대 방면 · 4분 후 도착 예정/);
+  const del1 = await send("!지하철 삭제 1");
+  assert.match(del1, /동대구역/);
+  assert.match(del1, /남은 역 1\/5/);
+  const list2 = await send("!지하철 목록");
+  assert.doesNotMatch(list2, /동대구역/);
+  assert.match(list2, /반월당/);
+  assert.match(await send("!지하철 삭제 9"), /번호를 확인해 주세요/);
+  const del2 = await send("!지하철 삭제 1");
+  assert.match(del2, /반월당/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(subwayFile, "utf8")).stations, []);
+  assert.match(await send("!지하철 목록"), /등록된 지정 지하철역이 없어요/);
+});

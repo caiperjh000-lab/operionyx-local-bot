@@ -78,7 +78,7 @@ import { executeWebTool, validateWebToolInput } from "./web-tools.js";
 import { fetchWeather, weatherBucketKey, weatherCard, WEATHER_DEFAULT_INTERVAL_HOURS, WEATHER_DEFAULT_LOCATION } from "./weather.js";
 import {
   busLookup, busRouteCard, busStopCard, busTripCard, fetchBusStopArrivals, fetchTransitReport, kstDateTime, parseBusStopConfig, parseSubwayStationConfig, parseTripArgs,
-  planBusTrip, planSubwayTrip, searchBusStops, subwayStationCard, subwayStationReport, subwayTripCard, transitBucketKey, transitCard,
+  planBusTrip, planSubwayTrip, resolveSubwayStation, searchBusStops, subwayStationCard, subwayStationReport, subwayTripCard, transitBucketKey, transitCard,
   TRANSIT_DEFAULT_INTERVAL_HOURS,
 } from "./transit.js";
 import { fetchUpdateDetails, fetchUpdateReport, updateBucketKey, updateCard, updateDetailCards, UPDATE_DEFAULT_INTERVAL_HOURS, UPDATE_SHOW_LIMIT } from "./updates.js";
@@ -551,6 +551,7 @@ if (TRANSIT_CHANNEL_ID && !TRANSIT_BUS_STOPS.length && !TRANSIT_SUBWAY_STATIONS.
 const TRANSIT_FILE = path.join(STATE_DIR, "transit.json");
 const HOME_FILE = path.join(STATE_DIR, "home.json");
 const STOPS_FILE = path.join(STATE_DIR, "stops.json");
+const SUBWAY_FILE = path.join(STATE_DIR, "subway.json");
 // ── 봇 업데이트 내역 (로컬 git 커밋, 지정한 채널에 몇 시간마다 자동 전송) ──
 const UPDATE_CHANNEL_ID = str("UPDATE_CHANNEL_ID");
 const UPDATE_INTERVAL_HOURS = int("UPDATE_INTERVAL_HOURS", UPDATE_DEFAULT_INTERVAL_HOURS, { min: 1, max: 24 });
@@ -765,7 +766,7 @@ const ENV_FILE = path.join(CONFIG_DIR, ".env");
 {
   const fixed = tightenFiles([
     ENV_FILE,
-    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "stops.json", "updates.json", "review.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
+    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "stops.json", "subway.json", "updates.json", "review.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
   ]);
   if (fixed.length) {
     console.warn(`[보안] 다른 사용자가 읽을 수 있던 파일의 권한을 '나만 읽기'로 좁혔습니다: ${fixed.map((f) => path.basename(f)).join(", ")}`);
@@ -993,6 +994,34 @@ const restoreStopsState = (snap) => {
   Object.assign(stopsState, snap);
 };
 const saveStopsState = () => trySave(STOPS_FILE, stopsState);
+// 지정 지하철역(subway.json). 소유자가 !지하철 등록으로 추가·삭제하며 자동 교통 카드와 !교통에 쓰인다.
+const subwayState = loadJson(SUBWAY_FILE, {});
+const normalizeDesignatedSubway = (list) => {
+  const out = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(list) ? list : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const ids = (Array.isArray(raw.ids) ? raw.ids : []).map((v) => String(v ?? "").trim()).filter((v) => /^\d{3}$/.test(v));
+    const uniqIds = [...new Set(ids)];
+    if (!uniqIds.length || uniqIds.length > 4) continue;
+    const key = uniqIds.join("+");
+    if (seen.has(key)) continue;
+    const label = String(raw.label ?? raw.name ?? "").replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40) || `지하철 ${key}`;
+    const lines = String(raw.lines ?? "").replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+    seen.add(key);
+    out.push({ label, ids: uniqIds, lines });
+    if (out.length >= 5) break;
+  }
+  return out;
+};
+const envDesignatedSubway = () => TRANSIT_SUBWAY_STATIONS.map((s) => ({ label: s.label, ids: [...s.ids], lines: "" }));
+const designatedSubwayStations = () => (subwayState.initialized === true ? normalizeDesignatedSubway(subwayState.stations) : envDesignatedSubway());
+const snapshotSubwayState = () => JSON.parse(JSON.stringify(subwayState));
+const restoreSubwayState = (snap) => {
+  for (const k of Object.keys(subwayState)) delete subwayState[k];
+  Object.assign(subwayState, snap);
+};
+const saveSubwayState = () => trySave(SUBWAY_FILE, subwayState);
 const HOME_ALIASES = new Set(["집", "우리집", "내집", "집앞"]);
 const isHomeAlias = (text) => HOME_ALIASES.has(String(text ?? "").replace(/\s+/g, ""));
 const homeStopInfo = () => {
@@ -4286,7 +4315,7 @@ const KO_COMMANDS = {
   // 학습 (소유자 전용)
   학습: "!learn", 금지어: "!banword", 차단도메인: "!bandomain", 지식: "!knowledge",
   // 대구 교통 (BIS) · 날씨
-  버스: "!bus", 지하철: "!subway", 교통: "!transit", 날씨: "!weather",
+  버스: "!bus", 지하철: "!subway", 지하철역: "!subway", 교통: "!transit", 날씨: "!weather",
   집: "!home", 정류장: "!stops", 지정정류장: "!stops",
 };
 const KO_SUBCOMMANDS = {
@@ -4306,6 +4335,7 @@ const KO_SUBCOMMANDS = {
   "!knowledge": { 추가: "add", 삭제: "del", 목록: "list", 찾기: "find", 수정: "edit" },
   "!home": { 등록: "set", 설정: "set", 보기: "show", 삭제: "del", 해제: "del", 버스: "bus" },
   "!stops": { 등록: "add", 추가: "add", 설정: "add", 목록: "list", 보기: "list", 삭제: "del", 해제: "del" },
+  "!subway": { 등록: "add", 추가: "add", 설정: "add", 목록: "list", 보기: "list", 삭제: "del", 해제: "del" },
 };
 
 /** 한국어 느낌표 명령을 영어 명령으로 바꾼다. 해당 없으면 그대로 돌려준다. */
@@ -4401,6 +4431,15 @@ export function slashCommands({ totp = !!TOTP_SECRET, remote = REMOTE } = {}) {
         { type: OPT_SUB, name: "등록", description: "지정 정류장을 추가해요", options: [textOpt("정류소", "정류소 이름 (예: 동대구역)")] },
         { type: OPT_SUB, name: "목록", description: "지정 정류장 목록을 보여줘요" },
         { type: OPT_SUB, name: "삭제", description: "지정 정류장을 빼요", options: [{ type: OPT_INTEGER, name: "번호", description: "지정 정류장 목록의 번호", required: true, min_value: 1 }] },
+      ],
+    },
+    {
+      name: "지하철역",
+      description: "지정 지하철역을 등록하고 목록을 관리해요",
+      options: [
+        { type: OPT_SUB, name: "등록", description: "지정 지하철역을 추가해요", options: [textOpt("역", "역 이름 (예: 동대구역, 반월당)")] },
+        { type: OPT_SUB, name: "목록", description: "지정 지하철역 목록을 보여줘요" },
+        { type: OPT_SUB, name: "삭제", description: "지정 지하철역을 빼요", options: [{ type: OPT_INTEGER, name: "번호", description: "지정 지하철역 목록의 번호", required: true, min_value: 1 }] },
       ],
     },
     {
@@ -4524,6 +4563,11 @@ export function slashToText(name, opt, sub = null) {
       if (sub === "삭제") return `!stops del ${opt("번호")}`;
       return "!stops";
     }
+    case "지하철역": {
+      if (sub === "등록") return `!subway add ${String(opt("역") ?? "").trim()}`.trim();
+      if (sub === "삭제") return `!subway del ${opt("번호")}`;
+      return "!subway list";
+    }
     case "날씨": {
       const loc = String(opt("지역") ?? "").trim();
       return loc ? `!weather ${loc}` : "!weather";
@@ -4592,6 +4636,15 @@ const SUBWAY_HELP = [
   "`!지하철 동대구역` 역별 실시간 도착 예정",
   "`!지하철 동대구역 -> 반월당역` 출발→도착 경로와 실시간 도착",
   "`!지하철 2호선 서문시장`처럼 호선을 붙이면 역을 확실히 고를 수 있어요.",
+  "`!지하철 등록 역이름` 지정 지하철역 등록 (예: `!지하철 등록 동대구역`) · `!지하철 목록` · `!지하철 삭제 번호`",
+  "`/지하철역` 슬래시 명령도 돼요.",
+].join("\n");
+const SUBWAY_STOPS_HELP = [
+  "🚇 **지정 지하철역 등록** (대구광역시 BIS)",
+  "`!지하철 등록 역이름` 지정 지하철역 추가 (최대 5개, 예: `!지하철 등록 동대구역`, `!지하철 등록 반월당`)",
+  "`!지하철 목록` 지정 지하철역 보기",
+  "`!지하철 삭제 번호` 지정 지하철역 빼기",
+  "등록한 역은 자동 교통 카드와 `!교통`에 사용돼요 · `/지하철역` 슬래시 명령도 돼요.",
 ].join("\n");
 
 /** !도움말: 명령어 목록 카드. 켜 둔 기능에 따라 항목이 달라진다. */
@@ -4808,7 +4861,7 @@ export function settingsSummary() {
     `  자동 관리        자동 모더레이션 ${AUTOMOD ? `켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 차단 도메인 ${AUTOMOD_BLOCKED_DOMAINS.length}개 · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 금지어 ${AUTOMOD_WORD_STRIKES || "타임아웃 없음"}회/${AUTOMOD_WORD_WINDOW_MIN}분 · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)` : "끔"} · 환영 ${WELCOME_CHANNEL_ID ? "켬" : "끔"} · 자동 역할 ${AUTO_ROLE_IDS.size ? `${AUTO_ROLE_IDS.size}개` : "없음"}`,
     `  학습             금지어 +${learning.words.length} · 도메인 +${learning.domains.length} · 지식 ${learning.knowledge.length}개(공개 ${learning.knowledge.filter((k) => k.public).length}) · FAQ ${learning.faq.length} · 취향 ${learning.preferences.length} · 관심 주제 ${learning.topics.length} · 자동 웹 학습 ${AUTO_WEB_LEARN ? `켬(배경 ${BACKGROUND_WEB_LEARN_MIN ? `${BACKGROUND_WEB_LEARN_MIN}분마다` : "끔"})` : "끔"} · 지식 폴더 ${KNOWLEDGE_DIR}`,
     `  날씨             ${WEATHER_CHANNEL_ID ? `켬 (${WEATHER_LOCATION}, ${WEATHER_INTERVAL_HOURS}시간마다)` : "끔"}`,
-    `  교통             ${TRANSIT_CHANNEL_ID ? `켬 (정류소 ${designatedBusStops().length}개 · 역 ${TRANSIT_SUBWAY_STATIONS.length}개, ${TRANSIT_INTERVAL_HOURS}시간마다)` : "끔"}`,
+    `  교통             ${TRANSIT_CHANNEL_ID ? `켬 (정류소 ${designatedBusStops().length}개 · 역 ${designatedSubwayStations().length}개, ${TRANSIT_INTERVAL_HOURS}시간마다)` : "끔"}`,
     `  업데이트         ${UPDATE_CHANNEL_ID ? `켬 (${UPDATE_INTERVAL_HOURS}시간마다)` : "끔"}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
@@ -5357,12 +5410,13 @@ export async function handleMessage(msg) {
   // ── 지금 대구 실시간 교통 (설정한 정류소·역) ──
   if (text === "!transit" || text.startsWith("!transit ")) {
     const busStops = designatedBusStops();
-    if (!busStops.length && !TRANSIT_SUBWAY_STATIONS.length) {
-      return msg.reply("표시할 교통 정류소·역이 없어요. `!정류장 등록 정류소이름`으로 지정 정류장을 등록하거나 `.env`의 `TRANSIT_BUS_STOPS`·`TRANSIT_SUBWAY_STATIONS`를 지정해 주세요.");
+    const subwayStations = designatedSubwayStations();
+    if (!busStops.length && !subwayStations.length) {
+      return msg.reply("표시할 교통 정류소·역이 없어요. `!정류장 등록 정류소이름`·`!지하철 등록 역이름`으로 등록하거나 `.env`의 `TRANSIT_BUS_STOPS`·`TRANSIT_SUBWAY_STATIONS`를 지정해 주세요.");
     }
     const stop = typeof msg.typing === "function" ? msg.typing() : () => {};
     try {
-      const report = await fetchTransitReport({ busStops, subwayStations: TRANSIT_SUBWAY_STATIONS });
+      const report = await fetchTransitReport({ busStops, subwayStations });
       const total = report.busStops.length + report.subwayStations.length;
       const okCount = report.busStops.filter((s) => s.ok).length + report.subwayStations.filter((s) => s.ok).length;
       if (total > 0 && okCount === 0) throw new Error("모든 교통 정보 조회에 실패했습니다.");
@@ -5428,6 +5482,76 @@ export async function handleMessage(msg) {
   if (text === "!subway" || text.startsWith("!subway ")) {
     const arg = text.slice("!subway".length).trim();
     if (!arg) return msg.reply(SUBWAY_HELP);
+    const subMatch = /^(add|등록|추가|설정|list|목록|보기|del|delete|삭제|해제)(?:\s+([\s\S]*))?$/.exec(arg);
+    if (subMatch) {
+      const sub = subMatch[1];
+      const query = String(subMatch[2] ?? "").trim();
+      if (sub === "list" || sub === "목록" || sub === "보기") {
+        const list = designatedSubwayStations();
+        if (!list.length) return msg.reply("🚇 등록된 지정 지하철역이 없어요.\n`!지하철 등록 역이름`으로 등록해 주세요. 예: `!지하철 등록 동대구역`");
+        const lines = [
+          `🚇 **지정 지하철역 (${list.length}/5)**`,
+          ...list.map((s, i) => `${i + 1}. **${s.label}** (${s.lines ? `${s.lines} · ` : ""}ID ${s.ids.join("+")})`),
+          "등록: `!지하철 등록 역이름` · 삭제: `!지하철 삭제 번호`",
+        ];
+        return msg.reply(R(lines.join("\n")));
+      }
+      if (sub === "add" || sub === "등록" || sub === "추가" || sub === "설정") {
+        if (!query) return msg.reply("등록할 역 이름을 적어 주세요. 예: `!지하철 등록 동대구역`");
+        const resolved = resolveSubwayStation(query.slice(0, 60));
+        if (resolved.status === "none") {
+          return msg.reply(`🔎 '${query.slice(0, 60)}' 지하철역을 찾지 못했어요.\n역 이름을 확인해 다시 등록해 주세요. 예: \`!지하철 등록 동대구역\``);
+        }
+        if (resolved.status === "ambiguous") {
+          return msg.reply(`🚇 역이 여러 개예요: ${resolved.candidates.map((c) => c.label).join(" / ")}\n호선을 붙여 다시 등록해 주세요. 예: \`!지하철 등록 3호선 서문시장\``);
+        }
+        const entries = resolved.station.entries.slice().sort((a, b) => a.line - b.line);
+        const ids = entries.map((e) => e.id);
+        const linesText = entries.map((e) => `${e.line}호선`).join(" / ");
+        const key = ids.join("+");
+        const current = designatedSubwayStations();
+        if (current.some((s) => s.ids.join("+") === key || (s.label === resolved.station.name && s.ids.some((id) => ids.includes(id))))) {
+          return msg.reply(`🚇 이미 지정 지하철역에 등록되어 있어요: **${resolved.station.name}** (${linesText} · ID ${key})`);
+        }
+        if (current.length >= 5) return msg.reply("지정 지하철역은 최대 5개까지 등록할 수 있어요. `!지하철 삭제 번호`로 하나를 지운 뒤 다시 등록해 주세요.");
+        const before = snapshotSubwayState();
+        subwayState.stations = [...current, { label: resolved.station.name, ids, lines: linesText }];
+        subwayState.initialized = true;
+        subwayState.by = String(msg.authorId ?? "");
+        subwayState.at = new Date().toISOString();
+        if (!saveSubwayState()) {
+          restoreSubwayState(before);
+          return msg.reply("⚠️ 지정 지하철역을 저장하지 못했어요. 상태 폴더 권한과 디스크 공간을 확인하세요.");
+        }
+        log.info(`지정 지하철역 등록: user=${msg.authorId} station=${key}`);
+        const lines = [
+          `🚇 지정 지하철역에 등록했어요: **${resolved.station.name}** (${linesText} · ID ${key})`,
+          `현재 지정 지하철역: ${subwayState.stations.length}/5`,
+          "자동 교통 카드와 `!교통`에 바로 반영됩니다.",
+        ];
+        return msg.reply(R(lines.join("\n")));
+      }
+      if (sub === "del" || sub === "delete" || sub === "삭제" || sub === "해제") {
+        const current = designatedSubwayStations();
+        const idx = Number(query);
+        if (!Number.isInteger(idx) || idx < 1 || idx > current.length) {
+          return msg.reply(`지정 지하철역 번호를 확인해 주세요. (1~${current.length || 0}) 예: \`!지하철 삭제 1\``);
+        }
+        const before = snapshotSubwayState();
+        const [removed] = current.splice(idx - 1, 1);
+        subwayState.stations = current;
+        subwayState.initialized = true;
+        subwayState.by = String(msg.authorId ?? "");
+        subwayState.at = new Date().toISOString();
+        if (!saveSubwayState()) {
+          restoreSubwayState(before);
+          return msg.reply("⚠️ 지정 지하철역을 저장하지 못했어요. 상태 폴더 권한과 디스크 공간을 확인하세요.");
+        }
+        log.info(`지정 지하철역 삭제: user=${msg.authorId} station=${removed.ids.join("+")}`);
+        return msg.reply(`🗑️ 지정 지하철역에서 뺐어요: **${removed.label}** (남은 역 ${current.length}/5)`);
+      }
+      return msg.reply(SUBWAY_STOPS_HELP);
+    }
     const stop = typeof msg.typing === "function" ? msg.typing() : () => {};
     try {
       const trip = parseTripArgs(arg);
@@ -6065,7 +6189,8 @@ async function start() {
         transitSending = true;
         try {
           const busStops = designatedBusStops();
-          const report = await fetchTransitReport({ busStops, subwayStations: TRANSIT_SUBWAY_STATIONS });
+          const subwayStations = designatedSubwayStations();
+          const report = await fetchTransitReport({ busStops, subwayStations });
           const total = report.busStops.length + report.subwayStations.length;
           const okCount = report.busStops.filter((s) => s.ok).length + report.subwayStations.filter((s) => s.ok).length;
           if (total > 0 && okCount === 0) throw new Error("모든 교통 정보 조회에 실패했습니다.");
@@ -6089,7 +6214,7 @@ async function start() {
       };
       setTimeout(sendTransitUpdate, 4000).unref?.();
       setInterval(sendTransitUpdate, 60_000).unref?.();
-      log.info(`실시간 교통: 정류소 ${designatedBusStops().length}개 · 역 ${TRANSIT_SUBWAY_STATIONS.length}개 · ${TRANSIT_INTERVAL_HOURS}시간마다 자동 전송`);
+      log.info(`실시간 교통: 정류소 ${designatedBusStops().length}개 · 역 ${designatedSubwayStations().length}개 · ${TRANSIT_INTERVAL_HOURS}시간마다 자동 전송`);
     }
 
     // 봇 업데이트 내역: 1분마다 git 기록을 확인해 새 커밋이 생기면 바로, 아니면 UPDATE_INTERVAL_HOURS시간 구간마다 최근 내역을 보낸다.
