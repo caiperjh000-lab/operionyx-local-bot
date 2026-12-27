@@ -6,38 +6,23 @@
     "tools: { \"file\": 도구 파일, \"reason\": 이유 } — 고정 시험이 기대는 도구 파일(tools/check-fixtures.mjs의 WATCHED_TOOLS)이 달라졌을 때. 신고일 뿐 승인이 아니며, 바뀐 내용 전체는 독립 검토가 본다.",
     "실제로 달라지지 않은 항목이 남아 있으면 실패한다. 변경이 main에 합쳐진 뒤의 다음 변경에서는 지난 항목을 비운다."
   ],
-  "cases": [],
-  "lines": [
+  "cases": [
     {
-      "file": "test/crossplatform.test.js",
-      "line": "    for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(dir, f));",
-      "reason": "bot.js가 autonomy.js를 import하므로 시험용 봇 복사 목록에 autonomy.js를 추가"
+      "file": "test/fixtures/argv-golden.json",
+      "case": "글/보고 지침 3",
+      "reason": "작업 결과 보고 지침에 필수 보고 항목·검증 수준·A/B/C 마무리를 추가해 --append-system-prompt 지침 글이 바뀜"
     },
     {
-      "file": "test/discord-glue.test.js",
-      "line": "  for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
-      "reason": "bot.js가 autonomy.js를 import하므로 시험용 봇 복사 목록에 autonomy.js를 추가"
+      "file": "test/fixtures/argv-golden.json",
+      "case": "글/보고 지침 4",
+      "reason": "작업 결과 보고 지침에 필수 보고 항목·검증 수준·A/B/C 마무리를 추가해 --append-system-prompt 지침 글이 바뀜"
     },
     {
-      "file": "test/local-agent.test.js",
-      "line": "  const out = await executeWebTool(\"WebSearch\", { query: \"서울 날씨\", count: 2, recency: \"day\" }, { fetchImpl, now: fixedWebNow });",
-      "reason": "한국어 기본 검색에 네이버가 추가돼 기존 Bing 검색 시험은 searchProviders로 검색 엔진을 고정"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "    { fetchImpl: async () => webResponse(\"down\", { status: 503 }) },",
-      "reason": "한국어 기본 검색에 네이버가 추가돼 기존 모두 실패 오류 시험은 searchProviders로 검색 엔진을 고정"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) {",
-      "reason": "bot.js가 autonomy.js를 import하므로 시험용 봇 복사 목록에 autonomy.js를 추가"
-    },
-    {
-      "file": "test/startup.test.js",
-      "line": "for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
-      "reason": "bot.js가 autonomy.js를 import하므로 시험용 봇 복사 목록에 autonomy.js를 추가"
+      "file": "test/fixtures/argv-golden.json",
+      "case": "글/보고 지침 5",
+      "reason": "작업 결과 보고 지침에 필수 보고 항목·검증 수준·A/B/C 마무리를 추가해 --append-system-prompt 지침 글이 바뀜"
     }
   ],
+  "lines": [],
   "tools": []
 }

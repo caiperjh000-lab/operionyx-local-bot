@@ -864,6 +864,13 @@
         "test/naver-search.test.js › 웹 검색 기본 순서: 한국어는 네이버가 먼저고, 네이버가 막히면 Bing으로 넘어가며, 전 세계 검색은 Bing부터 쓴다",
         "test/naver-search.test.js › 국내 가격 질문 학습: 네이버 가격비교 요약은 페이지를 읽지 않고 저장하고, 국내 시세 결과가 관련성 검사를 통과한다"
       ]
+    },
+    {
+      "task": "report-guide",
+      "tests": [
+        "test/report-guide.test.js › 보고 지침: 작업 결과 보고에 필수 항목·검증 수준·A/B/C 마무리를 포함한다",
+        "test/report-guide.test.js › 보고 지침: 기존 존댓말·안전·단순 질문 원칙을 유지한다"
+      ]
     }
   ],
   "reasons": {

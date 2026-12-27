@@ -153,7 +153,7 @@ LOCAL_MEMORY_DIR=
 | 업데이트 | `UPDATE_CHANNEL_ID`, `UPDATE_INTERVAL_HOURS` | 봇 업데이트 내역(로컬 git 커밋) 카드를 보낼 디스코드 채널(비우면 자동 전송 끔), 정기 전송 간격(1~24시간, 기본 3). 새 커밋은 1분 안에 바로 알리고, 새 커밋이 없어도 정기 간격마다 최근 업데이트를 보여 주며, 이어서 커밋 설명·변경 통계·바뀐 파일을 담은 상세 카드를 보냄. 상태는 `STATE_DIR/updates.json` |
 | 권한 | `PERMISSION_MODE`, `ALLOWED_TOOLS`, `DENY_RULES`, `MINIMAL_TOOLS` | 오너가 쓸 수 있는 도구(파일·셸·`WebSearch`/`WebFetch`)와 금지 규칙 |
 | 실행 | `MODEL`, `MAX_TURNS`, `TIMEOUT_SEC`, `DAILY_RUN_LIMIT`, `CLAUDE_EXTRA_ARGS` | 모델, 한 번에 쓸 최대 턴 수, 시간 제한, 하루 실행 한도, 추가 실행 옵션 |
-| 알림 | `PROGRESS`, `PROGRESS_INTRO`, `PROGRESS_REPORT_SEC`, `REPORT_GUIDE`, `SHOW_USAGE` | 상태 메시지, 첫 마디, 작업 진행 상황 간격, 결과 보고 지침(안전 지침도 들어 있어 켜 두는 것을 권장), 사용량 표시 |
+| 알림 | `PROGRESS`, `PROGRESS_INTRO`, `PROGRESS_REPORT_SEC`, `REPORT_GUIDE`, `SHOW_USAGE` | 상태 메시지, 첫 마디, 작업 진행 상황 간격, 구조화된 결과 보고 지침(요약·변경·검증 수준·영향·보안·배포 상태·위험·중단·증거·다음 작업과 A/B/C, 안전 지침도 들어 있어 켜 두는 것을 권장), 사용량 표시 |
 | 역할 이름 | `PERSONAS`, `OWNER_NAME`, `REVIEWER_NAME`, `ARBITER_NAME`, `OWNER_AVATAR`, `REVIEWER_AVATAR`, `ARBITER_AVATAR` | 오너·리뷰어·중재자를 각자의 이름과 그림으로 표시 |
 | 채팅 승인 | `APPROVALS`, `APPROVAL_TIMEOUT_SEC` | 허용 목록에 없는 명령을 버튼으로 허용·거부 |
 | 다른 기기 | `REMOTE` | 등록한 기기에 ssh로 접속해 작업 (코드 잠금과 채팅 승인이 필요) |
