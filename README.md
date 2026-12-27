@@ -505,7 +505,7 @@ manage.bat backup
 
 - 기본 저장 위치는 봇 폴더의 `backups/`입니다(`BACKUP_DIR`로 바꿀 수 있고, `.gitignore`에 들어 있습니다). `--out <폴더|파일>`로 다른 곳에 저장할 수 있습니다.
 - `manage.bat backup list` / `./manage.sh backup list`로 목록을, `backup verify <파일>`로 매니페스트와 SHA-256 검사를 할 수 있습니다.
-- **자동 백업·보관 정책**: `BACKUP_INTERVAL_HOURS=24`(0=끔)이면 봇이 자동으로 백업하고, 기본적으로 최근 7개(`BACKUP_KEEP`)와 30일(`BACKUP_MAX_AGE_DAYS`)을 넘긴 백업을 정리합니다. 성공·실패는 로그와 `BACKUP_NOTIFY_CHANNEL_ID`(비우면 `UPDATE_CHANNEL_ID`) 채널로 알립니다. 수동 생성은 `--keep N`·`--max-age-days D`를 지원하고 `node tools/backup.mjs prune --keep N --max-age-days D [--dry-run]`으로 미리 보거나 정리할 수 있습니다.
+- **자동 백업·보관 정책**: `BACKUP_INTERVAL_HOURS=24`(0=끔)이면 봇이 자동으로 백업하고, 기본적으로 최근 7개(`BACKUP_KEEP`)와 30일(`BACKUP_MAX_AGE_DAYS`)을 넘긴 백업을 정리합니다. 자동 백업이 실행될 때마다 로그와 `BACKUP_NOTIFY_CHANNEL_ID` 채널로 **백업 데이터 보고 카드**(백업 파일명·생성 시각·크기·파일/폴더 수·포함 항목·암호화·건너뜀·보관 정리·자동 백업 간격, 실패 시 오류·최근 성공·재시도 안내)를 보냅니다. 운용 서버의 **`05 — UPDATES` → `💾・백업-보고`** 채널이 이 보고를 받습니다. 수동 생성은 `--keep N`·`--max-age-days D`를 지원하고 `node tools/backup.mjs prune --keep N --max-age-days D [--dry-run]`으로 미리 보거나 정리할 수 있습니다.
 - **암호화(선택)**: `BACKUP_PASSWORD`를 설정하거나 `create --encrypt`를 쓰면 AES-256-GCM(비밀번호는 scrypt로 키 유도)으로 암호화해 `.tar.gz.enc`로 저장합니다. `verify`·`restore`는 `BACKUP_PASSWORD`/`--password-env` 또는 터미널 입력으로 비밀번호를 받고, 틀리면 복원하지 않습니다. 비밀번호는 화면에 찍지 않습니다.
 - **제외 규칙·크기 제한**: 작업 폴더의 `.backupignore`(한 줄에 패턴 하나, `#` 주석, `!` 다시 포함, `*`·`**`·`?`, 끝 `/`는 폴더)로 파일·폴더를 뺄 수 있습니다. `node_modules`, `.discord-attachments`, `.git`, `.venv`, `__pycache__`, 심볼릭 링크는 기본 제외입니다. `BACKUP_MAX_FILE_MB=100`(0=제한 없음)을 넘는 파일은 건너뛰고 결과에 경고를 표시합니다.
 - 백업 파일에는 `.env`(디스코드 토큰·TOTP 비밀값)가 들어 있으므로 남에게 보내거나 공개 저장소에 올리지 마세요. POSIX 환경에서는 파일을 `600` 권한으로 만듭니다. `--no-env`를 붙이면 `.env`를 빼고 데이터만 백업합니다.
@@ -546,7 +546,7 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (633개: 통과 602, 건너뜀 31, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (636개: 통과 605, 건너뜀 31, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
@@ -558,6 +558,7 @@ node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재�
 - `test/report-guide.test.js`는 디스코드 봇 작업 결과 보고 지침(`REPORT_GUIDE_TEXT`)에 필수 10개 항목, 4단계 검증 수준, A/B/C 마무리, 실행하지 않은 테스트를 통과로 쓰지 않기, GitHub 반영과 실제 봇 적용 구분, 질문을 승인으로 해석하지 않기, 기존 존댓말·안전·단순 질문 원칙이 함께 들어가는지 확인하고, 참고 파일을 분석해 유사한 기능·코드·테스트를 개발하는 절차 지침도 확인합니다.
 - `test/report-structure.test.js`는 업데이트 상세가 커밋 메시지 본문의 작업 결과 보고 항목(10개 + A/B/C)을 구조화해 그대로 보여 주고 없는 항목은 `확인하지 못함`으로 채우는지, 학습 보고 요약 카드가 같은 보고 항목과 자율 학습 오늘 한도를 표시하며 카드 길이 제한 때문에 뒤쪽 항목이 잘리지 않는지 확인합니다.
 - `test/backup.test.js`는 백업 만들기·검사·복원(`learning.json`·`state/knowledge` 포함), `--force` 이전 파일 보관, 경로 이탈 거부, 자동 백업 실행기(주기·재시도·성공/실패 알림), 보관 정책(`--keep`·`--max-age-days`·`prune`), AES-256-GCM 암호화(잘못된 비밀번호 거부), `.backupignore`·파일 크기 제한, `manage.bat` 연결을 확인하고, `test/local-setup.test.js`는 `AGENT_BACKEND=local`일 때 설치 도우미가 Claude Code 설치·로그인을 건너뛰는지 확인합니다. Linux·macOS에서만 도는 시험은 Windows에서 건너뜁니다.
+- `test/backup-report.test.js`는 자동 백업 데이터 보고 카드가 성공 시 백업 파일명·생성 시각·크기·포함 항목·암호화·건너뜀·보관 정리를, 실패 시 오류·최근 성공·재시도 안내를 표시하며 전체 경로·비밀번호를 노출하지 않는지 확인합니다.
 - `test/review-upgrade.test.js`는 로컬 역할별 모델(`LOCAL_REVIEW_MODEL`·`LOCAL_ARBITER_MODEL`), 구조화 JSON 판정과 형식 오류 재요청, `review.json` 검토 이력·역할별 비용 기록을 가짜 로컬 모델 서버로 확인합니다.
 - `test/server-admin.test.js`는 서버 관리 명령(권한·사유·감사 로그·슬래시 변환), 게스트 기본 대화(도구 없음·대화 분리·소유자 명령 차단·하루 한도·공개 지식 범위), `IGNORED_CHANNEL_IDS` 무시 채널(소유자·게스트·멘션·스레드 모두 무응답·모델 미호출)을 가짜 길드와 가짜 로컬 모델 서버로 확인합니다.
 - `test/learning.test.js`는 학습 금지어·차단 도메인 후보/적용, FAQ·대화 취향, 지식 자료(노트·폴더 동기화·URL), BM25·한국어 변형·문자 n-gram·관련도 임계값·출처 다양성·FAQ 통합 검색, 피드백 점수와 번호 정정·FAQ 수정, 학습 보고 카드(새 지식·FAQ·활동·관심 주제), 복습 후보, 파인튜닝용 JSONL 내보내기와 비밀값 거부·가리기를 확인합니다.

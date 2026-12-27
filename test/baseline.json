@@ -885,6 +885,14 @@
       "tests": [
         "test/report-guide.test.js › 보고 지침: 참고 파일을 분석해 유사한 기능·코드·테스트를 개발하는 절차를 포함한다"
       ]
+    },
+    {
+      "task": "backup-report",
+      "tests": [
+        "test/backup-report.test.js › 백업 보고: 성공 시 백업 데이터·포함 항목·건너뜀·보관 정리를 카드로 보여 준다",
+        "test/backup-report.test.js › 백업 보고: 실패 시 오류·최근 성공·재시도 안내를 보여 준다",
+        "test/backup-report.test.js › 백업 크기 표기: B·KB·MB를 읽기 쉽게 바꾼다"
+      ]
     }
   ],
   "reasons": {

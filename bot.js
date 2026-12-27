@@ -82,6 +82,7 @@ import {
   TRANSIT_DEFAULT_INTERVAL_HOURS,
 } from "./transit.js";
 import { fetchUpdateDetails, fetchUpdateReport, updateBucketKey, updateCard, updateDetailCards, UPDATE_DEFAULT_INTERVAL_HOURS, UPDATE_SHOW_LIMIT } from "./updates.js";
+import { backupReport } from "./backup-report.js";
 import { conversationLearningQuery, handleAutonomyCommand, learnConversationGap, normalizeAutonomyState, runAutonomyCycle } from "./autonomy.js";
 import {
   addWebTopic, createAutoWebLearner, createBackgroundWebLearner, formatLearningActivity, formatWebLearnResult, formatWebTopics,
@@ -6437,14 +6438,15 @@ async function start() {
                   maxAgeDays: BACKUP_MAX_AGE_DAYS,
                   maxFileBytes: BACKUP_MAX_FILE_MB * 1024 * 1024,
                 }),
-              notify: async ({ ok, result, error }) => {
+              notify: async ({ ok, result, error, state }) => {
                 if (!BACKUP_NOTIFY_CHANNEL_ID) return;
                 const channel = await client.channels.fetch(BACKUP_NOTIFY_CHANNEL_ID).catch(() => null);
                 if (!channel || typeof channel.send !== "function") return;
-                const msg = ok
-                  ? `💾 자동 백업 완료: \`${path.basename(result.archive)}\` (${Math.max(1, Math.round(result.bytes / 1024))}KB${result.encrypted ? ", 암호화" : ""}${result.pruned?.removed?.length ? `, 정리 ${result.pruned.removed.length}개` : ""})`
-                  : `⚠️ 자동 백업 실패: ${error || "알 수 없는 오류"}`;
-                await sendOut((payload) => channel.send(payload), msg, { embed: false });
+                const card = backupReport({
+                  ok, result, error, state: state || backupState,
+                  intervalHours: BACKUP_INTERVAL_HOURS, keep: BACKUP_KEEP, maxAgeDays: BACKUP_MAX_AGE_DAYS, now: new Date(),
+                });
+                await sendOut((payload) => channel.send(payload), card, { embed: canEmbed(channel) });
               },
               log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
               state: backupState,
