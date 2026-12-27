@@ -38,8 +38,11 @@ Object.assign(process.env, {
   COMPACT_AFTER_RUNS: "0",
   COMPACT_AFTER_TOKENS: "0",
   ALLOWED_TOOLS: "Read,Edit,Write,Glob,Grep",
+  AGENT_BACKEND: "claude", // .env의 local 백엔드가 테스트에 새면 가짜 Claude 대신 실제 모델 서버로 간다 → 시험은 Claude 경로만 본다
+  GUEST_CHAT: "false", // .env의 GUEST_CHAT=on은 local 백엔드와만 쓸 수 있어 시작 검증에 걸린다 → 시험은 꺼 둔다 (CI 기본값과 같게)
+  LOCAL_MEMORY_DIR: mem, // .env의 LOCAL_MEMORY_DIR(예: G:\ai\memory)이 새면 진짜 기억 폴더를 읽거나 지운다 → 시험 폴더만 쓴다
 });
-delete process.env.TOTP_SECRET;
+process.env.TOTP_SECRET = ""; // .env의 TOTP_SECRET이 테스트에 안 새게 빈 값으로 (delete는 loadEnvFile이 .env 값 가져와 잠김)
 delete process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
 const bot = await import("../bot.js");
 
@@ -295,6 +298,70 @@ test("기억 명령: 봇 자신의 토큰은 모양과 상관없이 기억에 �
   await ask("!기억", { cid: "own" });
   assert.match(await ask(`!기억 수정 1 토큰은 ${process.env.DISCORD_BOT_TOKEN}`, { cid: "own" }), /저장하지 않았어요/);
   assert.equal(read("MEMORY.md"), "- 회의는 화요일\n");
+});
+
+test("기억 요청: '기억해줘: X'는 모델을 거치지 않고 봇이 바로 저장한다", async () => {
+  setNotes({});
+  const out = await ask("기억해줘: 보고서는 결론부터 써줘");
+  assert.match(out, /🧠 기억했어요[\s\S]*보고서는 결론부터 써줘/);
+  assert.ok(!fs.existsSync(callsFile), "모델을 부르지 않는다");
+  const files = fs.readdirSync(mem).filter((f) => f.endsWith(".md") && f !== "MEMORY.md");
+  assert.equal(files.length, 1);
+  assert.match(read(files[0]), /^---\nname: mem-/);
+  assert.match(read(files[0]), /\n---\n\n보고서는 결론부터 써줘\n$/);
+  assert.match(read("MEMORY.md"), /- \[[^\]]+\]\(mem-[^)]+\.md\) — 보고서는 결론부터 써줘\n/);
+  // !기억 목록에 나오고 지울 수 있다 (만든 상태를 깔끔히 정리한다)
+  assert.match(await ask("!기억", { cid: "cap" }), /보고서는 결론부터 써줘/);
+  assert.match(await ask("!기억 삭제 1", { cid: "cap" }), /지웠어요/);
+  assert.equal(fs.readdirSync(mem).filter((f) => f.endsWith(".md") && f !== "MEMORY.md").length, 0);
+});
+
+test("기억 요청: 여러 표현 — '앞으로 계속 기억해줘', 'remember', '기억해 줘'", async () => {
+  setNotes({});
+  assert.match(await ask("앞으로 계속 기억해줘: 파일 이름은 영어로"), /기억했어요/);
+  assert.match(await ask("remember: 답은 미터법으로"), /기억했어요/);
+  assert.match(await ask("기억해 줘: 커밋 메시지는 한글로"), /기억했어요/);
+  const files = fs.readdirSync(mem).filter((f) => f.endsWith(".md") && f !== "MEMORY.md");
+  assert.equal(files.length, 3);
+  const list = await ask("!기억", { cid: "cap2" });
+  assert.match(list, /파일 이름은 영어로[\s\S]*미터법[\s\S]*한글로/);
+});
+
+test("기억 요청: 비밀값처럼 보이는 내용은 저장하지 않는다", async () => {
+  setNotes({});
+  const key = "ghp_" + "a1B2".repeat(9);
+  const out = await ask(`기억해줘: 깃허브 토큰은 ${key}`);
+  assert.match(out, /비밀값[\s\S]*저장하지 않았어요/);
+  assert.ok(!out.includes(key));
+  assert.equal(fs.readdirSync(mem).filter((f) => f.endsWith(".md") && f !== "MEMORY.md").length, 0);
+});
+
+test("기억 요청: 같은 기억은 두 번 저장하지 않는다", async () => {
+  setNotes({});
+  await ask("기억해줘: 회의는 화요일 오후 3시");
+  const again = await ask("기억해줘: 회의는 화요일 오후 3시");
+  assert.match(again, /이미 기억하고 있는 내용이에요/);
+  assert.equal(fs.readdirSync(mem).filter((f) => f.endsWith(".md") && f !== "MEMORY.md").length, 1);
+});
+
+test("기억 요청: 일하는 중에는 저장하지 않고 끝난 뒤에 보내라고 한다", async () => {
+  setNotes({});
+  await ask("!기억", { cid: "cap-busy" });
+  const work = ask("일해줘", { steps: [{ ...say("끝"), wait: true }], cid: "cap-worker" });
+  while (!fs.existsSync(callsFile)) await new Promise((r) => setTimeout(r, 20));
+  const posts = [];
+  await bot.handleMessage({ text: "기억해줘: 간결하게", channelId: "cap-busy", authorId: "1", attachments: [], reply: async (t) => posts.push(String(t)), send: async () => {}, typing: () => () => {} });
+  fs.writeFileSync(goFile, "");
+  await work;
+  assert.match(posts.join(), /다시 보내 주세요/);
+  assert.equal(fs.readdirSync(mem).filter((f) => f.endsWith(".md") && f !== "MEMORY.md").length, 0);
+});
+
+test("기억 요청: 저장한 뒤에는 다음 답변에서 🧠 알림을 반복하지 않는다", async () => {
+  setNotes({});
+  await ask("안녕", { steps: [say("네")] }); // 지금 상태를 알게 한다 (비어 있음)
+  await ask("기억해줘: 보고는 짧게");
+  assert.doesNotMatch(await ask("고마워", { steps: [say("네")] }), /🧠/);
 });
 
 test("기억 알림: 검토를 붙인 작업을 도중에 멈추면, 바뀐 기억이 있다는 것을 다음 답변에서 알리되 내용은 적지 않는다", { skip }, async () => {
