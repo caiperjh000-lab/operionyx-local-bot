@@ -9,20 +9,40 @@
   "cases": [
     {
       "file": "test/fixtures/argv-golden.json",
+      "case": "명령어/슬래시 명령 목록",
+      "reason": "!모델 슬래시 명령 추가 — 지금 쓰는 모델과 모델 서버가 실제로 올린 모델을 보여 주는 명령 (기억 캡처 커밋 da4dc2c)"
+    },
+    {
+      "file": "test/fixtures/argv-golden.json",
+      "case": "명령어/슬래시 명령 목록 (코드 잠금 · 다른 기기 켬)",
+      "reason": "같은 설정 조합에서도 !모델 슬래시 명령이 명령 목록에 추가됨 (da4dc2c)"
+    },
+    {
+      "file": "test/fixtures/argv-golden.json",
       "case": "글/보고 지침 3",
-      "reason": "호칭 지침 강화: 답변·보고·질문·안내를 시작할 때 항상 '주인님' 호칭을 넣고 짧은 답변에서도 빠뜨리지 말라는 문장을 REPORT_GUIDE_TEXT에 추가"
+      "reason": "보고 지침의 기억 문단에 '기억해줘: …'로 직접 부탁한 기억은 봇이 그 자리에서 저장한다는 지침 줄 추가 (기억 캡처, da4dc2c)"
     },
     {
       "file": "test/fixtures/argv-golden.json",
       "case": "글/보고 지침 4",
-      "reason": "호칭 지침 강화: 답변·보고·질문·안내를 시작할 때 항상 '주인님' 호칭을 넣고 짧은 답변에서도 빠뜨리지 말라는 문장을 REPORT_GUIDE_TEXT에 추가"
+      "reason": "보고 지침의 기억 문단에 '기억해줘: …'로 직접 부탁한 기억은 봇이 그 자리에서 저장한다는 지침 줄 추가 (기억 캡처, da4dc2c)"
     },
     {
       "file": "test/fixtures/argv-golden.json",
       "case": "글/보고 지침 5",
-      "reason": "호칭 지침 강화: 답변·보고·질문·안내를 시작할 때 항상 '주인님' 호칭을 넣고 짧은 답변에서도 빠뜨리지 말라는 문장을 REPORT_GUIDE_TEXT에 추가"
+      "reason": "보고 지침의 기억 문단에 '기억해줘: …'로 직접 부탁한 기억은 봇이 그 자리에서 저장한다는 지침 줄 추가 (기억 캡처, da4dc2c)"
+    },
+    {
+      "file": "test/fixtures/behavior-golden.json",
+      "case": "화면/!도움말",
+      "reason": "도움말 카드의 확인 문단에 !모델 줄 추가 (da4dc2c)"
     }
   ],
   "lines": [],
-  "tools": []
+  "tools": [
+    {
+      "file": "tools/argv-case.mjs",
+      "reason": "withRoot의 config 폴더 빈 .env 쓰기를 제거 — ENV_FILE(CONFIG_DIR/.env)이 항상 존재하게 되어 !보안 카드의 .env 줄이 운영체제마다 다른 '있음' 분기로 들어가 '화면/!보안' 경우의 단일 기준이 깨졌음. withRoot 맨 위 가드(봇 폴더에 .env가 있으면 돌리지 않음)가 자식 프로세스의 사용자 실제 .env 물림을 이미 막으므로 이 쓰기는 불필요했음"
+    }
+  ]
 }
