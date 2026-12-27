@@ -440,7 +440,7 @@ test("manage.bat backup → backup list → restore가 실제로 동작한다 (�
   try {
     fs.mkdirSync(path.join(bot, "scripts"), { recursive: true });
     fs.mkdirSync(path.join(bot, "tools"), { recursive: true });
-    for (const f of ["manage.bat", "stop-windows-bot.bat", "version.js", "scripts/windows-bot.ps1", "tools/backup.mjs", "tools/backup-core.mjs", "tools/backup-env.mjs", "tools/backup-tar.mjs"]) {
+    for (const f of ["manage.bat", "stop-windows-bot.bat", "version.js", "scripts/windows-bot.ps1", "tools/backup.mjs", "tools/backup-core.mjs", "tools/backup-env.mjs", "tools/backup-tar.mjs", "tools/backup-remote.mjs"]) {
       fs.copyFileSync(path.join(repo, f), path.join(bot, f));
     }
     fs.mkdirSync(path.join(bot, "node_modules", "discord.js"), { recursive: true });

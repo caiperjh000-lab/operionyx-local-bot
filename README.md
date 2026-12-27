@@ -479,8 +479,9 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 
 디스코드 계정이 곧 내 PC에서 일을 시키는 열쇠가 됩니다.
 
-- **인증 앱 코드 잠금(`TOTP_SECRET`)을 켜세요.** 디스코드 계정이 도용돼도 휴대폰의 인증 앱 없이는 잠긴 봇을 쓸 수 없습니다.
-- **봇 토큰과 `.env`를 누구에게도 보여주지 마세요.** 새어 나갔다면 개발자 포털에서 바로 **Reset Token**을 누르세요.
+- **인증 앱 코드 잠금(`TOTP_SECRET`)을 켜세요.** 디스코드 계정이 도용돼도 휴대폰의 인증 앱 없이는 잠긴 봇을 쓸 수 없습니다. 쓴 코드 재사용 방지와 실패·잠금 기록은 `lock.json`에 남아 봇을 다시 켜도 이어집니다.
+- **봇 토큰과 `.env`를 누구에게도 보여주지 마세요.** 새어 나갔다면 개발자 포털에서 바로 **Reset Token**을 누르세요. `BACKUP_PASSWORD`·S3 자격 증명도 `.env`에만 두며 답변·로그·하위 프로세스 환경으로 넘기지 않습니다.
+- **감사 로그 무결성**: `audit.log`는 HMAC-SHA256 체인으로 봉인되고 봇을 켤 때마다 검증됩니다. 봇 밖에서 줄이 바뀌면 `!보안`에 경고가 표시됩니다 (`docs/security.md`).
 - **허용 사용자(`ALLOWED_USER_IDS`)는 본인 한 명만** 두고, 그 디스코드 계정에 2단계 인증을 켜세요.
 - **게스트 대화(`GUEST_CHAT`)는 도구 없는 대화만 엽니다.** 그래도 로컬 모델 시간을 쓰므로 `GUEST_DAILY_LIMIT`과 `GUEST_CHANNEL_IDS`로 범위를 좁히세요. 게스트가 보낸 이미지 첨부는 처리하지 않습니다.
 - **서버 관리 명령은 소유자 전용이며 디스코드 권한을 다시 확인합니다.** 멤버 대상은 멘션/ID로 지정하고, 타임아웃·킥·밴은 사유가 필수이며 `audit.log`에 기록됩니다. 봇 역할은 관리할 역할보다 위에 두세요.
@@ -491,7 +492,7 @@ temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 
 ## 백업과 복원 (Linux로 옮기기)
 
-설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`weather.json`·`transit.json`·`home.json`·`stops.json`·`subway.json`·`updates.json`·`review.json`·`learning-report.json`·`audit.log`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요). 봇이 켜져 있으면 **자동 백업**이 기본 24시간마다 실행되고, 선택적으로 AES-256-GCM 암호화와 작업 폴더 제외 규칙·파일 크기 제한을 쓸 수 있습니다.
+설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`weather.json`·`transit.json`·`home.json`·`stops.json`·`subway.json`·`autonomy.json`·`backup.json`·`updates.json`·`review.json`·`learning-report.json`·`audit.log`·`audit.key`·`audit-integrity.json`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요). 봇이 켜져 있으면 **자동 백업**이 기본 24시간마다 실행되고, AES-256-GCM 암호화(선택)·SHA-256 무결성 체크섬·동시 실행 잠금·보관 개수/기간/전체 용량 정리·S3 호환 원격 백업(선택)·작업 폴더 제외 규칙·파일 크기 제한을 지원합니다.
 
 ### 백업 만들기
 
@@ -504,11 +505,12 @@ manage.bat backup
 ```
 
 - 기본 저장 위치는 봇 폴더의 `backups/`입니다(`BACKUP_DIR`로 바꿀 수 있고, `.gitignore`에 들어 있습니다). `--out <폴더|파일>`로 다른 곳에 저장할 수 있습니다.
-- `manage.bat backup list` / `./manage.sh backup list`로 목록을, `backup verify <파일>`로 매니페스트와 SHA-256 검사를 할 수 있습니다.
-- **자동 백업·보관 정책**: `BACKUP_INTERVAL_HOURS=24`(0=끔)이면 봇이 자동으로 백업하고, 기본적으로 최근 7개(`BACKUP_KEEP`)와 30일(`BACKUP_MAX_AGE_DAYS`)을 넘긴 백업을 정리합니다. 자동 백업이 실행될 때마다 로그와 `BACKUP_NOTIFY_CHANNEL_ID` 채널로 **백업 데이터 보고 카드**(백업 파일명·생성 시각·크기·파일/폴더 수·포함 항목·암호화·건너뜀·보관 정리·자동 백업 간격, 실패 시 오류·최근 성공·재시도 안내)를 보냅니다. 운용 서버의 **`05 — UPDATES` → `💾・백업-보고`** 채널이 이 보고를 받습니다. 수동 생성은 `--keep N`·`--max-age-days D`를 지원하고 `node tools/backup.mjs prune --keep N --max-age-days D [--dry-run]`으로 미리 보거나 정리할 수 있습니다.
-- **암호화(선택)**: `BACKUP_PASSWORD`를 설정하거나 `create --encrypt`를 쓰면 AES-256-GCM(비밀번호는 scrypt로 키 유도)으로 암호화해 `.tar.gz.enc`로 저장합니다. `verify`·`restore`는 `BACKUP_PASSWORD`/`--password-env` 또는 터미널 입력으로 비밀번호를 받고, 틀리면 복원하지 않습니다. 비밀번호는 화면에 찍지 않습니다.
+- `manage.bat backup list` / `./manage.sh backup list`로 목록을, `backup verify <파일>`로 매니페스트와 파일별 SHA-256, 곁의 체크섬 파일(`<파일>.sha256`)의 전체 백업 SHA-256을 검사할 수 있습니다. `restore`도 체크섬이 다르면 아무것도 쓰지 않고 거부합니다.
+- **자동 백업·보관 정책**: `BACKUP_INTERVAL_HOURS=24`(0=끔)이면 봇이 자동으로 백업하고, 기본적으로 최근 7개(`BACKUP_KEEP`)·30일(`BACKUP_MAX_AGE_DAYS`)·전체 용량(`BACKUP_MAX_TOTAL_MB`, 기본 제한 없음)을 넘긴 백업을 오래된 것부터 정리합니다. 전체 용량 제한이 가장 최근 백업보다 작아도 가장 최근 백업은 남깁니다. 자동 백업이 실행될 때마다 로그와 `BACKUP_NOTIFY_CHANNEL_ID` 채널로 **백업 데이터 보고 카드**(백업 파일명·생성 시각·크기·SHA-256·무결성·파일/폴더 수·포함 항목·암호화·건너뜀·보관 정리·보관 기준·오프사이트 결과·자동 백업 간격, 실패 시 오류·최근 성공·재시도 안내)를 보냅니다. 운용 서버의 **`05 — UPDATES` → `💾・백업-보고`** 채널이 이 보고를 받습니다. 수동 생성은 `--keep N`·`--max-age-days D`·`--max-total-mb MB`·`--no-remote`를 지원하고 `node tools/backup.mjs prune --keep N --max-age-days D --max-total-mb MB [--dry-run]`으로 미리 보거나 정리할 수 있습니다. 같은 백업 폴더의 동시 실행은 `.operionyx-backup.lock`으로 막고, 6시간이 지난 잠금은 회수합니다.
+- **암호화(선택, 원격 백업에는 기본 필수)**: `BACKUP_PASSWORD`를 설정하거나 `create --encrypt`를 쓰면 AES-256-GCM(비밀번호는 scrypt로 키 유도)으로 암호화해 `.tar.gz.enc`로 저장합니다. `verify`·`restore`는 `BACKUP_PASSWORD`/`--password-env` 또는 터미널 입력으로 비밀번호를 받고, 틀리면 복원하지 않습니다. 비밀번호는 화면에 찍지 않습니다.
+- **S3 호환 원격 백업(선택)**: `.env`의 `BACKUP_S3_BUCKET`·`BACKUP_S3_ENDPOINT`·`BACKUP_S3_REGION`·`BACKUP_S3_PREFIX`·`BACKUP_S3_ACCESS_KEY`·`BACKUP_S3_SECRET_KEY`를 설정하면 AWS S3·MinIO·Cloudflare R2 같은 저장소에 AWS Signature Version 4 서명 PUT으로 백업을 올립니다. `https://` 주소만 허용(로컬 시험 주소만 `http://`)하고 **암호화된 `.enc` 백업만** 올리며(`BACKUP_S3_ALLOW_UNENCRYPTED=true`로만 예외), 실패는 지수 백오프로 다시 시도하고 결과를 상태·보고 카드에 남깁니다. 자격 증명은 화면·로그·하위 프로세스 환경에 넣지 않습니다. `--no-remote`로 수동 생성의 업로드를 끌 수 있습니다. 자세한 설정은 [설정 안내](docs/settings.md)와 [권한과 보안](docs/security.md#백업과-복원)에 있습니다.
 - **제외 규칙·크기 제한**: 작업 폴더의 `.backupignore`(한 줄에 패턴 하나, `#` 주석, `!` 다시 포함, `*`·`**`·`?`, 끝 `/`는 폴더)로 파일·폴더를 뺄 수 있습니다. `node_modules`, `.discord-attachments`, `.git`, `.venv`, `__pycache__`, 심볼릭 링크는 기본 제외입니다. `BACKUP_MAX_FILE_MB=100`(0=제한 없음)을 넘는 파일은 건너뛰고 결과에 경고를 표시합니다.
-- 백업 파일에는 `.env`(디스코드 토큰·TOTP 비밀값)가 들어 있으므로 남에게 보내거나 공개 저장소에 올리지 마세요. POSIX 환경에서는 파일을 `600` 권한으로 만듭니다. `--no-env`를 붙이면 `.env`를 빼고 데이터만 백업합니다.
+- 백업 파일에는 `.env`(디스코드 토큰·TOTP 비밀값·백업 자격 증명)와 `audit.key`가 들어 있으므로 남에게 보내거나 공개 저장소에 올리지 마세요. POSIX 환경에서는 백업 파일과 체크섬 파일을 `600` 권한으로 만듭니다. `--no-env`를 붙이면 `.env`를 빼고 데이터만 백업합니다.
 
 ### Linux에서 다시 실행하기
 
@@ -546,7 +548,7 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (636개: 통과 605, 건너뜀 31, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (649개: 통과 618, 건너뜀 31, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
@@ -558,6 +560,8 @@ node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재�
 - `test/report-guide.test.js`는 디스코드 봇 작업 결과 보고 지침(`REPORT_GUIDE_TEXT`)에 필수 10개 항목, 4단계 검증 수준, A/B/C 마무리, 실행하지 않은 테스트를 통과로 쓰지 않기, GitHub 반영과 실제 봇 적용 구분, 질문을 승인으로 해석하지 않기, 기존 존댓말·안전·단순 질문 원칙이 함께 들어가는지 확인하고, 참고 파일을 분석해 유사한 기능·코드·테스트를 개발하는 절차 지침도 확인합니다.
 - `test/report-structure.test.js`는 업데이트 상세가 커밋 메시지 본문의 작업 결과 보고 항목(10개 + A/B/C)을 구조화해 그대로 보여 주고 없는 항목은 `확인하지 못함`으로 채우는지, 학습 보고 요약 카드가 같은 보고 항목과 자율 학습 오늘 한도를 표시하며 카드 길이 제한 때문에 뒤쪽 항목이 잘리지 않는지 확인합니다.
 - `test/backup.test.js`는 백업 만들기·검사·복원(`learning.json`·`state/knowledge` 포함), `--force` 이전 파일 보관, 경로 이탈 거부, 자동 백업 실행기(주기·재시도·성공/실패 알림), 보관 정책(`--keep`·`--max-age-days`·`prune`), AES-256-GCM 암호화(잘못된 비밀번호 거부), `.backupignore`·파일 크기 제한, `manage.bat` 연결을 확인하고, `test/local-setup.test.js`는 `AGENT_BACKEND=local`일 때 설치 도우미가 Claude Code 설치·로그인을 건너뛰는지 확인합니다. Linux·macOS에서만 도는 시험은 Windows에서 건너뜁니다.
+- `test/backup-server.test.js`는 서버급 백업 시험 7개로, SHA-256 곁파일 생성·변조 거부(검사·복원 모두), 동시 실행 잠금과 오래된 잠금 회수, 전체 용량 보관 정책(가장 최근 백업 보존·곁파일 동시 삭제), S3 호환 설정·SigV4 서명·암호화 강제·재시도·비밀값 비노출, 로컬 HTTP 대역을 쓴 CLI 원격 업로드, 자동 백업 상태·보고 카드의 SHA-256·용량 기준·오프사이트 결과를 확인합니다.
+- `test/security-server.test.js`는 서버급 보안 시험 6개로, TOTP 재사용·실패·잠금 상태의 재시작 영속화(`lock.json`), 감사 로그 HMAC-SHA256 체인(변조·삭제·추가·열쇠 불일치 탐지), 봇의 `audit.key`·`audit-integrity.json` 생성과 변조 감지, 베어러·Stripe·백업 자격 증명 가리기와 `childEnv` 차단, `!보안`의 백업 암호화·원격 백업·감사 무결성 표시를 확인합니다.
 - `test/backup-report.test.js`는 자동 백업 데이터 보고 카드가 성공 시 백업 파일명·생성 시각·크기·포함 항목·암호화·건너뜀·보관 정리를, 실패 시 오류·최근 성공·재시도 안내를 표시하며 전체 경로·비밀번호를 노출하지 않는지 확인합니다.
 - `test/review-upgrade.test.js`는 로컬 역할별 모델(`LOCAL_REVIEW_MODEL`·`LOCAL_ARBITER_MODEL`), 구조화 JSON 판정과 형식 오류 재요청, `review.json` 검토 이력·역할별 비용 기록을 가짜 로컬 모델 서버로 확인합니다.
 - `test/server-admin.test.js`는 서버 관리 명령(권한·사유·감사 로그·슬래시 변환), 게스트 기본 대화(도구 없음·대화 분리·소유자 명령 차단·하루 한도·공개 지식 범위), `IGNORED_CHANNEL_IDS` 무시 채널(소유자·게스트·멘션·스레드 모두 무응답·모델 미호출)을 가짜 길드와 가짜 로컬 모델 서버로 확인합니다.

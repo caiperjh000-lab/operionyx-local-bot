@@ -893,6 +893,24 @@
         "test/backup-report.test.js › 백업 보고: 실패 시 오류·최근 성공·재시도 안내를 보여 준다",
         "test/backup-report.test.js › 백업 크기 표기: B·KB·MB를 읽기 쉽게 바꾼다"
       ]
+    },
+    {
+      "task": "server-grade",
+      "tests": [
+        "test/backup-server.test.js › 서버급 백업: SHA-256 곁파일을 만들고 원본이 바뀌면 검사·복원을 거부한다",
+        "test/backup-server.test.js › 서버급 백업: 같은 백업 폴더에서 동시에 실행하지 않도록 잠그고 오래된 잠금은 회수한다",
+        "test/backup-server.test.js › 서버급 백업: 전체 용량 제한은 가장 최근 백업을 남기고 오래된 것부터 정리한다 (곁파일도 함께)",
+        "test/backup-server.test.js › 서버급 백업: S3 호환 설정·SigV4 서명·암호화 강제·재시도와 비밀값 비노출",
+        "test/backup-server.test.js › 서버급 백업: CLI가 S3 호환 저장소에 암호화 백업을 올리고 결과를 비밀값 없이 보고한다",
+        "test/backup-server.test.js › 서버급 백업: 자동 백업 상태와 보고 카드에 SHA-256·용량 기준·오프사이트 결과를 남긴다",
+        "test/backup-server.test.js › 서버급 백업: verify/restore 함수도 곁파일 체크섬을 확인한다",
+        "test/security-server.test.js › 서버급 보안: TOTP 재사용 방지와 실패·잠금 상태가 재시작(새 인스턴스)에도 이어진다",
+        "test/security-server.test.js › 서버급 보안: 봇의 인증 상태가 lock.json에 저장되고 예약 일시정지 상태와 함께 보존된다",
+        "test/security-server.test.js › 서버급 보안: 감사 로그 HMAC-SHA256 체인이 줄 변조·삭제·추가·열쇠 불일치를 잡아낸다",
+        "test/security-server.test.js › 서버급 보안: 새 비밀값 모양(베어러·Stripe)을 가리고 백업 자격 증명을 하위 프로세스에 넘기지 않는다",
+        "test/security-server.test.js › 서버급 보안: !보안 카드가 백업 암호화·원격 백업·감사 로그 무결성을 보여주고 비밀값은 찍지 않는다",
+        "test/security-server.test.js › 서버급 보안: 봇 밖에서 audit.log를 바꾸면 다음 시작에서 변조 의심으로 표시하고 봉인을 갱신한다"
+      ]
     }
   ],
   "reasons": {

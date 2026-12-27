@@ -6,27 +6,28 @@
     "tools: { \"file\": 도구 파일, \"reason\": 이유 } — 고정 시험이 기대는 도구 파일(tools/check-fixtures.mjs의 WATCHED_TOOLS)이 달라졌을 때. 신고일 뿐 승인이 아니며, 바뀐 내용 전체는 독립 검토가 본다.",
     "실제로 달라지지 않은 항목이 남아 있으면 실패한다. 변경이 main에 합쳐진 뒤의 다음 변경에서는 지난 항목을 비운다."
   ],
-  "cases": [],
+  "cases": [
+    {
+      "file": "test/fixtures/behavior-golden.json",
+      "case": "화면/!보안",
+      "reason": "서버급 보안: !보안 카드에 백업 암호화·원격 백업(S3)·감사 로그 HMAC 무결성 점검 줄 추가"
+    },
+    {
+      "file": "test/fixtures/behavior-golden.json",
+      "case": "화면/!보안 (.env 있음 · 윈도우)",
+      "reason": "서버급 보안: !보안 카드에 백업 암호화·원격 백업(S3)·감사 로그 HMAC 무결성 점검 줄 추가"
+    },
+    {
+      "file": "test/fixtures/behavior-golden.json",
+      "case": "화면/!보안 (.env 있음 · 리눅스·macOS)",
+      "reason": "서버급 보안: !보안 카드에 백업 암호화·원격 백업(S3)·감사 로그 HMAC 무결성 점검 줄 추가"
+    }
+  ],
   "lines": [
     {
-      "file": "test/crossplatform.test.js",
-      "line": "    for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(dir, f));",
-      "reason": "bot.js가 backup-report.js를 import하므로 시험용 봇 복사 목록에 backup-report.js를 추가"
-    },
-    {
-      "file": "test/discord-glue.test.js",
-      "line": "  for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
-      "reason": "bot.js가 backup-report.js를 import하므로 시험용 봇 복사 목록에 backup-report.js를 추가"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) {",
-      "reason": "bot.js가 backup-report.js를 import하므로 시험용 봇 복사 목록에 backup-report.js를 추가"
-    },
-    {
-      "file": "test/startup.test.js",
-      "line": "for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
-      "reason": "bot.js가 backup-report.js를 import하므로 시험용 봇 복사 목록에 backup-report.js를 추가"
+      "file": "test/backup.test.js",
+      "line": "    for (const f of [\"manage.bat\", \"stop-windows-bot.bat\", \"version.js\", \"scripts/windows-bot.ps1\", \"tools/backup.mjs\", \"tools/backup-core.mjs\", \"tools/backup-env.mjs\", \"tools/backup-tar.mjs\"]) {",
+      "reason": "서버급 백업: S3 원격 업로드 도구 tools/backup-remote.mjs가 관리 스크립트와 함께 배포되는지 시험 목록에 추가"
     }
   ],
   "tools": []

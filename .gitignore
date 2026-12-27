@@ -10,6 +10,8 @@ schedules.json
 hosts.json
 lock.json
 audit.log.1
+audit.key
+audit-integrity.json
 usage.json
 audit.log
 learning.json

@@ -94,16 +94,66 @@ export function otpauthUri(secretB32, account = "claude-discord-bot", issuer = "
  * - 연속으로 틀리면 잠시 시도를 막음(무작위 대입 방지).
  */
 export class UnlockGate {
-  constructor({ secret, unlockMs = 4 * 3600_000, maxFails = 5, lockoutMs = 15 * 60_000, maxLockoutMs = 24 * 3600_000, now = () => Date.now() }) {
+  constructor({
+    secret,
+    unlockMs = 4 * 3600_000,
+    maxFails = 5,
+    lockoutMs = 15 * 60_000,
+    maxLockoutMs = 24 * 3600_000,
+    now = () => Date.now(),
+    state = null,
+    onChange = null,
+  }) {
     this.secret = secret;
     this.unlockMs = unlockMs;
     this.maxFails = maxFails;
     this.lockoutMs = lockoutMs;
     this.maxLockoutMs = maxLockoutMs;
     this.now = now;
-    this.until = new Map(); // userId → 풀린 상태가 끝나는 시각
+    this.onChange = typeof onChange === "function" ? onChange : null;
+    this.until = new Map(); // userId → 풀린 상태가 끝나는 시각 (재시작하면 다시 잠김)
     this.fails = new Map(); // userId → { n, blockedUntil, strikes }
     this.usedCounter = -1; // 마지막으로 쓴 코드의 시간 칸 (모든 사용자 공통)
+    this.importState(state);
+  }
+
+  /** 재시작해도 이어 가야 하는 인증 상태(재사용 방지 카운터·실패/잠금 기록)만 꺼낸다. 풀린 세션은 저장하지 않는다. */
+  exportState() {
+    const fails = [];
+    for (const [userId, f] of this.fails) {
+      fails.push([
+        String(userId),
+        {
+          n: Math.max(0, Math.floor(Number(f.n) || 0)),
+          blockedUntil: Math.max(0, Math.floor(Number(f.blockedUntil) || 0)),
+          strikes: Math.max(0, Math.floor(Number(f.strikes) || 0)),
+        },
+      ]);
+    }
+    return { version: 1, usedCounter: this.usedCounter, fails };
+  }
+
+  /** 저장해 둔 인증 상태를 읽는다. 모양이 틀린 값은 무시한다 (깨진 상태 파일로 잠기지 않게). */
+  importState(state) {
+    if (!state || typeof state !== "object" || Array.isArray(state)) return;
+    const used = Number(state.usedCounter);
+    if (Number.isInteger(used) && used >= -1) this.usedCounter = used;
+    if (!Array.isArray(state.fails)) return;
+    for (const entry of state.fails.slice(0, 100)) {
+      if (!Array.isArray(entry) || entry.length < 2) continue;
+      const userId = typeof entry[0] === "string" ? entry[0].slice(0, 100) : "";
+      const f = entry[1];
+      if (!userId || !f || typeof f !== "object") continue;
+      this.fails.set(userId, {
+        n: Math.max(0, Math.floor(Number(f.n) || 0)),
+        blockedUntil: Math.max(0, Math.floor(Number(f.blockedUntil) || 0)),
+        strikes: Math.max(0, Math.floor(Number(f.strikes) || 0)),
+      });
+    }
+  }
+
+  changed() {
+    if (this.onChange) this.onChange();
   }
 
   get enabled() {
@@ -146,10 +196,12 @@ export class UnlockGate {
         f.n = 0;
       }
       this.fails.set(userId, f);
+      this.changed();
       return { ok: false, reason: counter < 0 ? "invalid" : "reused" };
     }
     this.usedCounter = counter;
     this.fails.delete(userId);
+    this.changed();
     return { ok: true };
   }
 
@@ -172,8 +224,47 @@ const SECRET_PATTERNS = [
   ["Google 키", /\bAIza[\w-]{35}\b/g],
   ["Slack 토큰", /\bxox[abprs]-[A-Za-z\d-]{10,}/g],
   ["텔레그램 봇 토큰", /\b\d{8,10}:AA[\w-]{33}\b/g],
+  ["베어러 토큰", /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}/gi],
+  ["Stripe 키", /\b(?:sk|rk)_(?:live|test)_[A-Za-z\d]{16,}\b/g],
+  ["Stripe 웹훅", /\bwhsec_[A-Za-z\d]{24,}\b/g],
   ["개인 키", /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g],
 ];
+
+// ── 감사 로그 무결성 (HMAC-SHA256 체인) ───────────────
+// audit.log는 한 줄마다 앞 줄의 체인 값과 함께 HMAC으로 이어서, 중간 줄을 고치거나 지우면 체인이 끊어진다.
+// 열쇠(audit.key)는 STATE_DIR에만 두며 샌드박스가 STATE_DIR 읽기를 막으므로 에이전트가 위조하기 어렵다.
+export const AUDIT_CHAIN_GENESIS = "0".repeat(64);
+
+export function auditLinesOf(text) {
+  const raw = String(text ?? "").split("\n");
+  if (raw.length && raw[raw.length - 1] === "") raw.pop();
+  return raw.map((line) => line.replace(/\r$/, ""));
+}
+
+export function auditChainStep(prev, line, key) {
+  return createHmac("sha256", key).update(`${prev}\n${line}`).digest("hex");
+}
+
+export function auditChainOf(lines, key, { start = AUDIT_CHAIN_GENESIS } = {}) {
+  let head = String(start);
+  let count = 0;
+  for (const line of lines) {
+    head = auditChainStep(head, line, key);
+    count += 1;
+  }
+  return { head, count };
+}
+
+export function verifyAuditSeal(lines, key, seal) {
+  const actual = auditChainOf(lines, key);
+  const sealed = Boolean(seal) && typeof seal === "object" && Number.isInteger(Number(seal.count)) && typeof seal.head === "string";
+  return {
+    ok: sealed && Number(seal.count) === actual.count && seal.head === actual.head,
+    sealed,
+    head: actual.head,
+    count: actual.count,
+  };
+}
 
 /** 글에서 비밀값을 [가림: 종류]로 바꾼다. 문자열이 아니면 그대로 돌려준다. */
 export function redactSecrets(text) {
@@ -335,7 +426,7 @@ export function countAlerts(lines, sinceMs) {
 
 // ── 하위 프로세스에 넘기는 환경변수 ──────────────────
 // 봇의 비밀값. 봇이 실행하는 어떤 프로그램(Claude Code, git, ssh 등)에도 넘기지 않는다.
-const SECRET_ENV = ["DISCORD_BOT_TOKEN", "TOTP_SECRET"];
+const SECRET_ENV = ["DISCORD_BOT_TOKEN", "TOTP_SECRET", "BACKUP_PASSWORD", "BACKUP_S3_ACCESS_KEY", "BACKUP_S3_SECRET_KEY"];
 // 있으면 구독 대신 API로 과금되므로 Claude Code에는 넘기지 않는다.
 const API_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 

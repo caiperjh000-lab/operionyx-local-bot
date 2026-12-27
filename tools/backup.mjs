@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // OPERIONYX 백업 도구: 만들기·검사·복원·목록. Windows·Linux·macOS 공용, Node.js 내장 기능만 쓴다.
 //
-//   node tools/backup.mjs create [--out <폴더|파일>] [--force]
+//   node tools/backup.mjs create [--out <폴더|파일>] [--force] [--encrypt]
+//                                [--keep N] [--max-age-days D] [--max-total-mb MB] [--no-remote]
 //                                [--no-env] [--no-state] [--no-memory] [--no-workspace] [--json]
 //   node tools/backup.mjs verify <백업.tar.gz> [--json]
 //   node tools/backup.mjs restore <백업.tar.gz> [--force] [--working-dir <경로>] [--memory-dir <경로>]
@@ -18,6 +19,8 @@ import {
   createBackup, verifyBackup, restoreBackup, listBackups, pruneBackups, isEncryptedBackup, BackupError, defaultBotDir,
   DEFAULT_BACKUP_KEEP, DEFAULT_BACKUP_MAX_AGE_DAYS,
 } from "./backup-core.mjs";
+import { parseEnvText } from "./backup-env.mjs";
+import { resolveRemoteConfig, uploadBackupToS3 } from "./backup-remote.mjs";
 
 class CliError extends Error {}
 
@@ -33,12 +36,13 @@ const BOOL_OPTS = new Set([
   "--start",
   "--encrypt",
   "--dry-run",
+  "--no-remote",
   "--help",
   "-h",
 ]);
 const VALUE_OPTS = new Set([
   "--out", "--bot-dir", "--working-dir", "--memory-dir", "--state-dir", "--keep", "--max-age-days",
-  "--password-env", "--ignore-file", "--max-file-mb",
+  "--password-env", "--ignore-file", "--max-file-mb", "--max-total-mb",
 ]);
 
 const USAGE = `쓰는 법: node tools/backup.mjs <명령> [옵션]
@@ -54,8 +58,10 @@ const USAGE = `쓰는 법: node tools/backup.mjs <명령> [옵션]
     --password-env <이름> 비밀번호를 읽을 환경 변수 이름 (기본 BACKUP_PASSWORD)
     --keep <N>            최근 N개만 보관 (0 = 개수 제한 없음, 기본 ${DEFAULT_BACKUP_KEEP})
     --max-age-days <D>    D일이 지난 백업 삭제 (0 = 기간 제한 없음, 기본 ${DEFAULT_BACKUP_MAX_AGE_DAYS})
+    --max-total-mb <MB>   전체 백업 용량 제한 (0 = 제한 없음, 오래된 것부터 정리)
     --ignore-file <파일>  작업 폴더 무시 규칙 파일 (기본 작업 폴더의 .backupignore)
     --max-file-mb <MB>    이 크기를 넘는 파일은 건너뜀 (0 = 제한 없음, 기본 100)
+    --no-remote           .env에 S3 원격 백업이 설정돼 있어도 올리지 않음
 
   verify <백업>           매니페스트와 파일 해시가 맞는지 검사
   restore <백업>          백업에서 복원 (봇 코드는 건드리지 않음)
@@ -72,6 +78,7 @@ const USAGE = `쓰는 법: node tools/backup.mjs <명령> [옵션]
   prune                   보관 정책으로 오래된 백업 정리
     --keep <N>            최근 N개만 보관 (0 = 개수 제한 없음)
     --max-age-days <D>    D일이 지난 백업 삭제 (0 = 기간 제한 없음)
+    --max-total-mb <MB>   전체 백업 용량 제한 (0 = 제한 없음)
     --dry-run             삭제하지 않고 결과만 보여줌
 
   list                    백업 폴더의 백업 파일 목록
@@ -194,7 +201,13 @@ function printCreate(r) {
   console.log(`  크기: ${formatBytes(r.bytes)} (내용 ${r.files}개 파일, ${r.dirs}개 폴더, ${formatBytes(r.contentBytes)})`);
   console.log(`  포함: ${includeText(r.includes)}`);
   console.log(`  암호화: ${r.encrypted ? "AES-256-GCM (복원·검사에 비밀번호 필요)" : "안 함"}`);
+  if (r.sha256) console.log(`  SHA-256: ${r.sha256}`);
+  if (r.checksumFile) console.log(`  체크섬 파일: ${path.basename(r.checksumFile)}`);
   console.log(`  만든 시각: ${r.createdAt}`);
+  if (r.remote) {
+    if (r.remote.ok === false) console.log(`  ⚠ 원격(S3) 업로드 실패: ${r.remote.error || "알 수 없는 오류"}`);
+    else console.log(`  원격(S3): 완료 (${r.remote.location || `${r.remote.bucket}/${r.remote.key}`})`);
+  }
   const sk = r.skipped || {};
   if (sk.symlinks || sk.special || sk.skippedDirs || sk.ignored || sk.oversize) {
     console.log(
@@ -214,6 +227,8 @@ function printVerify(r) {
   console.log(`  포함: ${includeText(r.includes)}`);
   console.log(`  암호화: ${r.encrypted ? "AES-256-GCM" : "안 함"}`);
   console.log(`  내용: ${r.files}개 파일, ${r.dirs}개 폴더, ${formatBytes(r.contentBytes)}`);
+  if (r.archiveSha256) console.log(`  SHA-256: ${r.archiveSha256}`);
+  if (r.checksumVerified !== undefined) console.log(`  체크섬 파일: ${r.checksumVerified ? "확인됨" : "없음"}`);
 }
 
 function printRestore(r) {
@@ -223,6 +238,7 @@ function printRestore(r) {
   console.log(`  작업 폴더: ${r.target.workingDir}`);
   console.log(`  기억 폴더: ${r.target.memoryDir}`);
   console.log(`  상태 폴더: ${r.target.stateDir}`);
+  if (r.checksumVerified) console.log(`  체크섬 파일: 확인됨 (SHA-256 ${r.archiveSha256})`);
   console.log(`  복원: ${r.files}개 파일, ${r.dirs}개 폴더 (${formatBytes(r.contentBytes)})`);
   if (r.envWritten) {
     const keys = r.envUpdatedKeys && r.envUpdatedKeys.length ? ` (바뀐 키: ${r.envUpdatedKeys.join(", ")})` : "";
@@ -329,7 +345,26 @@ async function main() {
     const keep = opts.keep !== undefined ? intOpt("--keep", opts.keep) : DEFAULT_BACKUP_KEEP;
     const maxAgeDays = opts.maxAgeDays !== undefined ? intOpt("--max-age-days", opts.maxAgeDays) : DEFAULT_BACKUP_MAX_AGE_DAYS;
     const maxFileMB = intOpt("--max-file-mb", opts.maxFileMb);
+    const maxTotalMB = intOpt("--max-total-mb", opts.maxTotalMb);
     const password = opts.encrypt ? await resolvePassword(opts, { required: true, confirm: true, prompt: "새 백업 비밀번호: " }) : "";
+    // 원격 설정이 잘못됐으면 백업을 만들기 전에 멈춘다 (설정 오류 안에 .env 내용을 찍지 않는다)
+    let config = null;
+    if (!opts.noRemote) {
+      const envPath = path.join(botDir, ".env");
+      if (fs.existsSync(envPath)) {
+        let env;
+        try {
+          env = parseEnvText(fs.readFileSync(envPath, "utf8"));
+        } catch {
+          throw new CliError(".env 형식이 올바르지 않습니다 (내용은 표시하지 않습니다).");
+        }
+        try {
+          config = resolveRemoteConfig(env);
+        } catch (e) {
+          throw new CliError(`원격 백업 설정 오류: ${e.message}`);
+        }
+      }
+    }
     const r = await createBackup({
       botDir,
       out: opts.out,
@@ -341,12 +376,20 @@ async function main() {
       password,
       keep,
       maxAgeDays,
+      maxTotalBytes: maxTotalMB === undefined ? undefined : maxTotalMB * 1024 * 1024,
       ignoreFile: opts.ignoreFile,
       maxFileBytes: maxFileMB === undefined ? undefined : maxFileMB * 1024 * 1024,
     });
+    if (config) {
+      try {
+        r.remote = await uploadBackupToS3(r.archive, config, { sha256: r.sha256 });
+      } catch (e) {
+        r.remote = { ok: false, provider: "s3", error: String(e?.message || e).slice(0, 200) };
+      }
+    }
     if (opts.json) console.log(JSON.stringify(r, null, 2));
     else printCreate(r);
-    return 0;
+    return r.remote && r.remote.ok === false ? 1 : 0;
   }
 
   if (command === "verify") {
@@ -389,7 +432,8 @@ async function main() {
     want(0);
     const keep = opts.keep !== undefined ? intOpt("--keep", opts.keep) : 0;
     const maxAgeDays = opts.maxAgeDays !== undefined ? intOpt("--max-age-days", opts.maxAgeDays) : 0;
-    const r = await pruneBackups({ botDir, keep, maxAgeDays, dryRun: !!opts.dryRun });
+    const maxTotalMB = intOpt("--max-total-mb", opts.maxTotalMb);
+    const r = await pruneBackups({ botDir, keep, maxAgeDays, maxTotalBytes: maxTotalMB === undefined ? 0 : maxTotalMB * 1024 * 1024, dryRun: !!opts.dryRun });
     if (opts.json) console.log(JSON.stringify(r, null, 2));
     else printPrune(r);
     return 0;

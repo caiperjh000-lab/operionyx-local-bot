@@ -36,7 +36,7 @@ const SKIP_LABELS = [
   ["special", "특수 파일"],
   ["skippedDirs", "건너뛴 폴더"],
 ];
-const PRUNE_REASON_LABELS = { keep: "보관 개수 초과", age: "보관 기간 초과" };
+const PRUNE_REASON_LABELS = { keep: "보관 개수 초과", age: "보관 기간 초과", size: "전체 용량 초과" };
 
 function skippedText(skipped) {
   if (!skipped || typeof skipped !== "object") return "확인하지 못함";
@@ -68,7 +68,7 @@ function prunedText(pruned) {
 }
 
 /** 자동 백업 성공·실패 보고 카드. result/state는 backup-core가 넘겨주는 실제 값만 사용한다. */
-export function backupReport({ ok = false, result = null, error = "", state = null, intervalHours = 24, keep = 0, maxAgeDays = 0, now = new Date() } = {}) {
+export function backupReport({ ok = false, result = null, error = "", state = null, intervalHours = 24, keep = 0, maxAgeDays = 0, maxTotalBytes = 0, now = new Date() } = {}) {
   const at = now instanceof Date ? now : new Date(now ?? Date.now());
   const st = state && typeof state === "object" ? state : {};
   if (!ok) {
@@ -79,9 +79,10 @@ export function backupReport({ ok = false, result = null, error = "", state = nu
       },
     ];
     if (st.lastAt) {
+      const remoteLine = st.lastRemoteOk === false && st.lastRemoteError ? `\n원격 오류: ${cleanText(st.lastRemoteError, 180)}` : "";
       fields.push({
         name: "🕘 최근 성공",
-        value: `최근 성공: ${kstText(st.lastAt)} KST\n파일: ${cleanText(st.lastArchive || "(기록 없음)", 100)}\n크기: ${st.lastBytes !== undefined ? formatBackupBytes(st.lastBytes) : "확인하지 못함"}`,
+        value: `최근 성공: ${kstText(st.lastAt)} KST\n파일: ${cleanText(st.lastArchive || "(기록 없음)", 100)}\n크기: ${st.lastBytes !== undefined ? formatBackupBytes(st.lastBytes) : "확인하지 못함"}${remoteLine}`,
       });
     } else {
       fields.push({ name: "🕘 최근 성공", value: "최근 성공 기록 없음" });
@@ -105,12 +106,25 @@ export function backupReport({ ok = false, result = null, error = "", state = nu
   const createdAt = r.createdAt ? kstText(r.createdAt) : kstText(at);
   const keepN = Math.max(0, Math.floor(Number(keep) || 0));
   const ageN = Math.max(0, Math.floor(Number(maxAgeDays) || 0));
-  const policy = keepN || ageN ? `보관 기준: 최근 ${keepN}개 · ${ageN}일` : "보관 기준: 제한 없음";
+  const capN = Math.max(0, Math.floor(Number(maxTotalBytes) || 0));
+  const quota = capN ? ` · 전체 최대 ${formatBackupBytes(capN)}` : "";
+  const policy = keepN || ageN || capN ? `보관 기준: 최근 ${keepN}개 · ${ageN}일${quota}` : "보관 기준: 제한 없음";
   const interval = Math.max(0, Math.floor(Number(intervalHours) || 0));
+  const remote = r.remote && typeof r.remote === "object" ? r.remote : null;
+  const remoteText = remote
+    ? remote.ok === false
+      ? `오프사이트: 실패 — ${cleanText(remote.error || "원격 업로드 실패", 180)}`
+      : `오프사이트: 완료 (${cleanText(`${remote.bucket || ""}/${remote.key || ""}`, 140)})`
+    : st.lastRemoteOk === false && st.lastRemoteError
+      ? `오프사이트: 최근 실패 — ${cleanText(st.lastRemoteError, 180)}`
+      : st.lastRemote
+        ? `오프사이트: 최근 성공 (${cleanText(st.lastRemote, 140)})`
+        : "오프사이트: 설정 안 함";
+  const shaLine = r.sha256 ? `\nSHA-256: ${cleanText(r.sha256, 64)}` : "";
   const fields = [
     {
       name: "📦 최종 결과 요약",
-      value: `상태: 완료\n파일: ${archiveName}\n생성: ${createdAt} KST\n크기: ${formatBackupBytes(r.bytes)}${r.contentBytes !== undefined ? ` (원본 데이터 ${formatBackupBytes(r.contentBytes)})` : ""}`,
+      value: `상태: 완료\n파일: ${archiveName}\n생성: ${createdAt} KST\n크기: ${formatBackupBytes(r.bytes)}${r.contentBytes !== undefined ? ` (원본 데이터 ${formatBackupBytes(r.contentBytes)})` : ""}${shaLine}\n무결성: 생성 직후 검사 통과`,
     },
     {
       name: "🗂️ 백업 데이터",
@@ -129,7 +143,8 @@ export function backupReport({ ok = false, result = null, error = "", state = nu
       value:
         `자동 백업: ${interval > 0 ? `${interval}시간마다` : "예약 꺼짐"}\n` +
         `상태 파일: backup.json\n` +
-        `최근 성공: ${st.lastAt ? `${kstText(st.lastAt)} KST` : `${createdAt} KST`}`,
+        `최근 성공: ${st.lastAt ? `${kstText(st.lastAt)} KST` : `${createdAt} KST`}\n` +
+        remoteText,
     },
   ];
   return new Card({

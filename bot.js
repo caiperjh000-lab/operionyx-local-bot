@@ -49,7 +49,7 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -58,6 +58,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   isInside, UnlockGate, base32Decode, childEnv, countAlerts, forbiddenExtraArgs, gitLineEndingConfig, gitSafety, isLooseFile, redactSecrets, sandboxSettings,
   tightenFiles, unsafeGitConfig, workingDirProblems,
+  AUDIT_CHAIN_GENESIS, auditChainOf, auditChainStep, auditLinesOf,
 } from "./security.js";
 import {
   STATUS_COMMAND, checkSsh, hostNameProblem, mentionsRemote, parseTarget, remoteGuide, remoteRisks, selfInfo, summarizeStatus,
@@ -514,7 +515,8 @@ const ALLOW_RISKY_WORKING_DIR = bool("ALLOW_RISKY_WORKING_DIR", false);
 const REMOTE = bool("REMOTE", false);
 const REMOTE_MAX_HOSTS = 20;
 
-export const unlockGate = new UnlockGate({ secret: TOTP_SECRET, unlockMs: UNLOCK_HOURS * 3600_000 });
+// lock.json을 읽은 뒤(아래)에서 만든다. 재사용 방지 카운터·실패 기록을 파일에 남겨 재시작해도 이어진다.
+export let unlockGate;
 // 봇 자신의 토큰과 TOTP 비밀값은 모양과 상관없이 그대로 찾아 가린다
 const OWN_SECRETS = [TOKEN, TOTP_SECRET].filter((v) => v && v.length >= 12);
 const redactText = (t) => {
@@ -576,6 +578,19 @@ const BACKUP_KEEP = int("BACKUP_KEEP", 7, { min: 0, max: 100 });
 const BACKUP_MAX_AGE_DAYS = int("BACKUP_MAX_AGE_DAYS", 30, { min: 0, max: 3650 });
 const BACKUP_MAX_FILE_MB = int("BACKUP_MAX_FILE_MB", 100, { min: 0, max: 10240 });
 const BACKUP_PASSWORD = str("BACKUP_PASSWORD");
+const BACKUP_MAX_TOTAL_MB = int("BACKUP_MAX_TOTAL_MB", 0, { min: 0, max: 1000000 });
+const BACKUP_S3_ENDPOINT = str("BACKUP_S3_ENDPOINT");
+const BACKUP_S3_REGION = str("BACKUP_S3_REGION") || "us-east-1";
+const BACKUP_S3_BUCKET = str("BACKUP_S3_BUCKET");
+const BACKUP_S3_PREFIX = str("BACKUP_S3_PREFIX") || "operionyx/";
+const BACKUP_S3_ACCESS_KEY = str("BACKUP_S3_ACCESS_KEY");
+const BACKUP_S3_SECRET_KEY = str("BACKUP_S3_SECRET_KEY");
+const BACKUP_S3_PATH_STYLE = str("BACKUP_S3_PATH_STYLE"); // 비우면 AWS는 가상 호스트, 그 밖은 경로 스타일
+const BACKUP_S3_ALLOW_UNENCRYPTED = bool("BACKUP_S3_ALLOW_UNENCRYPTED", false);
+// 백업 자격 증명도 봇 토큰처럼 출력·하위 프로세스 환경에서 가린다.
+for (const secret of [BACKUP_PASSWORD, BACKUP_S3_ACCESS_KEY, BACKUP_S3_SECRET_KEY]) {
+  if (secret && secret.length >= 8 && !OWN_SECRETS.includes(secret)) OWN_SECRETS.push(secret);
+}
 const BACKUP_NOTIFY_CHANNEL_ID = str("BACKUP_NOTIFY_CHANNEL_ID") || UPDATE_CHANNEL_ID;
 const BACKUP_FILE = path.join(STATE_DIR, "backup.json");
 
@@ -780,7 +795,7 @@ const ENV_FILE = path.join(CONFIG_DIR, ".env");
 {
   const fixed = tightenFiles([
     ENV_FILE,
-    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "stops.json", "subway.json", "autonomy.json", "updates.json", "review.json", "audit.log", "audit.log.1"].map((f) => path.join(STATE_DIR, f)),
+    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "stops.json", "subway.json", "autonomy.json", "backup.json", "updates.json", "review.json", "learning-report.json", "audit.log", "audit.log.1", "audit.key", "audit-integrity.json"].map((f) => path.join(STATE_DIR, f)),
   ]);
   if (fixed.length) {
     console.warn(`[보안] 다른 사용자가 읽을 수 있던 파일의 권한을 '나만 읽기'로 좁혔습니다: ${fixed.map((f) => path.basename(f)).join(", ")}`);
@@ -802,15 +817,21 @@ function writeLog(level, msg) {
   try {
     // 로그가 끝없이 커져 디스크를 채우지 않게, 5MB를 넘으면 이전 것을 audit.log.1로 넘긴다 (하나만 보관)
     logBytes += Buffer.byteLength(line) + 1;
+    let rotated = false;
     if (logBytes > LOG_MAX_BYTES) {
       try {
-        fs.renameSync(LOG_FILE, `${LOG_FILE}.1`);
+        if (fs.existsSync(LOG_FILE)) {
+          fs.renameSync(LOG_FILE, `${LOG_FILE}.1`);
+          rotated = true;
+        }
       } catch {
         /* 넘기지 못하면 그냥 이어서 쓴다 */
       }
       logBytes = Buffer.byteLength(line) + 1;
     }
+    if (rotated) rotateAuditChain();
     fs.appendFileSync(LOG_FILE, line + "\n", { encoding: "utf8", mode: 0o600 });
+    extendAuditChain(line);
   } catch {
     /* 로그 기록 실패는 무시 */
   }
@@ -820,6 +841,102 @@ const log = {
   warn: (m) => writeLog("WARNING", m),
   error: (m, e) => writeLog("ERROR", e ? `${m}\n${e.stack || e}` : m),
 };
+
+// ── 감사 로그 무결성 (HMAC-SHA256 체인) ────────────────
+// audit.log의 모든 줄을 앞 줄 체인 값과 함께 HMAC으로 이어, 봇 밖에서 줄을 고치거나 지우면 봉인이 어긋난다.
+// 열쇠(audit.key)는 STATE_DIR에만 두고(600), 봉인 상태(audit-integrity.json)와 함께 백업한다.
+const AUDIT_KEY_FILE = path.join(STATE_DIR, "audit.key");
+const AUDIT_SEAL_FILE = path.join(STATE_DIR, "audit-integrity.json");
+let auditChainReady = false;
+let auditKey = "";
+let auditHead = AUDIT_CHAIN_GENESIS;
+let auditCount = 0;
+let auditRotated = null;
+let auditTampered = false;
+let auditTamperedAt = "";
+
+function loadOrCreateAuditKey() {
+  try {
+    const raw = fs.readFileSync(AUDIT_KEY_FILE, "utf8").trim().toLowerCase();
+    if (/^[0-9a-f]{64}$/.test(raw)) return raw;
+  } catch {
+    /* 처음이거나 읽지 못함 */
+  }
+  const key = randomBytes(32).toString("hex");
+  try {
+    fs.writeFileSync(AUDIT_KEY_FILE, `${key}\n`, { encoding: "utf8", mode: 0o600 });
+    if (process.platform !== "win32") fs.chmodSync(AUDIT_KEY_FILE, 0o600);
+  } catch {
+    /* 열쇠를 저장하지 못해도 이번 실행 동안은 체인을 계산한다 */
+  }
+  return key;
+}
+
+function readAuditText(file) {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function saveAuditSeal() {
+  if (!auditChainReady) return;
+  try {
+    saveJson(AUDIT_SEAL_FILE, {
+      version: 1,
+      active: { file: "audit.log", count: auditCount, head: auditHead },
+      rotated: auditRotated,
+      tamperedAt: auditTamperedAt,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch {
+    /* 봉인 저장 실패는 로그 기록을 막지 않는다 */
+  }
+}
+
+{
+  auditKey = loadOrCreateAuditKey();
+  let seal = null;
+  try {
+    const parsed = JSON.parse(readAuditText(AUDIT_SEAL_FILE) || "null");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) seal = parsed;
+  } catch {
+    /* 봉인이 없거나 깨짐: 지금 로그로 새로 봉인한다 */
+  }
+  const activeText = readAuditText(LOG_FILE);
+  const active = auditChainOf(activeText === null ? [] : auditLinesOf(activeText), auditKey);
+  const rotatedText = readAuditText(`${LOG_FILE}.1`);
+  const rotated = rotatedText === null ? null : auditChainOf(auditLinesOf(rotatedText), auditKey);
+  const broken = [];
+  if (seal) {
+    if (seal.active && (Number(seal.active.count) !== active.count || seal.active.head !== active.head)) broken.push("audit.log");
+    if (seal.rotated && (!rotated || Number(seal.rotated.count) !== rotated.count || seal.rotated.head !== rotated.head)) broken.push("audit.log.1");
+  }
+  auditHead = active.head;
+  auditCount = active.count;
+  auditRotated = rotated && rotated.count > 0 ? { count: rotated.count, head: rotated.head } : null;
+  auditTampered = broken.length > 0 || Boolean(seal?.tamperedAt);
+  auditTamperedAt = broken.length > 0 ? new Date().toISOString() : String(seal?.tamperedAt || "");
+  auditChainReady = true;
+  saveAuditSeal();
+  if (broken.length > 0) console.error(`[보안] 감사 로그 무결성 경고: ${broken.join(", ")}의 체인이 저장된 봉인과 다릅니다. 봇 밖에서 바뀌었을 수 있습니다.`);
+}
+
+function extendAuditChain(line) {
+  if (!auditChainReady) return;
+  auditHead = auditChainStep(auditHead, line, auditKey);
+  auditCount += 1;
+  saveAuditSeal();
+}
+
+function rotateAuditChain() {
+  if (!auditChainReady) return;
+  if (auditCount > 0) auditRotated = { count: auditCount, head: auditHead };
+  auditHead = AUDIT_CHAIN_GENESIS;
+  auditCount = 0;
+  saveAuditSeal();
+}
 
 // ── 상태 저장 ─────────────────────────────────────────
 /**
@@ -1160,12 +1277,30 @@ export const schedules = loadJson(SCHEDULES_FILE, []);
 // (봇을 켰을 때 잠겨 있는 것은 평소 상태이므로 예약 작업은 돈다. '직접 잠갔을 때'만 멈춘다.)
 const LOCK_FILE = path.join(STATE_DIR, "lock.json");
 // 파일이 깨져 알 수 없으면 멈춘 것으로 본다 (잠근 줄 아는데 예약이 도는 것보다 낫다).
-let schedulesPaused = loadJson(LOCK_FILE, {}, { schedules_paused: true })?.schedules_paused === true;
+let lockFileData = loadJson(LOCK_FILE, {}, { schedules_paused: true });
+let schedulesPaused = lockFileData?.schedules_paused === true;
 export const areSchedulesPaused = () => schedulesPaused;
+// 인증 앱 코드 잠금: 재사용 방지 카운터와 실패·잠금 기록을 lock.json에 남겨 재시작해도 이어진다.
+// (한 번 풀린 상태는 메모리에만 두어 재시작하면 항상 잠긴 채로 시작한다.)
+unlockGate = new UnlockGate({
+  secret: TOTP_SECRET,
+  unlockMs: UNLOCK_HOURS * 3600_000,
+  state: lockFileData?.auth,
+  onChange: () => writeLockFile({}),
+});
+function writeLockFile(extra) {
+  const next = { ...(lockFileData && typeof lockFileData === "object" ? lockFileData : {}), ...extra, auth: unlockGate.exportState() };
+  lockFileData = next;
+  try {
+    saveJson(LOCK_FILE, next);
+  } catch (e) {
+    log.warn(`인증 상태를 저장하지 못했어요: ${e?.message || e}`);
+  }
+}
 function setSchedulesPaused(v, by = "") {
   if (schedulesPaused === v) return;
   schedulesPaused = v;
-  saveJson(LOCK_FILE, { schedules_paused: v, at: new Date().toISOString(), by });
+  writeLockFile({ schedules_paused: v, at: new Date().toISOString(), by });
 }
 export const hosts = (Array.isArray(loadJson(HOSTS_FILE, [])) ? loadJson(HOSTS_FILE, []) : []).filter((h) => {
   const t = parseTarget(`${h?.user}@${h?.addr}:${h?.port}`);
@@ -4997,6 +5132,19 @@ export function securityReport(now = Date.now()) {
       ? `⚠️ 원격 기기 관리: 켜짐 (${hosts.length}대 등록). 명령마다 승인을 받지만, '허용'을 누르면 그 기기에서 실행돼요. 꼭 필요한 기기만 등록하세요.`
       : "✅ 원격 기기 관리: 꺼짐",
     ok(ALLOWED_USER_IDS.size === 1, "허용된 사용자: 1명", `허용된 사용자: ${ALLOWED_USER_IDS.size}명. 그중 한 계정만 도용돼도 봇을 쓸 수 있어요.`),
+    BACKUP_INTERVAL_HOURS > 0
+      ? ok(!!BACKUP_PASSWORD, "백업 암호화: 켜짐 (AES-256-GCM)", "백업 암호화: 꺼짐. 백업 파일에는 .env 토큰과 상태가 들어 있으니 BACKUP_PASSWORD를 설정하거나 --encrypt를 쓰세요.")
+      : "➖ 백업 암호화: 자동 백업 꺼짐 (수동 백업은 --encrypt 사용)",
+    BACKUP_S3_BUCKET
+      ? ok(
+          !!BACKUP_PASSWORD || BACKUP_S3_ALLOW_UNENCRYPTED,
+          "원격 백업(S3): 설정됨 (암호화 백업만 서명 업로드 · 자격 증명은 하위 프로세스에 넘기지 않음)",
+          "원격 백업(S3): 설정됨, 그러나 백업 암호화가 꺼져 있어 업로드하지 않아요. BACKUP_PASSWORD를 설정하거나 `--encrypt`를 쓰세요.",
+        )
+      : "➖ 원격 백업(S3): 설정 안 함 (선택: BACKUP_S3_BUCKET·BACKUP_S3_ENDPOINT·키)",
+    auditTampered
+      ? "⚠️ 감사 로그 무결성: 변조 의심 — audit.log 또는 audit.log.1의 HMAC-SHA256 체인이 저장된 봉인과 달라요. 기록을 보관하고 원인을 확인하세요."
+      : "✅ 감사 로그 무결성: 확인됨 (HMAC-SHA256 체인 · 재시작해도 검증)",
     ...(GUEST_CHAT ? ["➖ 게스트 대화: 켬 (도구·파일·기억·서버 관리 없음)"] : []),
     ...(AUTOMOD ? [`✅ 자동 모더레이션: 켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)`] : []),
   ];
@@ -6430,21 +6578,38 @@ async function start() {
           if (!backupRunner) {
             const mod = await import("./tools/backup-core.mjs");
             backupRunner = mod.createBackupScheduler({
-              run: () =>
-                mod.createBackup({
+              run: async () => {
+                const result = await mod.createBackup({
                   botDir: BOT_DIR,
                   password: BACKUP_PASSWORD || undefined,
                   keep: BACKUP_KEEP,
                   maxAgeDays: BACKUP_MAX_AGE_DAYS,
+                  maxTotalBytes: BACKUP_MAX_TOTAL_MB * 1024 * 1024,
                   maxFileBytes: BACKUP_MAX_FILE_MB * 1024 * 1024,
-                }),
+                });
+                if (BACKUP_S3_BUCKET) {
+                  try {
+                    const remote = await import("./tools/backup-remote.mjs");
+                    const config = remote.resolveRemoteConfig({
+                      BACKUP_S3_ENDPOINT, BACKUP_S3_REGION, BACKUP_S3_BUCKET, BACKUP_S3_PREFIX,
+                      BACKUP_S3_ACCESS_KEY, BACKUP_S3_SECRET_KEY, BACKUP_S3_PATH_STYLE,
+                      BACKUP_S3_ALLOW_UNENCRYPTED: BACKUP_S3_ALLOW_UNENCRYPTED ? "true" : "false",
+                    });
+                    result.remote = await remote.uploadBackupToS3(result.archive, config, { sha256: result.sha256 });
+                  } catch (e) {
+                    result.remote = { ok: false, provider: "s3", error: String(e?.message || e).slice(0, 200) };
+                  }
+                }
+                return result;
+              },
               notify: async ({ ok, result, error, state }) => {
                 if (!BACKUP_NOTIFY_CHANNEL_ID) return;
                 const channel = await client.channels.fetch(BACKUP_NOTIFY_CHANNEL_ID).catch(() => null);
                 if (!channel || typeof channel.send !== "function") return;
                 const card = backupReport({
                   ok, result, error, state: state || backupState,
-                  intervalHours: BACKUP_INTERVAL_HOURS, keep: BACKUP_KEEP, maxAgeDays: BACKUP_MAX_AGE_DAYS, now: new Date(),
+                  intervalHours: BACKUP_INTERVAL_HOURS, keep: BACKUP_KEEP, maxAgeDays: BACKUP_MAX_AGE_DAYS,
+                  maxTotalBytes: BACKUP_MAX_TOTAL_MB * 1024 * 1024, now: new Date(),
                 });
                 await sendOut((payload) => channel.send(payload), card, { embed: canEmbed(channel) });
               },
@@ -6462,7 +6627,7 @@ async function start() {
       setTimeout(runAutoBackup, 30_000).unref?.();
       setInterval(runAutoBackup, 60_000).unref?.();
       log.info(
-        `자동 백업: ${BACKUP_INTERVAL_HOURS}시간마다 · 최근 ${BACKUP_KEEP}개·${BACKUP_MAX_AGE_DAYS}일 보관 · 최대 ${BACKUP_MAX_FILE_MB}MB 파일${BACKUP_PASSWORD ? " · 암호화" : ""}`,
+        `자동 백업: ${BACKUP_INTERVAL_HOURS}시간마다 · 최근 ${BACKUP_KEEP}개·${BACKUP_MAX_AGE_DAYS}일 보관${BACKUP_MAX_TOTAL_MB ? ` · 전체 ${BACKUP_MAX_TOTAL_MB}MB 제한` : ""} · 최대 ${BACKUP_MAX_FILE_MB}MB 파일${BACKUP_PASSWORD ? " · 암호화" : ""}${BACKUP_S3_BUCKET ? ` · 원격 S3(${BACKUP_S3_BUCKET})` : ""}`,
       );
     }
 

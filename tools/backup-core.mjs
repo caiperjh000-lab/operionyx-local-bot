@@ -26,6 +26,90 @@ export const DEFAULT_MAX_FILE_BYTES = 100 * 1024 * 1024;
 export const DEFAULT_BACKUP_KEEP = 7;
 export const DEFAULT_BACKUP_MAX_AGE_DAYS = 30;
 const BACKUP_FILE_RE = /^operionyx-backup-.*\.tar\.gz(?:\.enc)?$/i;
+const LOCK_FILE_NAME = ".operionyx-backup.lock";
+const DEFAULT_LOCK_STALE_MS = 6 * 60 * 60_000;
+const checksumPathFor = (archive) => `${archive}.sha256`;
+
+/**
+ * 같은 백업 폴더에서 두 백업이 동시에 쓰지 않도록 잠금 파일을 만든다.
+ * 오래된 잠금(기본 6시간)은 회수하고, 잠금을 풀 때는 자기가 만든 잠금(토큰이 같은 것)만 지운다.
+ */
+async function acquireBackupLock(dir, { staleMs = DEFAULT_LOCK_STALE_MS, now = Date.now } = {}) {
+  const lockPath = path.join(dir, LOCK_FILE_NAME);
+  const nowMs = typeof now === "function" ? Number(now()) : Date.now();
+  const token = crypto.randomBytes(16).toString("hex");
+  await fsp.mkdir(dir, { recursive: true });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let handle = null;
+    try {
+      handle = await fsp.open(lockPath, "wx", 0o600);
+      await handle.writeFile(`${JSON.stringify({ pid: process.pid, startedAt: new Date(nowMs).toISOString(), token })}\n`, "utf8");
+      await handle.close();
+      handle = null;
+      return {
+        lockPath,
+        release: async () => {
+          try {
+            const data = JSON.parse(await fsp.readFile(lockPath, "utf8"));
+            if (data?.token !== token) return; // 다른 프로세스가 회수해 새로 만든 잠금은 건드리지 않는다
+            await fsp.rm(lockPath, { force: true });
+          } catch {
+            /* 이미 없거나 읽을 수 없으면 그대로 둔다 */
+          }
+        },
+      };
+    } catch (e) {
+      await handle?.close().catch(() => {});
+      if (handle) await fsp.rm(lockPath, { force: true }).catch(() => {});
+      if (e.code !== "EEXIST") throw new BackupError(`백업 잠금 파일을 만들지 못했습니다: ${lockPath} (${e.code || e.message})`);
+      const st = await lstatOrNull(lockPath);
+      if (st && nowMs - st.mtimeMs > staleMs) {
+        await fsp.rm(lockPath, { force: true }).catch(() => {});
+        continue;
+      }
+      throw new BackupError("다른 백업이 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.");
+    }
+  }
+  throw new BackupError("다른 백업이 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.");
+}
+
+/** 백업 파일 옆의 .sha256 체크섬 파일이 있으면 지금 파일의 SHA-256과 대조한다. */
+async function assertArchiveChecksum(filePath) {
+  const sidecar = await verifyChecksumSidecar(filePath);
+  const archiveSha256 = (await hashFile(filePath)).sha256;
+  if (sidecar.present && sidecar.sha256 !== archiveSha256) {
+    throw new BackupError("백업 파일의 SHA-256이 체크섬 파일과 다릅니다. 파일이 손상되거나 바뀌었습니다.");
+  }
+  return {
+    archiveSha256,
+    checksumVerified: sidecar.present,
+    checksumFile: sidecar.present ? checksumPathFor(filePath) : "",
+  };
+}
+
+async function writeChecksumSidecar(archive, sha256) {
+  const target = checksumPathFor(archive);
+  const tmp = `${target}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+  try {
+    await fsp.writeFile(tmp, `${sha256}  ${path.basename(archive)}\n`, { encoding: "utf8", mode: 0o600 });
+    if (!IS_WIN) await fsp.chmod(tmp, 0o600).catch(() => {});
+    await fsp.rename(tmp, target);
+  } catch (e) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw new BackupError(`백업 체크섬 파일을 만들지 못했습니다: ${e.message}`);
+  }
+  return target;
+}
+
+async function verifyChecksumSidecar(archive) {
+  const target = checksumPathFor(archive);
+  const st = await lstatOrNull(target);
+  if (!st || !st.isFile()) return { present: false, sha256: "" };
+  const text = await fsp.readFile(target, "utf8");
+  const expected = /^([0-9a-f]{64})\b/i.exec(text.trim())?.[1]?.toLowerCase() || "";
+  if (!expected) throw new BackupError("백업 체크섬 파일의 형식이 올바르지 않습니다.");
+  return { present: true, sha256: expected };
+}
 const ENC_MAGIC = Buffer.from("OPXBK1", "ascii");
 const ENC_SALT_LEN = 16;
 const ENC_IV_LEN = 12;
@@ -437,6 +521,8 @@ export async function createBackup(opts = {}) {
   const { env, text: envText, mtime: envMtime } = await readBotEnv(botDir, { required: include.env });
   const paths = resolveBotPaths(botDir, env);
   const { filePath, dir: outDir } = await resolveOutputPath(botDir, env, paths, { ...opts, encrypted: Boolean(password) });
+  const lock = await acquireBackupLock(outDir, { staleMs: opts.lockStaleMs, now: opts.now });
+  try {
   const collector = makeCollector();
   const workspaceIgnoreFile = opts.ignoreFile ? path.resolve(process.cwd(), expandHome(String(opts.ignoreFile))) : path.join(paths.workingDir, ".backupignore");
   const workspaceIgnore = include.workspace ? await loadIgnoreRules(workspaceIgnoreFile) : null;
@@ -524,13 +610,20 @@ export async function createBackup(opts = {}) {
     throw new BackupError(`백업을 만들지 못했습니다: ${e.message}`);
   }
   const st = await fsp.stat(filePath);
+  const sha256 = (await hashFile(filePath)).sha256;
+  const checksumFile = await writeChecksumSidecar(filePath, sha256);
   const keep = opts.keep !== undefined ? Math.max(0, Math.floor(Number(opts.keep) || 0)) : 0;
   const maxAgeDays = opts.maxAgeDays !== undefined ? Math.max(0, Number(opts.maxAgeDays) || 0) : 0;
-  const pruned = keep || maxAgeDays ? await pruneBackups({ botDir, keep, maxAgeDays }) : { action: "prune", backupDir: path.dirname(filePath), kept: [], removed: [], dryRun: false };
+  const maxTotalBytes = opts.maxTotalBytes !== undefined ? Math.max(0, Math.floor(Number(opts.maxTotalBytes) || 0)) : 0;
+  const pruned = keep || maxAgeDays || maxTotalBytes
+    ? await pruneBackups({ botDir, keep, maxAgeDays, maxTotalBytes })
+    : { action: "prune", backupDir: path.dirname(filePath), kept: [], removed: [], dryRun: false };
   return {
     action: "create",
     archive: filePath,
     bytes: st.size,
+    sha256,
+    checksumFile,
     files: fileCount,
     dirs: dirCount,
     contentBytes: totalBytes,
@@ -542,6 +635,9 @@ export async function createBackup(opts = {}) {
     skipped: collector.skipped,
     totals: { files: fileCount, dirs: dirCount, bytes: totalBytes },
   };
+  } finally {
+    await lock.release();
+  }
 }
 
 // ── 검사 ───────────────────────────────────────────────
@@ -670,12 +766,18 @@ async function verifyPlainBackup(filePath) {
   };
 }
 
-/** 백업을 검사한다. 암호화된 백업이면 password(또는 BACKUP_PASSWORD)가 필요하다. */
+/** 백업을 검사한다. 암호화된 백업이면 password(또는 BACKUP_PASSWORD)가 필요하다. 곁의 .sha256 체크섬도 대조한다. */
 export async function verifyBackup(filePath, opts = {}) {
   const opened = await openPlainArchive(filePath, opts.password);
   try {
+    const checksum = await assertArchiveChecksum(opened.original);
     const result = await verifyPlainBackup(opened.plain);
-    return { ...result, archive: opened.original, encrypted: opened.encrypted };
+    return {
+      ...result,
+      archive: opened.original,
+      encrypted: opened.encrypted,
+      ...checksum,
+    };
   } finally {
     await opened.cleanup();
   }
@@ -811,6 +913,7 @@ async function writeRestoredFile(entry, dest, { root, dirMode, mode, force, expe
 export async function restoreBackup(archivePath, opts = {}) {
   const opened = await openPlainArchive(archivePath, opts.password);
   try {
+  const checksum = await assertArchiveChecksum(opened.original);
   const verified = await verifyPlainBackup(opened.plain);
   const archive = opened.plain;
   const manifest = verified.manifest;
@@ -1080,6 +1183,7 @@ export async function restoreBackup(archivePath, opts = {}) {
     action: "restore",
     archive: opened.original,
     encrypted: opened.encrypted,
+    ...checksum,
     createdAt: manifest.createdAt,
     source: manifest.source,
     includes: manifest.includes,
@@ -1128,7 +1232,7 @@ export async function listBackups(opts = {}) {
   return { action: "list", backupDir: paths.backupDir, archives };
 }
 
-/** 오래된 백업 파일을 보관 개수(keep)와 기간(maxAgeDays) 기준으로 정리한다. pre-restore 폴더는 건드리지 않는다. */
+/** 오래된 백업 파일을 보관 개수(keep)·기간(maxAgeDays)·전체 크기(maxTotalBytes) 기준으로 정리한다. pre-restore 폴더는 건드리지 않는다. */
 export async function pruneBackups(opts = {}) {
   const botDir = path.resolve(opts.botDir || defaultBotDir());
   const { env } = await readBotEnv(botDir, { required: false });
@@ -1136,9 +1240,10 @@ export async function pruneBackups(opts = {}) {
   const backupDir = opts.backupDir ? path.resolve(opts.backupDir) : paths.backupDir;
   const keep = Number.isFinite(Number(opts.keep)) ? Math.max(0, Math.floor(Number(opts.keep))) : 0;
   const maxAgeDays = Number.isFinite(Number(opts.maxAgeDays)) ? Math.max(0, Number(opts.maxAgeDays)) : 0;
+  const maxTotalBytes = Number.isFinite(Number(opts.maxTotalBytes)) ? Math.max(0, Math.floor(Number(opts.maxTotalBytes))) : 0;
   const dryRun = opts.dryRun === true;
   const nowMs = opts.now !== undefined ? new Date(opts.now).getTime() : Date.now();
-  if (!keep && !maxAgeDays) return { action: "prune", backupDir, kept: [], removed: [], dryRun };
+  if (!keep && !maxAgeDays && !maxTotalBytes) return { action: "prune", backupDir, kept: [], removed: [], dryRun };
   let names;
   try {
     names = await fsp.readdir(backupDir);
@@ -1157,17 +1262,26 @@ export async function pruneBackups(opts = {}) {
   const kept = [];
   const removed = [];
   const maxAgeMs = maxAgeDays * 24 * 60 * 60 * 1000;
+  let keptBytes = 0;
   entries.forEach((entry, index) => {
     const reasons = [];
     if (keep > 0 && index >= keep) reasons.push("keep");
     if (maxAgeMs > 0 && nowMs - entry.mtimeMs > maxAgeMs) reasons.push("age");
+    // 전체 용량 제한 때문에 가장 최근 백업까지 지우지는 않는다 (방금 만든 백업이 사라지면 안 됨)
+    if (!reasons.length && maxTotalBytes > 0 && kept.length > 0 && keptBytes + entry.bytes > maxTotalBytes) reasons.push("size");
     if (!reasons.length) {
+      keptBytes += entry.bytes;
       kept.push({ archive: entry.archive, name: entry.name, bytes: entry.bytes, mtime: Math.floor(entry.mtimeMs / 1000) });
       return;
     }
     removed.push({ archive: entry.archive, name: entry.name, bytes: entry.bytes, reason: reasons.join("+") });
   });
-  if (!dryRun) for (const r of removed) await fsp.rm(r.archive, { force: true });
+  if (!dryRun) {
+    for (const r of removed) {
+      await fsp.rm(r.archive, { force: true });
+      await fsp.rm(checksumPathFor(r.archive), { force: true }).catch(() => {});
+    }
+  }
   return { action: "prune", backupDir, kept, removed, dryRun };
 }
 
@@ -1207,7 +1321,13 @@ export function createBackupScheduler({
       state.lastArchive = result?.archive ? path.basename(result.archive) : "";
       state.lastBytes = Number(result?.bytes) || 0;
       state.lastEncrypted = result?.encrypted === true;
+      state.lastSha256 = String(result?.sha256 || "");
       state.lastPruned = Number(result?.pruned?.removed?.length) || 0;
+      if (result?.remote && typeof result.remote === "object") {
+        state.lastRemoteOk = result.remote.ok !== false;
+        state.lastRemote = result.remote.ok === false ? "" : `${result.remote.bucket || ""}/${result.remote.key || ""}`.replace(/^\/+/, "");
+        state.lastRemoteError = result.remote.ok === false ? String(result.remote.error || "원격 업로드 실패").slice(0, 300) : "";
+      }
       state.lastError = "";
       try {
         saveState(state);
@@ -1218,6 +1338,7 @@ export function createBackupScheduler({
         "info",
         `자동 백업 완료: ${state.lastArchive || result?.archive || "(이름 없음)"} (${state.lastBytes}바이트, 정리 ${state.lastPruned}개${state.lastEncrypted ? ", 암호화" : ""})`,
       );
+      if (state.lastRemoteOk === false) log("warn", `자동 백업 원격 업로드 실패: ${state.lastRemoteError || "알 수 없는 오류"}`);
       try {
         await notify({ ok: true, result, state });
       } catch (e) {

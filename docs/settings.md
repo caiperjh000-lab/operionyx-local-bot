@@ -157,12 +157,13 @@ LOCAL_MEMORY_DIR=
 | 역할 이름 | `PERSONAS`, `OWNER_NAME`, `REVIEWER_NAME`, `ARBITER_NAME`, `OWNER_AVATAR`, `REVIEWER_AVATAR`, `ARBITER_AVATAR` | 오너·리뷰어·중재자를 각자의 이름과 그림으로 표시 |
 | 채팅 승인 | `APPROVALS`, `APPROVAL_TIMEOUT_SEC` | 허용 목록에 없는 명령을 버튼으로 허용·거부 |
 | 다른 기기 | `REMOTE` | 등록한 기기에 ssh로 접속해 작업 (코드 잠금과 채팅 승인이 필요) |
-| 보안 | `TOTP_SECRET`, `UNLOCK_HOURS`, `APPROVAL_TOTP`, `REDACT_SECRETS`, `SANDBOX`, `SANDBOX_ALLOWED_DOMAINS`, `SANDBOX_DENY_READ`, `ALLOW_RISKY_WORKING_DIR` | 인증 앱 코드 잠금, 비밀값 가리기, 샌드박스, 작업 폴더 위치 검사 |
+| 보안 | `TOTP_SECRET`, `UNLOCK_HOURS`, `APPROVAL_TOTP`, `REDACT_SECRETS`, `SANDBOX`, `SANDBOX_ALLOWED_DOMAINS`, `SANDBOX_DENY_READ`, `ALLOW_RISKY_WORKING_DIR` | 인증 앱 코드 잠금(재사용 방지·실패/잠금 기록을 `lock.json`에 저장해 재시작해도 유지), 비밀값 가리기(베어러·Stripe·백업 자격 증명 포함), 샌드박스, 작업 폴더 위치 검사, `audit.log` HMAC-SHA256 체인 무결성(`audit.key`·`audit-integrity.json`) |
 | 검토 | `REVIEW_MODE`, `REVIEW_ROUNDS`, `REVIEW_TOOLS`, `REVIEW_MODEL`, `REVIEW_MAX_TURNS`, `REVIEW_SKIP_IF_NO_CHANGES`, `REVIEW_DIFF_MAX_CHARS`, `REPORT_MAX_CHARS` | 검토를 언제 붙일지, 안전 상한, 리뷰어의 도구·모델·턴 수, 넘겨줄 내용의 길이 |
 | 중재 | `ARBITER_MODE`, `ARBITER_WHEN`, `ARBITER_MODEL`, `ARBITER_TOOLS`, `ARBITER_MAX_TURNS`, `VERIFY_FINAL_FIX`, `FINAL_FIX_ROUNDS`, `NOTE_TTL_HOURS` | 중재자 사용 여부와 조건, 최종 수정 확인과 상한, 오너에게 전할 메모의 보관 시간 |
 | 예약 | `SCHEDULE_NEW_SESSION`, `SCHEDULE_MODEL`, `SCHEDULE_OVERLAP` | 예약 작업의 세션, 모델, 겹칠 때의 처리 |
 | 컨텍스트 | `COMPACT_AFTER_RUNS`, `COMPACT_AFTER_TOKENS`, `CONTEXT_WARN_PCT`, `CONTEXT_WINDOW` | 자동 요약 기준, 경고 기준, 컨텍스트 크기를 알 수 없을 때 쓸 값 |
 | 첨부 | `ATTACH_MAX_MB`, `ATTACH_MAX_FILES`, `ATTACH_KEEP_HOURS` | 이미지 첨부의 크기, 개수, 보관 시간 |
-| 백업 | `BACKUP_DIR`, `BACKUP_INTERVAL_HOURS`, `BACKUP_KEEP`, `BACKUP_MAX_AGE_DAYS`, `BACKUP_MAX_FILE_MB`, `BACKUP_PASSWORD`, `BACKUP_NOTIFY_CHANNEL_ID` | 백업 파일 폴더(기본 `backups`), 자동 백업 간격(기본 24시간, 0=끔), 보관 개수(기본 7)·기간(기본 30일), 파일 크기 제한(기본 100MB), AES-256-GCM 암호화 비밀번호, 자동 백업 성공·실패 데이터 보고 카드를 보낼 채널(비우면 `UPDATE_CHANNEL_ID`; 운용 채널은 `05 — UPDATES` 아래 `💾・백업-보고`). 보고에는 파일명·크기·파일/폴더 수·포함 항목·암호화·건너뜀·보관 정리만 표시하고 백업 내용·비밀번호는 넣지 않습니다 |
+| 백업 | `BACKUP_DIR`, `BACKUP_INTERVAL_HOURS`, `BACKUP_KEEP`, `BACKUP_MAX_AGE_DAYS`, `BACKUP_MAX_TOTAL_MB`, `BACKUP_MAX_FILE_MB`, `BACKUP_PASSWORD`, `BACKUP_NOTIFY_CHANNEL_ID` | 백업 파일 폴더(기본 `backups`), 자동 백업 간격(기본 24시간, 0=끔), 보관 개수(기본 7)·기간(기본 30일)·전체 용량(기본 제한 없음, 넘으면 오래된 것부터 정리하고 가장 최근 백업은 남김), 파일 크기 제한(기본 100MB), AES-256-GCM 암호화 비밀번호, 자동 백업 성공·실패 데이터 보고 카드를 보낼 채널(비우면 `UPDATE_CHANNEL_ID`; 운용 채널은 `05 — UPDATES` 아래 `💾・백업-보고`). 모든 백업은 곁의 `.sha256` 체크섬으로 무결성을 확인하고 잠금 파일로 동시 실행을 막습니다. 보고에는 파일명·크기·SHA-256·무결성·파일/폴더 수·포함 항목·암호화·건너뜀·보관 정리·전체 용량 기준·오프사이트 결과만 표시하고 백업 내용·비밀번호·자격 증명은 넣지 않습니다 |
+| 원격 백업 | `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_BUCKET`, `BACKUP_S3_PREFIX`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY`, `BACKUP_S3_PATH_STYLE`, `BACKUP_S3_ALLOW_UNENCRYPTED` | S3 호환 저장소(AWS S3·MinIO·Cloudflare R2 등)에 SigV4 서명 PUT으로 백업을 올립니다. `BACKUP_S3_BUCKET`이 비면 끔. `https://`만 허용(로컬 시험 주소만 `http://`), 암호화된 `.enc` 백업만 업로드(기본), 자격 증명은 화면·로그·하위 프로세스에 넘기지 않음 |
 | 기타 | `BESZEL_URL` | `!시스템`에 함께 보여줄 Beszel 대시보드 주소 |
 | Claude 로그인 | `CLAUDE_CODE_OAUTH_TOKEN` | 화면이 없는 서버에서 브라우저 로그인 대신 쓰는 구독 토큰 ([설치 안내](install.md#화면이-없는-서버에서-로그인하기)) |
