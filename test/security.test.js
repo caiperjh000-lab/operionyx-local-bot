@@ -85,11 +85,24 @@ test("잠금: 5번 틀리면 15분 동안 막힘", () => {
 
 test("잠금: !lock 하면 바로 잠김, 비밀값이 없으면 항상 열림", () => {
   const t = 1_700_000_000_000;
+  // 평시에는 잠기지 않는다: !lock은 응급 브레이크로, 걸었을 때만 명령·작업·예약을 막는다
   const g = new UnlockGate({ secret: RFC_SECRET, now: () => t });
+  assert.equal(g.lockedManually, false, "평시에는 잠기지 않음");
   g.unlock("u1", totpAt(RFC_SECRET, totpCounter(t)));
   g.lock("u1");
   assert.equal(g.isUnlocked("u1"), false);
+  g.lockAll(); // !lock: 코드로 풀 때까지 막는다
+  assert.equal(g.lockedManually, true);
+  assert.equal(g.isUnlocked("u1"), false, "잠그면 풀린 세션도 다 버린다");
+  // 맞는 코드를 쓰면 응급 잠금이 풀린다
+  const g2 = new UnlockGate({ secret: RFC_SECRET, now: () => t });
+  g2.lockAll();
+  assert.equal(g2.unlock("u1", totpAt(RFC_SECRET, totpCounter(t))).ok, true);
+  assert.equal(g2.lockedManually, false);
+  assert.equal(g2.isUnlocked("u1"), true);
+  // 비밀값이 없으면 브레이크가 아예 없어서 항상 열림
   assert.equal(new UnlockGate({ secret: "" }).isUnlocked("anyone"), true);
+  assert.equal(new UnlockGate({ secret: "" }).lockedManually, false);
 });
 
 test("비밀값 가리기", () => {
@@ -188,7 +201,7 @@ test("보안 점검: 감사 로그에서 최근의 수상한 일만 센다", asy
     `${at(1)} [WARNING] 거부: user=666 channel=5`,
     `${at(2)} [WARNING] 잠금 해제 실패(invalid): user=1 channel=5`,
     `${at(2)} [WARNING] 잠금 해제 실패(blocked): user=1 channel=5`,
-    `${at(3)} [WARNING] 잠긴 상태에서 요청 거부: user=1 channel=5`,
+    `${at(3)} [WARNING] 잠긴 상태에서 요청 거부·보류(코드 기다림): user=1 channel=5`,
     `${at(4)} [WARNING] 승인 버튼 거부: user=666 channel=5`,
     `${at(4)} [WARNING] 승인 코드 실패(invalid): user=1 channel=5`,
     `${at(30)} [WARNING] 거부: user=666 channel=5`, // 24시간이 지난 것

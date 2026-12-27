@@ -39,6 +39,8 @@ const bot = skip ? null : await import("../bot.js");
 
 test("잠금: 잠금 기록이 깨져 있으면 예약 작업을 멈춘 채로 켠다", { skip }, () => {
   assert.equal(bot.areSchedulesPaused(), true);
+  // 깨진 파일은 응급 브레이크 기록이 지워졌을 수도 있으므로 잠긴 것으로 본다 (보안 안전 기준: fail-safe). 코드로 !unlock 하면 복구된다
+  assert.equal(bot.unlockGate.lockedManually, true);
 });
 
 test("잠금: 기다리다 거절된 작업이 답을 올리는 사이에 또 !잠금해도, 그 표시가 다음 작업에 남지 않는다", { skip }, async () => {

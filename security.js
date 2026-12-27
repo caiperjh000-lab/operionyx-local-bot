@@ -89,8 +89,10 @@ export function otpauthUri(secretB32, account = "claude-discord-bot", issuer = "
 
 /**
  * 사용자별 잠금 상태.
- * - 코드를 맞히면 unlockMs 동안 풀림. 재시작하면 다시 잠김(메모리에만 둠).
- * - 같은 코드를 두 번 쓸 수 없음(가로챈 코드 재사용 방지).
+ * - 평시에는 잠그지 않는다: 명령어·작업은 코드 없이 바로 실행된다 (재시작해도 그렇다).
+ * - !lock(응급 브레이크)만 잠긴 상태로 만든다: 하던 작업·대기열·예약을 멈추고 명령을 막으며,
+ *   코드로 !unlock 해야 풀린다. 이 상태는 lock.json에 남아 재시작해도 유지된다.
+ * - UnlockGate 안의 풀린 세션(until)은 메모리에만 두고, 코드는 한 번만 쓸 수 있게 한다(가로챈 코드 재사용 방지).
  * - 연속으로 틀리면 잠시 시도를 막음(무작위 대입 방지).
  */
 export class UnlockGate {
@@ -114,6 +116,7 @@ export class UnlockGate {
     this.until = new Map(); // userId → 풀린 상태가 끝나는 시각 (재시작하면 다시 잠김)
     this.fails = new Map(); // userId → { n, blockedUntil, strikes }
     this.usedCounter = -1; // 마지막으로 쓴 코드의 시간 칸 (모든 사용자 공통)
+    this.manual = false; // !lock으로 사람이 잠갔는지 (응급 브레이크). 재시작하면 lock.json에서 이어 간다.
     this.importState(state);
   }
 
@@ -160,6 +163,11 @@ export class UnlockGate {
     return Boolean(this.secret);
   }
 
+  /** 지금 명령을 막을지: !lock으로 사람이 잠갔을 때만 true (평시·재시작 뒤에는 false). */
+  get lockedManually() {
+    return this.enabled && this.manual;
+  }
+
   isUnlocked(userId) {
     if (!this.enabled) return true;
     return (this.until.get(userId) || 0) > this.now();
@@ -175,6 +183,7 @@ export class UnlockGate {
 
   lockAll() {
     this.until.clear();
+    this.manual = true; // !lock: 응급 브레이크를 켠다 (코드로 풀 때까지 명령을 막는다)
   }
 
   /**
@@ -207,7 +216,10 @@ export class UnlockGate {
 
   unlock(userId, code) {
     const r = this.check(userId, code);
-    if (r.ok) this.until.set(userId, this.now() + this.unlockMs);
+    if (r.ok) {
+      this.until.set(userId, this.now() + this.unlockMs);
+      this.manual = false; // !lock으로 잠갔다면 코드가 맞은 만큼만 푼다 (다른 사용자 것은 건드리지 않음)
+    }
     return r;
   }
 }

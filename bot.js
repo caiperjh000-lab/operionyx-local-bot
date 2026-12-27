@@ -10,7 +10,7 @@
  * - 진행 상황 표시: 오너가 지금 무엇을 하는지 상태 메시지 하나를 고쳐 가며 보여주고,
  *                   작업이 길어지면 봇이 먼저 작업 진행 상황을 새 메시지로 올림
  * - 채팅 승인(선택): 허용 목록에 없는 명령을 디스코드 버튼으로 허용·거부
- * - 보안: 인증 앱 코드 잠금(!unlock·!lock), 비밀값 가리기, 작업 폴더 위치 검사, 샌드박스(선택)
+ * - 보안: !lock 응급 잠금(명령·작업·예약 멈추고 인증 앱 코드로만 해제), 비밀값 가리기, 작업 폴더 위치 검사, 샌드박스(선택)
  * - 역할별 권한: 오너(쓰기 가능) · 리뷰어(읽기 전용) · 중재자(읽기 전용)
  * - 검토: 오너가 작업하면 리뷰어가 확인하고, 지적이 있으면 오너가 고침.
  *         오너가 반박하면 리뷰어가 그 반박에 답함.
@@ -496,10 +496,11 @@ const ATTACH_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
 const BESZEL_URL = str("BESZEL_URL");
 
 // ── 보안 ──
-// 인증 앱 코드 잠금: 값이 있으면 봇은 잠긴 채로 시작하고, !unlock 6자리코드 로 풀어야 명령을 받는다.
-// 디스코드 계정이 털려도 휴대폰의 인증 앱 없이는 봇을 쓸 수 없다. (npm run setup 으로 만들기)
+// 인증 앱 코드 잠금: 평시에는 명령어·작업이 코드 없이 바로 실행된다. !lock(응급 브레이크)만 잠가 두고,
+// !unlock 6자리코드로 풀 때까지 하던 작업·예약·명령을 멈춘다. 이 잠긴 상태는 lock.json에 남아 재시작해도 유지된다.
+// 디스코드 계정이 털렸을 때 !lock 한 번으로 봇을 즉흥 정지시킬 수 있다. (npm run setup 으로 만들기)
 const TOTP_SECRET = str("TOTP_SECRET").toUpperCase().replace(/\s/g, "");
-const UNLOCK_HOURS = int("UNLOCK_HOURS", 4); // 한 번 풀면 유지되는 시간
+const UNLOCK_HOURS = int("UNLOCK_HOURS", 4); // 코드로 푼 뒤 '풀린 세션'으로 기록하는 시간
 // 채팅 승인에서 '허용'을 누를 때도 코드를 물어봄 (TOTP_SECRET이 있을 때만)
 const APPROVAL_TOTP = bool("APPROVAL_TOTP", true);
 // 디스코드에 올리는 글에서 토큰·키 모양의 문자열을 가림
@@ -1006,7 +1007,7 @@ const AUTO_WEB_LEARN = bool("AUTO_WEB_LEARN", true);
 const BACKGROUND_WEB_LEARN_MIN = int("AUTO_WEB_LEARN_INTERVAL_MIN", 0, { min: 0, max: 1440 });
 const BACKGROUND_WEB_LEARN_BATCH = int("AUTO_WEB_LEARN_BATCH", 2, { min: 1, max: 5 });
 if (BACKGROUND_WEB_LEARN_MIN > 0 && BACKGROUND_WEB_LEARN_MIN < 5) fail("AUTO_WEB_LEARN_INTERVAL_MIN은 0(배경 학습 끔) 또는 5 이상이어야 합니다.");
-// 학습 보고: 지정한 채널에 최근 배운 지식·활동 요약 카드를 정기적으로 보낸다.
+// 학습 보고: 지정한 채널에 최근 배운 지식·활동 요약 보고를 정기적으로 보낸다.
 const LEARNING_CHANNEL_ID = str("LEARNING_CHANNEL_ID");
 const LEARNING_REPORT_INTERVAL_HOURS = int("LEARNING_REPORT_INTERVAL_HOURS", 3, { min: 1, max: 24 });
 const LEARNING_REPORT_MAX_ITEMS = int("LEARNING_REPORT_MAX_ITEMS", 6, { min: 1, max: 20 });
@@ -1110,7 +1111,7 @@ const weatherState = loadJson(WEATHER_FILE, {});
 const transitState = loadJson(TRANSIT_FILE, {});
 // 집 기준 버스 정류소(home.json). 소유자가 !집 등록으로 지정한다.
 const homeState = loadJson(HOME_FILE, {});
-// 지정 정류장(stops.json). 소유자가 !정류장 등록으로 추가·삭제하며 자동 교통 카드와 !교통에 쓰인다.
+// 지정 정류장(stops.json). 소유자가 !정류장 등록으로 추가·삭제하며 자동 교통 보고와 !교통에 쓰인다.
 const stopsState = loadJson(STOPS_FILE, {});
 const normalizeDesignatedStops = (list) => {
   const out = [];
@@ -1135,7 +1136,7 @@ const restoreStopsState = (snap) => {
   Object.assign(stopsState, snap);
 };
 const saveStopsState = () => trySave(STOPS_FILE, stopsState);
-// 지정 지하철역(subway.json). 소유자가 !지하철 등록으로 추가·삭제하며 자동 교통 카드와 !교통에 쓰인다.
+// 지정 지하철역(subway.json). 소유자가 !지하철 등록으로 추가·삭제하며 자동 교통 보고와 !교통에 쓰인다.
 const subwayState = loadJson(SUBWAY_FILE, {});
 const normalizeDesignatedSubway = (list) => {
   const out = [];
@@ -1274,21 +1275,25 @@ async function runAutonomyOnce({ force = false } = {}) {
 export const schedules = loadJson(SCHEDULES_FILE, []);
 // hosts = [{ name, user, addr, port, note, added_by }] 사용자가 등록한 다른 기기.
 // 파일을 손으로 고쳤을 수 있으니, 읽을 때도 등록할 때와 같은 검사를 거친 것만 쓴다.
-// !lock으로 직접 잠그면 예약 작업도 멈춘다. 다시 !unlock 할 때까지 유지하고, 봇을 껐다 켜도 유지한다.
-// (봇을 켰을 때 잠겨 있는 것은 평소 상태이므로 예약 작업은 돈다. '직접 잠갔을 때'만 멈춘다.)
+// !lock(응급 브레이크)으로 잠그면 명령어·작업·예약이 모두 멈춘다. 다시 !unlock 할 때까지 유지하고, 봇을 껐다 켜도 유지한다.
+// (평시에는 잠그지 않으므로 예약 작업은 늘 돈다. '직접 잠갔을 때'만 멈춘다.)
 const LOCK_FILE = path.join(STATE_DIR, "lock.json");
 // 파일이 깨져 알 수 없으면 멈춘 것으로 본다 (잠근 줄 아는데 예약이 도는 것보다 낫다).
-let lockFileData = loadJson(LOCK_FILE, {}, { schedules_paused: true });
+// 깨진 파일은 브레이크 기록이 지워졌다는 뜻일 수도 있으니 잠긴 것으로 본다 (보안 안전 기준: 응급 브레이크는 fail-safe).
+// 코드로 !unlock 하면 새 기록이 생겨 복구된다. 파일이 처음부터 없으면(새 설치) 잠기지 않는다.
+let lockFileData = loadJson(LOCK_FILE, {}, { schedules_paused: true, locked_manually: true });
 let schedulesPaused = lockFileData?.schedules_paused === true;
 export const areSchedulesPaused = () => schedulesPaused;
 // 인증 앱 코드 잠금: 재사용 방지 카운터와 실패·잠금 기록을 lock.json에 남겨 재시작해도 이어진다.
-// (한 번 풀린 상태는 메모리에만 두어 재시작하면 항상 잠긴 채로 시작한다.)
+// (풀린 세션은 메모리에만 둔다. 평시에는 잠그지 않으므로 재시작 뒤에도 명령은 항상 잠기지 않고 실행된다 — !lock으로 잠갔을 때만 lock.json의 locked_manually가 재시작 뒤에도 잠김을 이어 간다.)
 unlockGate = new UnlockGate({
   secret: TOTP_SECRET,
   unlockMs: UNLOCK_HOURS * 3600_000,
   state: lockFileData?.auth,
   onChange: () => writeLockFile({}),
 });
+// !lock으로 잠긴 채 껐다면 켜진 뒤에도 잠긴다 (응급 브레이크는 재시작으로 녹지 않는다).
+if (lockFileData?.locked_manually === true) unlockGate.lockAll();
 function writeLockFile(extra) {
   const next = { ...(lockFileData && typeof lockFileData === "object" ? lockFileData : {}), ...extra, auth: unlockGate.exportState() };
   lockFileData = next;
@@ -1709,7 +1714,7 @@ const fmtElapsed = (ms) => {
   return sec % 60 ? `${Math.floor(sec / 60)}분 ${sec % 60}초` : `${sec / 60}분`;
 };
 
-/** 상태 카드의 [중단] 버튼 ID. 누르면 그 채널에서 하던 작업을 멈춘다. */
+/** 진행 상황 메시지의 [중단] 버튼 ID. 누르면 그 채널에서 하던 작업을 멈춘다. */
 export const STOP_BUTTON_ID = "bot:stop";
 
 /** '읽기: src/a.js' 같은 단계 한 줄에서 뒷부분(경로·명령)을 코드 글씨로 감싼다. 별표·밑줄이 꾸밈으로 읽히지 않게 한다. */
@@ -1745,8 +1750,8 @@ export function makeProgress(ui, { interval = PROGRESS_INTERVAL_MS, reportEvery 
   let reportedSaid = "";
   let chain = Promise.resolve();
   const icon = who === "reviewer" ? "🔍" : who === "arbiter" ? "⚖️" : "⚙️";
-  // 상태 카드: 역할마다 색이 다르고, 지난 단계는 ✓, 지금 하는 단계는 ▸로 보여준다. 아래에 [중단] 버튼이 달린다.
-  // 카드를 쓸 수 없는 곳에서는 예전처럼 글(text)로 올린다.
+  // 진행 상황 메시지: 역할마다 이름이 다르고, 지난 단계는 ✓, 지금 하는 단계는 ▸로 보여준다. 아래에 [중단] 버튼이 달린다.
+  // text에 올릴 글을 따로 정해 둔다 (제목·단계·시간을 한눈에 보는 압축 꼴).
   const render = () => {
     const meta = `${count}단계 · ${fmtElapsed(Date.now() - t0)}`;
     return new Card({
@@ -1781,7 +1786,7 @@ export function makeProgress(ui, { interval = PROGRESS_INTERVAL_MS, reportEvery 
       `📣 **작업 진행 상황**${whoTag} · ${fmtElapsed(Date.now() - t0)} 경과 · ${count}단계\n` +
       (fresh
         ? (said ? `> ${said}\n` : "") + (steps.length ? `-# 최근 한 일: ${steps.slice(-3).join(" · ")}` : "-# 아직 도구를 쓰지 않고 생각하는 중이에요.")
-        : "-# 지난 보고 뒤로 새 단계 없이 같은 작업을 계속하고 있어요. 너무 오래 걸리면 상태 카드의 [중단] 버튼이나 `!중단`으로 멈출 수 있어요.");
+        : "-# 지난 보고 뒤로 새 단계 없이 같은 작업을 계속하고 있어요. 너무 오래 걸리면 [중단] 버튼이나 `!중단`으로 멈출 수 있어요.");
     chain = chain.then(async () => {
       if (closed) return;
       try {
@@ -2040,11 +2045,11 @@ function notesList(cid) {
   if (!notes.length) return "🧠 아직 기억하고 있는 것이 없어요. 기억시키려면 `앞으로 계속 기억해줘: 보고서는 결론부터 써줘`처럼 말하면 돼요.";
   const body = notes.map((n, i) => `**${i + 1}.** ${oneLine(gist(n.text), 160)}${n.date ? ` · ${n.date}` : ""}${n.orphan ? " · ⚠️ 목차에 없음" : ""}`).join("\n") +
     (notes.some((n) => n.orphan) ? "\n\n⚠️ 대화를 시작할 때는 목차만 읽어서, 목차에 없는 기억은 떠올리지 못할 수 있어요. `!기억 수정 번호 내용`으로 다시 적으면 목차에 들어가요." : "");
-  if (body.length > 3900) return body; // 카드 한 장에 다 안 들어가면 글로
+  if (body.length > 3900) return body; // 너무 길면 평문으로 (잘리지 않게)
   return new Card({ title: `🧠 기억하고 있는 것 (${notes.length}개)`, body, footer: "!기억 보기 번호 · !기억 수정 번호 새 내용 · !기억 삭제 번호" });
 }
 
-/** !기억 명령 처리. 답장할 글이나 카드를 돌려준다. */
+/** !기억 명령 처리. 답장할 글을 돌려준다. */
 export function handleMemoryCmd(cid, arg) {
   try {
     return memoryCmd(cid, arg);
@@ -2976,7 +2981,7 @@ function bar(pct, width = 20) {
   return "█".repeat(filled) + "░".repeat(width - filled);
 }
 
-/** !맥락: 지금 대화가 얼마나 길어졌는지 카드로 보여준다. */
+/** !맥락: 지금 대화가 얼마나 길어졌는지 보고로 보여준다. */
 export function contextReport(cid) {
   const s = sessions[cid] || {};
   const fields = [];
@@ -3371,7 +3376,7 @@ export function normalizeStructuredOutput(text, kind, { requireProgress = false 
   return { valid: false, text: raw };
 }
 
-// 판정을 사람이 읽는 말과 카드 색으로: [표시할 말, 색]
+// 판정을 사람이 읽는 말과 색 톤으로: [표시할 말, 톤]
 const VERDICT_VIEW = { APPROVED: ["✅ 승인", "ok"], CHANGES_REQUESTED: ["✏️ 수정 요청", "warn"], UNKNOWN: ["❔ 판정 없음", "muted"] };
 const RULING_VIEW = { ACCEPT: ["오너 작업 확정", "ok"], FIX: ["수정 지시", "warn"], ESCALATE: ["사람이 결정", "warn"], UNKNOWN: ["판정 없음", "muted"] };
 const CHECK_VIEW = { DONE: ["반영됨", "ok"], NOT_DONE: ["덜 반영됨", "warn"], UNKNOWN: ["확인하지 못함", "muted"] };
@@ -3390,8 +3395,8 @@ export function stripProtocol(text) {
 }
 
 /**
- * 리뷰어·중재자의 판정을 카드로 만든다. 색으로 결과를 알 수 있다 (초록 = 통과, 노랑 = 고칠 것 있음, 회색 = 판정 없음).
- * 본문이 카드 한 장에 다 들어가지 않으면 예전처럼 글로 올린다 (여러 메시지로 나뉨).
+ * 리뷰어·중재자의 판정 보고를 만든다. 제목에 판정이 한국어로 붙고 (✅ 승인, ✏️ 수정 요청, 오너 작업 확정 등),
+ * 본문 끝에 사용량을 적는다. 임베드 없이 강조 글로 올라가며, 본문이 너무 길면 같은 내용의 평문으로 올린다.
  */
 function judgeCard({ title, tone, text, rec, warn = "", note = "" }) {
   const body = (note ? `${note}\n\n` : "") + stripProtocol(text) + warn;
@@ -3782,7 +3787,7 @@ export async function arbitrate(cid, task, report, review, reason, post, { resum
  * '완료'는 리뷰어가 승인했거나, 중재자가 확정했거나, 중재 판정대로 고쳐진 것이 확인된 경우뿐이다.
  */
 const TODO = " 직접 확인해 주세요.";
-// 결과 코드 → [카드 색, 그림, 제목, 설명]
+// 결과 코드 → [톤, 그림, 제목, 설명]
 const OUTCOMES = {
   approved: ["ok", "✅", "작업 완료", "리뷰어가 승인했어요."],
   accepted: ["ok", "✅", "작업 완료", "중재자가 오너의 작업을 그대로 확정했어요. (리뷰어의 남은 지적은 받아들이지 않음)"],
@@ -3799,14 +3804,15 @@ const OUTCOMES = {
   cancelled: ["muted", "🛑", "작업 중단", "요청에 따라 멈췄어요. 그때까지 바뀐 파일은 그대로 남아 있어요."],
 };
 
-/** 한 줄 글로 (카드를 쓸 수 없는 곳에서 씀). 검토를 생략했으면 빈 글. */
+/** 한 줄 글로 (자기 점검 도구 등이 쓰는 압축 꼴). 검토를 생략했으면 빈 글. */
 export function outcomeLine(code) {
   const o = OUTCOMES[code];
   return o ? `${o[1]} **${o[2]}** · ${o[3]}` : "";
 }
 
 /**
- * 결과 카드. 색으로 완료(초록)·미완료(노랑)·실패(빨강)·중단(회색)을 구분한다.
+ * 결과 보고서. 그림·제목으로 완료(✅)·미완료(⚠️·🙋)·실패·중단(🛑)을 구분하고,
+ * 검토 횟수와 걸린 시간은 꼬리말(작은 글)로 붙인다. 디스코드에는 임베드 없이 강조 글로 올라간다.
  * stats = { reviews: 검토 횟수, fixes: 오너가 고치거나 반박한 횟수, ms: 걸린 시간, hint: 함께 알릴 안내 }
  */
 export function outcomeCard(code, stats = {}) {
@@ -3817,7 +3823,7 @@ export function outcomeCard(code, stats = {}) {
   if (stats.fixes) parts.push(`수정 ${stats.fixes}회`);
   if (stats.ms) parts.push(`걸린 시간 ${fmtElapsed(stats.ms)}`);
   const hint = stats.hint ? `\n${stats.hint}` : "";
-  return new Card({ tone: o[0], title: `${o[1]} ${o[2]}`, body: o[3] + hint, footer: parts.join(" · "), text: outcomeLine(code) + hint });
+  return new Card({ tone: o[0], title: `${o[1]} ${o[2]}`, body: o[3] + hint, footer: parts.join(" · ") });
 }
 
 /** 작업 폴더 상태의 짧은 지문 (같은 상태로 되돌아왔는지 비교하는 데 씀) */
@@ -3866,7 +3872,7 @@ async function runWithReview(cid, task, post, opts) {
     log.warn(`검토 이력을 저장하지 못했어요: ${e?.message || e}`);
   }
   const hint = opts.resume ? contextHint(cid).trim() : "";
-  // 안내는 결과 카드에 함께 적는다: 따로 올리면 답장 알림이 카드가 아니라 안내로 간다
+  // 안내는 결과 보고에 함께 적는다: 따로 올리면 답장 알림이 보고가 아니라 안내로 간다
   const card = outcomeCard(code, { ...stats, ms: durationMs, hint });
   if (card || hint) await post(card || hint, undefined, { reply: true });
 }
@@ -3881,7 +3887,7 @@ async function reviewLoop(cid, task, post, { resume, model, role, explicit = fal
   const before = await gitSnapshot(base);
   let owner = await ownerRun(cid, task, { resume, model, role });
   if (!owner.cancelled) addReviewCost(stats, "owner", owner.rec);
-  if (owner.cancelled) return "cancelled"; // 사용자가 멈춤: 결과 카드에서 한 번만 알린다
+  if (owner.cancelled) return "cancelled"; // 사용자가 멈춤: 결과 보고에서 한 번만 알린다
   await post(`🛠️ **오너 작업 결과**\n${owner.text}${usageLine(owner.rec)}`, "owner");
   if (!owner.ok) return "owner_failed";
 
@@ -4198,7 +4204,7 @@ export function handleScheduleCmd(cid, authorId, arg) {
     const mine = schedules.filter((s) => String(s.channel_id) === cid);
     if (!mine.length) return "예약된 작업이 없어요.";
     const body = mine.map(describe).join("\n");
-    if (body.length > 3900) return body; // 카드 한 장에 다 안 들어가면 글로 (여러 메시지로 나뉘어 올라감)
+    if (body.length > 3900) return body; // 너무 길면 평문으로 (여러 메시지로 나뉘어 올라감)
     return new Card({
       title: `⏰ 예약 목록 (${mine.length}개)`,
       body,
@@ -5037,7 +5043,7 @@ const STOPS_HELP = [
   "`!정류장 등록 정류소이름` 지정 정류장 추가 (최대 5개, 예: `!정류장 등록 동대구역`)",
   "`!정류장` 또는 `!정류장 목록` 지정 정류장 보기",
   "`!정류장 삭제 번호` 지정 정류장 빼기",
-  "등록한 정류장은 자동 교통 카드와 `!교통`에 사용돼요 · `/정류장` 슬래시 명령도 돼요.",
+  "등록한 정류장은 자동 교통 보고와 `!교통`에 사용돼요 · `/정류장` 슬래시 명령도 돼요.",
 ].join("\n");
 const SUBWAY_HELP = [
   "🚇 **대구 지하철 실시간 도착** (대구광역시 BIS)",
@@ -5052,10 +5058,10 @@ const SUBWAY_STOPS_HELP = [
   "`!지하철 등록 역이름` 지정 지하철역 추가 (최대 5개, 예: `!지하철 등록 동대구역`, `!지하철 등록 반월당`)",
   "`!지하철 목록` 지정 지하철역 보기",
   "`!지하철 삭제 번호` 지정 지하철역 빼기",
-  "등록한 역은 자동 교통 카드와 `!교통`에 사용돼요 · `/지하철역` 슬래시 명령도 돼요.",
+  "등록한 역은 자동 교통 보고와 `!교통`에 사용돼요 · `/지하철역` 슬래시 명령도 돼요.",
 ].join("\n");
 
-/** !도움말: 명령어 목록 카드. 켜 둔 기능에 따라 항목이 달라진다. */
+/** !도움말: 명령어 목록. 켜 둔 기능에 따라 항목이 달라진다. */
 const HELP_CARD = new Card({
   title: "📖 명령어",
   body: `그냥 메시지를 보내면 ${AGENT_SUBJECT} 일을 해요. 입력창에 \`/\`를 치면 아래 명령어를 목록에서 고를 수 있어요.`,
@@ -5064,7 +5070,7 @@ const HELP_CARD = new Card({
       name: "🛠️ 일 맡기기",
       value:
         "`!검토 할 일` 오너가 작업 → 리뷰어가 검토 → (의견이 갈리면) 중재자가 판정\n" +
-        "`!중단` 하던 작업 멈추기 (작업 중 카드의 [중단] 버튼과 같아요)\n" +
+        "`!중단` 하던 작업 멈추기 (작업 중 메시지의 [중단] 버튼과 같아요)\n" +
         `이미지를 첨부하면 ${AGENT_SUBJECT} 열어 봐요`,
     },
     { name: "⏰ 예약", value: "`!예약 [매일|평일|주말|월,수,금] HH:MM 할 일` 예약하기\n`!예약 목록` · `!예약 삭제 번호`" },
@@ -5107,7 +5113,7 @@ const HELP_CARD = new Card({
     },
     { name: "📋 확인", value: `\`!상태\` 설정과 작업 상태 · \`!모델\` 지금 쓰는 모델\n\`!사용량\` ${USAGE_LABEL} · \`!시스템\` PC 상태 · \`!보안\` 보안 점검 · \`!도움말\` 이 목록` },
     ...(TOTP_SECRET
-      ? [{ name: "🔒 잠금", value: `\`!잠금해제 인증앱코드\` 풀기 (${UNLOCK_HOURS}시간, \`!unlock\`도 됨) · \`!잠금\` 바로 잠그기` }]
+      ? [{ name: "🔒 잠금", value: `\`!잠금\` 명령어·작업·예약 멈추기(응급) · \`!잠금해제 인증앱코드\` 풀기(\`!unlock\`도 됨) · 평시엔 명령어가 코드 없이 실행돼요` }]
       : []),
     ...(REMOTE
       ? [{ name: "🖥️ 다른 기기", value: "`!기기` 목록과 상태 · `!기기 추가 이름 사용자@주소` 등록 · `!기기 삭제 이름` 삭제\n일은 말로 시키면 돼요 (명령마다 승인)" }]
@@ -5118,7 +5124,7 @@ const HELP_CARD = new Card({
             name: "⚙️ 작업하는 동안",
             value: [
               PROGRESS
-                ? `지금 하는 일을 상태 카드로 보여주고, 끝나면 지워요${PROGRESS_REPORT_SEC ? ` · 길어지면 ${fmtElapsed(PROGRESS_REPORT_SEC * 1000)}마다 진행 상황을 올려요` : ""}`
+                ? `지금 하는 일을 상태 메시지로 보여주고, 끝나면 지워요${PROGRESS_REPORT_SEC ? ` · 길어지면 ${fmtElapsed(PROGRESS_REPORT_SEC * 1000)}마다 진행 상황을 올려요` : ""}`
                 : "",
               APPROVALS ? "허용 목록에 없는 명령은 [허용] [거부] 버튼으로 물어봐요" : "",
             ]
@@ -5145,32 +5151,17 @@ export function chunk(text, size = 1900) {
   return parts.length ? parts : [""];
 }
 
-// 카드를 받아 주지 않을 때 디스코드가 돌려주는 오류: 빈 메시지(카드가 떨어져 나감), 권한 없음, 형식 오류
-const CARD_REFUSED = new Set([50006, 50013, 50035]);
 /**
  * 글이나 카드를 올린다. deliver(payload)가 실제로 보내는 함수다.
- * 비밀값을 가린 뒤 보내고, 카드를 쓸 수 없으면(embed가 false이거나 디스코드가 거절) 같은 내용을 글로 올린다.
- * 권한이 없어서 글로 올릴 때에도 버튼([중단] 등)은 그대로 단다. 버튼에는 '링크 첨부' 권한이 필요 없기 때문이다.
- * mention(사용자 ID)이 있으면 마지막 조각에서 그 사람을 부른다.
+ * 임베드는 쓰지 않는다: 카드는 같은 내용을 강조 글(**제목**, **항목** 값, -# 꼬리말)로 올려 보낸다.
+ * 비밀값을 가리고 섞인 한자를 걷어낸 뒤 보내고, 디스코드의 글자 수 제한(2,000자)을 넘지 않게 나눈다.
+ * 버튼([중단] 등)과 부르기는 마지막 조각에만 단다. mention(사용자 ID)이 있으면 마지막 조각에서 그 사람을 부른다.
  */
-export async function sendOut(deliver, out, { embed = true, mention = null } = {}) {
-  // 비밀값 가린 뒤, 디스코드에 보내기 전에 섞인 한자(중국어·일본어)를 걷어낸다 → 한글만 출력. 카드는 모든 글꼴字段에 적용.
+export async function sendOut(deliver, out, { mention = null } = {}) {
+  // 비밀값 가린 뒤, 디스코드에 보내기 전에 섞인 한자(중국어·일본어)를 걷어낸다 → 한글만 출력. 카드는 모든 글자리에 적용.
   const redacted = R(out);
   const safe = isCard(redacted) ? redacted.map((s) => stripHanja(String(s ?? ""))) : typeof redacted === "string" ? stripHanja(redacted) : redacted;
-  let buttons = [];
-  if (isCard(safe)) {
-    buttons = safe.toComponents();
-    if (embed) {
-      try {
-        return await deliver(toDiscord(safe, { mention }));
-      } catch (e) {
-        if (!CARD_REFUSED.has(e?.code)) throw e;
-        log.warn(`카드로 올리지 못해 글로 올립니다 (${e.code}): ${e.message}`);
-        buttons = []; // 디스코드가 거절한 뒤에는 가장 단순한 꼴(글만)로 올린다
-      }
-    }
-  }
-  // 글로 올린다. 디스코드의 글자 수 제한(2,000자)을 넘지 않게 나눠 올리고, 버튼과 부르기는 마지막 조각에만 단다.
+  const buttons = isCard(safe) ? safe.toComponents() : [];
   const parts = chunk(String(safe ?? ""));
   let last;
   for (let i = 0; i < parts.length; i++) {
@@ -5185,7 +5176,7 @@ export async function sendOut(deliver, out, { embed = true, mention = null } = {
  * 답장 자리가 하나뿐인 곳(슬래시 명령의 답장)에 쓰는 보내기 함수를 만든다.
  * 처음으로 올라간 조각만 first로 보내고, 그 뒤 조각은 rest로 보낸다.
  * (답장 자리를 고쳐 쓰는 식이라, 여러 조각을 모두 first로 보내면 마지막 조각만 남는다.)
- * first가 실패하면(카드를 거절당한 경우 등) 그 자리는 아직 비어 있으므로 다음 조각을 다시 first로 보낸다.
+ * first가 실패하면 그 자리는 아직 비어 있으므로 다음 조각을 다시 first로 보낸다.
  */
 export function firstThen(first, rest) {
   let used = false;
@@ -5197,7 +5188,7 @@ export function firstThen(first, rest) {
   };
 }
 
-/** !상태: 지금 설정과 이 채널의 작업 상태를 카드로 보여준다. */
+/** !상태: 지금 설정과 이 채널의 작업 상태를 보고로 보여준다. */
 export function statusReport(cid) {
   const s = sessions[cid] || {};
   const n = schedules.filter((x) => String(x.channel_id) === cid).length;
@@ -5349,7 +5340,7 @@ export function settingsSummary() {
   ].join("\n");
 }
 
-/** 지금 켜져 있는 보호 장치와 최근 수상한 일을 점검해서 카드로 보여준다 (!보안). */
+/** 지금 켜져 있는 보호 장치와 최근 수상한 일을 점검해서 보고한다 (!보안). */
 export function securityReport(now = Date.now()) {
   const ok = (v, good, bad) => `${v ? "✅" : "⚠️"} ${v ? good : bad}`;
   const tools = splitTools(ALLOWED_TOOLS);
@@ -5357,7 +5348,13 @@ export function securityReport(now = Date.now()) {
   const hasShell = anyBash || tools.some((t) => t.startsWith("Bash(")) || APPROVALS;
   const loose = isLooseFile(ENV_FILE);
   const checks = [
-    ok(unlockGate.enabled, `인증 앱 코드 잠금: 켜짐 (풀면 ${UNLOCK_HOURS}시간 유지)`, "인증 앱 코드 잠금: 꺼짐. 디스코드 계정이 도용되면 그 사람이 봇을 쓸 수 있어요. `npm run setup`으로 켜세요."),
+    ok(
+      unlockGate.enabled,
+      unlockGate.lockedManually
+        ? "인증 앱 코드 잠금: 켜짐 · 지금 !잠금 걸린 상태 (명령어·작업·예약이 멈춰 있어요 — !잠금해제 코드로 풀기)"
+        : "인증 앱 코드 잠금: 켜짐 (평시엔 명령어·작업이 코드 없이 실행돼요 · !잠금으로 응급 정지)",
+      "인증 앱 코드 잠금: 꺼짐. 디스코드 계정이 도용되면 그 사람이 봇을 쓸 수 있어요. `npm run setup`으로 켜세요.",
+    ),
     ok(REDACT_SECRETS, "비밀값 가리기: 켜짐", "비밀값 가리기: 꺼짐. 토큰이나 키가 답변에 그대로 올라올 수 있어요."),
     APPROVALS
       ? ok(unlockGate.enabled && APPROVAL_TOTP, "채팅 승인: 켜짐, 허용할 때 코드도 확인", "채팅 승인: 켜짐, 코드 확인 없음. '허용' 한 번이면 작업 폴더 밖의 명령도 실행돼요.")
@@ -5590,7 +5587,8 @@ export async function handleMessage(msg) {
   }
   if (unlockGate.enabled) {
     if (text === "!lock") {
-      unlockGate.lockAll(); // 계정 도용이 의심될 때 바로 쓰는 명령이라, 허용된 모든 사용자를 잠근다
+      unlockGate.lockAll(); // 계정 도용이 의심될 때 바로 쓰는 명령이라, 지금부터 명령·작업·예약을 모두 막는다
+      writeLockFile({ locked_manually: true }); // 재시작해도 잠긴 채로 시작한다 (응급 브레이크는 재시작으로 녹지 않는다)
       lockEpoch++; // 차례를 기다리던 작업도 시작되지 않게 한다 (시작할 때 이 번호가 달라졌는지 본다)
       pendingUnlock.clear(); // 코드를 기다리던 보관 메시지도 버린다 (다시 잠갔으므로 실행하지 않는다)
       // 하던 작업도 모두 멈춘다 (도용한 사람이 시켜 둔 작업이 잠근 뒤에도 계속 돌지 않게)
@@ -5602,9 +5600,9 @@ export async function handleMessage(msg) {
       // 검토의 단계 사이라서 지금 돌고 있는 Claude가 없는 작업도 다음 단계로 넘어가지 않게 표시해 둔다
       for (const [c, m] of locks) if (m.locked) cancelled.add(c);
       setSchedulesPaused(true, msg.authorId); // 예약 작업도 다시 풀 때까지 멈춘다
-      log.info(`잠금: user=${msg.authorId} (하던 작업 ${stopped}개 중단, 예약 작업 멈춤)`);
+      log.info(`잠금: user=${msg.authorId} (하던 작업 ${stopped}개 중단, 명령·예약 작업 멈춤)`);
       return msg.reply(
-        `🔒 잠갔어요.${stopped ? ` 하던 작업 ${stopped}개도 멈췄어요.` : ""} 예약 작업도 다시 풀 때까지 실행하지 않아요. 다시 쓰려면 \`!잠금해제 인증앱코드\`를 보내세요.`,
+        `🔒 잠갔어요.${stopped ? ` 하던 작업 ${stopped}개도 멈췄어요.` : ""} 명령어와 예약 작업도 \`!잠금해제 인증앱코드\`로 풀 때까지 실행하지 않아요.`,
       );
     }
     if (text === "!unlock" || text.startsWith("!unlock ")) {
@@ -5613,11 +5611,12 @@ export async function handleMessage(msg) {
       const code = text.slice("!unlock".length).trim();
       const r = unlockGate.unlock(msg.authorId, code);
       if (r.ok) {
-        log.info(`잠금 해제: user=${msg.authorId} (${UNLOCK_HOURS}시간)`);
+        log.info(`잠금 해제: user=${msg.authorId}`);
+        writeLockFile({ locked_manually: false });
         const wasPaused = schedulesPaused;
         setSchedulesPaused(false, msg.authorId);
         await msg.reply(
-          `🔓 ${UNLOCK_HOURS}시간 동안 풀었어요. 다 쓰면 \`!잠금\`으로 바로 잠글 수 있어요.` +
+          `🔓 풀었어요. 다 쓰면 \`!잠금\`으로 바로 잠글 수 있어요.` +
             (wasPaused && schedules.length
               ? `\n-# 멈춰 있던 예약 작업 ${schedules.length}개가 다시 실행돼요. 본인이 만든 것이 맞는지 \`!예약 목록\`으로 확인하세요.`
               : ""),
@@ -5632,18 +5631,20 @@ export async function handleMessage(msg) {
       if (r.reason === "reused") return msg.reply("이미 쓴 코드예요. 인증 앱에 새 코드가 나오면 그걸로 다시 보내세요.");
       return msg.reply("코드가 맞지 않아요. 인증 앱의 6자리 코드를 `!잠금해제 123456`처럼 보내세요.");
     }
-    if (!unlockGate.isUnlocked(msg.authorId)) {
+    // 평시에는 명령을 막지 않는다: !lock으로 잠갔을 때만 보관·코드 받는다
+    if (unlockGate.lockedManually) {
       // 6자리 숫자만 보냈다면: 잠금 해제 코드로 삼아 그 자리에서 푼다 (보류했던 메시지가 있으면 함께 실행)
       const trimmed = text.trim();
       if (/^\d{6}$/.test(trimmed)) {
         await msg.deleteSource?.().catch(() => {}); // 코드가 채팅에 남지 않게 (서버 채널에서만 가능, DM은 디스코드가 허용하지 않음)
         const r = unlockGate.unlock(msg.authorId, trimmed);
         if (r.ok) {
-          log.info(`잠금 해제(현장 코드): user=${msg.authorId} (${UNLOCK_HOURS}시간)`);
+          log.info(`잠금 해제(현장 코드): user=${msg.authorId}`);
+          writeLockFile({ locked_manually: false });
           const wasPaused = schedulesPaused;
           setSchedulesPaused(false, msg.authorId);
           await msg.reply(
-            `🔓 ${UNLOCK_HOURS}시간 동안 풀었어요. 다 쓰면 \`!잠금\`으로 바로 잠글 수 있어요.` +
+            `🔓 풀었어요. 다 쓰면 \`!잠금\`으로 바로 잠글 수 있어요.` +
               (wasPaused && schedules.length
                 ? `\n-# 멈춰 있던 예약 작업 ${schedules.length}개가 다시 실행돼요. 본인이 만든 것이 맞는지 \`!예약 목록\`으로 확인하세요.`
                 : ""),
@@ -5667,6 +5668,11 @@ export async function handleMessage(msg) {
         "🔒 봇이 잠겨 있어요. 방금 보낸 메시지를 10분 동안 보관할게요 — 인증 앱의 6자리 코드만 보내 주세요. " +
           "코드를 받으면 잠금을 풀면서 그 메시지를 바로 실행해요. (`!잠금해제 코드`로도 풀 수 있어요)",
       );
+    }
+    // 잠기지 않았는데 6자리 숫자만 오면: 해제를 기다리던 예전 생각이므로 작업으로 넘기지 않고 알려 준다
+    if (/^\d{6}$/.test(text.trim())) {
+      await msg.deleteSource?.().catch(() => {});
+      return msg.reply("🔓 봇은 지금 잠기지 않아서 코드가 필요 없어요. 하려던 일을 그대로 보내 주세요.");
     }
   }
 
@@ -5928,7 +5934,7 @@ export async function handleMessage(msg) {
         const lines = [
           `🚏 지정 정류장에 등록했어요: **${pick.name}** (ID ${pick.id})`,
           `현재 지정 정류장: ${stopsState.stops.length}/5`,
-          "자동 교통 카드와 `!교통`에 바로 반영됩니다.",
+          "자동 교통 보고와 `!교통`에 바로 반영됩니다.",
           others.length ? `다른 후보: ${others.join(" · ")} (더 정확한 이름으로 다시 등록할 수 있어요)` : "",
         ].filter(Boolean);
         return await msg.reply(R(lines.join("\n")));
@@ -6081,7 +6087,7 @@ export async function handleMessage(msg) {
         const lines = [
           `🚇 지정 지하철역에 등록했어요: **${resolved.station.name}** (${linesText} · ID ${key})`,
           `현재 지정 지하철역: ${subwayState.stations.length}/5`,
-          "자동 교통 카드와 `!교통`에 바로 반영됩니다.",
+          "자동 교통 보고와 `!교통`에 바로 반영됩니다.",
         ];
         return msg.reply(R(lines.join("\n")));
       }
@@ -6184,9 +6190,9 @@ export async function handleMessage(msg) {
   // who가 있으면(owner·reviewer·arbiter) 그 역할의 이름으로 올린다. 그럴 수 없는 곳에서는 봇 이름으로 올린다.
   // ping이 참이면, 역할 이름으로 올릴 때 마지막 조각에서 요청한 사람을 불러 알림이 가게 한다
   // (봇 이름으로 올릴 때는 답장 형태라 원래 알림이 간다).
-  // reply가 참이면(검토의 결과 카드), 다른 글이 답장 자리를 먼저 썼어도 답장으로 올려 알림이 가게 한다.
+  // reply가 참이면(검토의 결과 보고), 다른 글이 답장 자리를 먼저 썼어도 답장으로 올려 알림이 가게 한다.
   let post = async (out, who, { ping = false, reply = false } = {}) => {
-    // 조각으로 나누기 전에 가린다 (토큰·개인 키가 조각 경계에 걸리면 못 잡으므로). 카드는 나누지 않고 한 장으로 올린다
+    // 조각으로 나누기 전에 가린다 (토큰·개인 키가 조각 경계에 걸리면 못 잡으므로). 카드는 통째로 넘긴다 (나누기는 sendOut이 한다)
     const safe = R(out);
     const parts = isCard(safe) ? [safe] : chunk(safe);
     for (let i = 0; i < parts.length; i++) {
@@ -6329,7 +6335,7 @@ async function runScheduledLocked(s, cid, send, typing, status, mine, sendAs) {
     const post = async (text, who) => {
       stopTyping.pause?.(); // 보내는 동안에는 표시를 갱신하지 않음
       try {
-        const safe = R(text); // 나누기 전에 가린다 (카드는 나누지 않는다)
+        const safe = R(text); // 나누기 전에 가린다 (카드는 통째로 넘긴다)
         const parts = isCard(safe) ? [safe] : chunk(safe);
         for (let i = 0; i < parts.length; i++) {
           if (!(PERSONAS && who && sendAs && (await sendAs(who, parts[i])))) await send(parts[i]);
@@ -6374,7 +6380,7 @@ async function start() {
   const {
     Client, GatewayIntentBits, Partials, Events, ChannelType,
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, MessageFlags,
-    ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits, ActivityType,
+    ModalBuilder, TextInputBuilder, TextInputStyle, ActivityType,
   } = await import("discord.js");
 
   // 자동 환영·자동 역할·퇴장 기록을 쓸 때만 Server Members Intent를 요청한다
@@ -6479,26 +6485,12 @@ async function start() {
     return stop;
   };
 
-  /**
-   * 이 채널에 카드(임베드)를 올릴 수 있는지.
-   * 서버 채널에서 봇에 '링크 첨부' 권한이 없으면 카드가 보이지 않으므로, 그런 곳에서는 같은 내용을 글로 올린다.
-   */
-  const canEmbed = (channel) => {
-    try {
-      if (!channel?.guild) return true; // DM
-      return channel.permissionsFor(client.user)?.has(PermissionFlagsBits.EmbedLinks) ?? true;
-    } catch {
-      return true;
-    }
-  };
-
-  /** 진행 상황 메시지(상태 카드)를 올린다. 돌려주는 것으로 고치거나 지운다. */
+  /** 진행 상황 메시지(상태 표시)를 올린다. 돌려주는 것으로 고치거나 지운다. */
   const sendStatus = async (channel, view) => {
-    const embed = canEmbed(channel);
-    const m = await sendOut((p) => channel.send(p), view, { embed });
+    const m = await sendOut((p) => channel.send(p), view);
     return {
-      // 글과 카드를 오가며 고쳐도 앞의 것이 남지 않게, 고칠 때는 카드와 버튼을 먼저 비운다
-      edit: (v) => sendOut((p) => m.edit({ embeds: [], components: [], ...p }), v, { embed }),
+      // 고칠 때 예전 버튼이 남지 않게, 버튼을 먼저 비운 뒤 새 내용을 쓴다
+      edit: (v) => sendOut((p) => m.edit({ components: [], ...p }), v),
       remove: () => m.delete(),
     };
   };
@@ -6525,8 +6517,8 @@ async function start() {
             await i.reply({ content: "이 버튼은 봇 사용이 허용된 사람만 누를 수 있어요.", flags: MessageFlags.Ephemeral }).catch(() => {});
             return false;
           }
-          // 작업 도중에 !lock으로 잠갔으면, 그 뒤에는 '거부'만 누를 수 있다
-          if (i.customId === "approve" && unlockGate.enabled && !unlockGate.isUnlocked(i.user.id)) {
+          // 작업 도중에 !lock으로 잠갔으면, 그 뒤에는 '거부'만 누를 수 있다 (평시 잠금 검사는 하지 않는다)
+          if (i.customId === "approve" && unlockGate.lockedManually) {
             log.warn(`승인 버튼 거부(잠김): user=${i.user.id} channel=${channel.id}`);
             await i.reply({ content: "봇이 잠겨 있어서 허용할 수 없어요. 채팅에 6자리 코드만 보내거나 `!잠금해제 코드`로 푼 뒤 다시 누르세요.", flags: MessageFlags.Ephemeral }).catch(() => {});
             return false;
@@ -6716,7 +6708,7 @@ async function start() {
       log.info(`자율 학습(v1): ${AUTO_LEARN_INTERVAL_MIN}분마다 최대 ${AUTO_LEARN_BATCH}개 · 하루 최대 ${AUTO_LEARN_DAILY_MAX}개 · 대화 ${AUTO_LEARN_IDLE_MIN}분 유휴 후 실행`);
     }
 
-    // 실시간 날씨: 켜져 있으면 1분마다 확인해, WEATHER_INTERVAL_HOURS시간 구간이 바뀌면 지정 채널에 카드를 보낸다.
+    // 실시간 날씨: 켜져 있으면 1분마다 확인해, WEATHER_INTERVAL_HOURS시간 구간이 바뀌면 지정 채널에 보고를 보낸다.
     // 처음 켰을 때(또는 그 구간에 아직 안 보냈을 때)는 바로 한 번 보낸다.
     if (WEATHER_CHANNEL_ID) {
       let weatherSending = false;
@@ -6732,7 +6724,7 @@ async function start() {
             log.warn(`날씨 채널을 찾지 못했어요: ${WEATHER_CHANNEL_ID}`);
             return;
           }
-          await sendOut((payload) => channel.send(payload), weatherCard(report, { intervalHours: WEATHER_INTERVAL_HOURS }), { embed: canEmbed(channel) });
+          await sendOut((payload) => channel.send(payload), weatherCard(report, { intervalHours: WEATHER_INTERVAL_HOURS }));
           weatherState.lastKey = key;
           weatherState.sentAt = new Date().toISOString();
           weatherState.place = report.place;
@@ -6749,7 +6741,7 @@ async function start() {
       log.info(`실시간 날씨: ${WEATHER_LOCATION} · ${WEATHER_INTERVAL_HOURS}시간마다 자동 전송`);
     }
 
-    // 대구 버스·지하철 실시간: 켜져 있으면 1분마다 확인해, TRANSIT_INTERVAL_HOURS시간 구간이 바뀌면 지정 채널에 카드를 보낸다.
+    // 대구 버스·지하철 실시간: 켜져 있으면 1분마다 확인해, TRANSIT_INTERVAL_HOURS시간 구간이 바뀌면 지정 채널에 보고를 보낸다.
     if (TRANSIT_CHANNEL_ID) {
       let transitSending = false;
       const sendTransitUpdate = async () => {
@@ -6769,7 +6761,7 @@ async function start() {
             log.warn(`교통 채널을 찾지 못했어요: ${TRANSIT_CHANNEL_ID}`);
             return;
           }
-          await sendOut((payload) => channel.send(payload), transitCard(report, { intervalHours: TRANSIT_INTERVAL_HOURS }), { embed: canEmbed(channel) });
+          await sendOut((payload) => channel.send(payload), transitCard(report, { intervalHours: TRANSIT_INTERVAL_HOURS }));
           transitState.lastKey = key;
           transitState.sentAt = new Date().toISOString();
           transitState.bus = report.busStops.filter((s) => s.ok).map((s) => s.label);
@@ -6808,9 +6800,9 @@ async function start() {
           const detailCommits = (hasNew ? report.newCommits : report.commits).slice(0, UPDATE_SHOW_LIMIT);
           const details = await fetchUpdateDetails({ cwd: BOT_DIR, commits: detailCommits });
           const detailCards = updateDetailCards(details, { fetchedAt: report.fetchedAt });
-          await sendOut((payload) => channel.send(payload), updateCard(report, { intervalHours: UPDATE_INTERVAL_HOURS }), { embed: canEmbed(channel) });
+          await sendOut((payload) => channel.send(payload), updateCard(report, { intervalHours: UPDATE_INTERVAL_HOURS }));
           for (const detail of detailCards) {
-            await sendOut((payload) => channel.send(payload), detail, { embed: canEmbed(channel) });
+            await sendOut((payload) => channel.send(payload), detail);
           }
           updateState.lastKey = key;
           updateState.lastHash = report.commits[0].hash;
@@ -6828,7 +6820,7 @@ async function start() {
       log.info(`봇 업데이트 내역: 1분마다 새 커밋 확인 · ${UPDATE_INTERVAL_HOURS}시간마다 정기 전송`);
     }
 
-    // 학습 보고: 정해진 시간 구간마다 새로 배운 지식·학습 활동을 지정한 채널에 카드로 보낸다.
+    // 학습 보고: 정해진 시간 구간마다 새로 배운 지식·학습 활동을 지정한 채널에 보고로 보낸다.
     if (LEARNING_CHANNEL_ID) {
       let learningReportSending = false;
       const sendLearningReport = async () => {
@@ -6851,9 +6843,9 @@ async function start() {
             autonomyLimits: { intervalMin: AUTO_LEARN_INTERVAL_MIN, batch: AUTO_LEARN_BATCH, dailyMax: AUTO_LEARN_DAILY_MAX },
           });
           const detailCards = learningReportDetailCards(learning, { since, now, limit: LEARNING_REPORT_MAX_ITEMS, intervalHours: LEARNING_REPORT_INTERVAL_HOURS });
-          await sendOut((payload) => channel.send(payload), card, { embed: canEmbed(channel) });
+          await sendOut((payload) => channel.send(payload), card);
           for (const detail of detailCards) {
-            await sendOut((payload) => channel.send(payload), detail, { embed: canEmbed(channel) });
+            await sendOut((payload) => channel.send(payload), detail);
           }
           learningReportState.lastKey = key;
           learningReportState.lastSentAt = now.toISOString();
@@ -6912,7 +6904,7 @@ async function start() {
                   intervalHours: BACKUP_INTERVAL_HOURS, keep: BACKUP_KEEP, maxAgeDays: BACKUP_MAX_AGE_DAYS,
                   maxTotalBytes: BACKUP_MAX_TOTAL_MB * 1024 * 1024, now: new Date(),
                 });
-                await sendOut((payload) => channel.send(payload), card, { embed: canEmbed(channel) });
+                await sendOut((payload) => channel.send(payload), card);
               },
               log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
               state: backupState,
@@ -6945,7 +6937,7 @@ async function start() {
       for (const s of due) {
         (async () => {
           const channel = await client.channels.fetch(String(s.channel_id));
-          await runScheduled(s, (t) => sendOut((p) => channel.send(p), t, { embed: canEmbed(channel) }), () => startTyping(channel), {
+          await runScheduled(s, (t) => sendOut((p) => channel.send(p), t), () => startTyping(channel), {
             status: (t) => sendStatus(channel, t),
             sendAs: (who, t) => sendAs(channel, who, t),
             batch,
@@ -7042,8 +7034,8 @@ async function start() {
           contentType: a.contentType,
           download: () => downloadAttachment(a.url),
         })),
-        reply: (t) => sendOut((p) => message.reply(p), t, { embed: canEmbed(message.channel) }),
-        send: (t) => sendOut((p) => message.channel.send(p), t, { embed: canEmbed(message.channel) }),
+        reply: (t) => sendOut((p) => message.reply(p), t),
+        send: (t) => sendOut((p) => message.channel.send(p), t),
         // !unlock 코드가 채팅에 남지 않게 (서버 채널에서 '메시지 관리' 권한이 있을 때만 됨)
         deleteSource: () => (message.inGuild() ? message.delete() : Promise.resolve()),
         typing: () => startTyping(message.channel),
@@ -7109,17 +7101,17 @@ async function start() {
     }
   }
 
-  /** 상태 카드의 [중단] 버튼: 누른 채널에서 하던 작업을 멈춘다 (!중단과 같다). */
+  /** 진행 상황 메시지의 [중단] 버튼: 누른 채널에서 하던 작업을 멈춘다 (!중단과 같다). */
   const onStopButton = async (it) => {
     if (!ALLOWED_USER_IDS.has(it.user.id)) {
       log.warn(`중단 버튼 거부: user=${it.user.id} channel=${it.channelId}`);
       return it.reply({ content: "이 버튼은 봇 사용이 허용된 사람만 누를 수 있어요.", flags: MessageFlags.Ephemeral });
     }
-    if (unlockGate.enabled && !unlockGate.isUnlocked(it.user.id)) {
+    if (unlockGate.lockedManually) {
       log.warn(`중단 버튼 거부(잠김): user=${it.user.id} channel=${it.channelId}`);
       return it.reply({ content: "봇이 잠겨 있어요. 채팅에 6자리 코드만 보내거나 `!잠금해제 코드`로 푼 뒤 다시 누르세요.", flags: MessageFlags.Ephemeral });
     }
-    await it.deferUpdate(); // 눌렀다는 것만 알린다. 상태 카드는 작업이 멈추면서 지워진다
+    await it.deferUpdate(); // 눌렀다는 것만 알린다. 상태 메시지는 작업이 멈추면서 지워진다
     log.info(`중단 버튼: user=${it.user.id} channel=${it.channelId}`);
     if (!(await cancelRun(it.channelId))) {
       await it.followUp({ content: "이미 끝난 작업이에요.", flags: MessageFlags.Ephemeral }).catch(() => {});
@@ -7156,7 +7148,6 @@ async function start() {
       const isTask = it.commandName === "작업" || it.commandName === "검토";
       await it.deferReply(secret ? { flags: MessageFlags.Ephemeral } : {});
       const channel = it.channel ?? (await client.channels.fetch(it.channelId).catch(() => null));
-      const embed = channel ? canEmbed(channel) : true;
       // 슬래시 명령의 답장 창구는 15분만 쓸 수 있다. 오래 걸리는 작업은 먼저 받았다고 답하고, 결과는 채널에 올린다.
       const started = Date.now();
       let first = true;
@@ -7170,12 +7161,11 @@ async function start() {
       const out = async (t) => {
         if (first && Date.now() - started < 14 * 60_000) {
           first = false;
-          // 슬래시 답장에는 권한과 상관없이 카드를 쓸 수 있다.
           // 글이 길어 여러 조각으로 나뉘면 첫 조각만 답장 자리에 쓰고 나머지는 이어서 올린다.
           return sendOut(firstThen((p) => it.editReply(p), more), t);
         }
         first = false;
-        return sendOut(more, t, { embed: secret || embed }); // 나만 보이는 답장에는 권한과 상관없이 카드를 쓸 수 있다
+        return sendOut(more, t);
       };
       const member = it.guild ? it.member ?? (await it.guild.members.fetch(it.user.id).catch(() => null)) : null;
       await handleMessage({
@@ -7217,7 +7207,7 @@ async function start() {
     log.info(`종료 신호(${sig}): ${running.size ? `하던 작업 ${running.size}개를 멈추고 ` : ""}봇을 끕니다.`);
     try {
       const stopped = await stopAllRuns();
-      // 멈춘 작업이 상태 카드를 지우고 '중단됨'을 올릴 시간을 잠깐 준다
+      // 멈춘 작업이 상태 메시지를 지우고 '중단됨'을 올릴 시간을 잠깐 준다
       if (stopped) {
         const until = Date.now() + 3000;
         while (Date.now() < until && [...locks.values()].some((m) => m.locked)) await sleep(100);

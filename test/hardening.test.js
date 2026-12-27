@@ -161,9 +161,11 @@ test("!lock으로 잠그면 예약 작업도 멈추고, 풀면 다시 돈다 (�
   const sent = [];
   const sched = { id: 99, channel_id: "c9", prompt: "예약 작업" };
   assert.equal(await bot.runScheduled(sched, async (t) => sent.push(t)), true, "잠그기 전에는 실행");
-  assert.match(await say("!lock"), /예약 작업도 다시 풀 때까지 실행하지 않아요/);
+  assert.match(await say("!lock"), /예약 작업도.*풀 때까지 실행하지 않아요/);
   assert.equal(bot.areSchedulesPaused(), true);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, "state", "lock.json"), "utf8")).schedules_paused, true);
+  const locked = JSON.parse(fs.readFileSync(path.join(tmp, "state", "lock.json"), "utf8"));
+  assert.equal(locked.schedules_paused, true);
+  assert.equal(locked.locked_manually, true, "응급 잠김은 껐다 켜도 유지되게 파일에 남김");
   const n = sent.length;
   assert.equal(await bot.runScheduled(sched, async (t) => sent.push(t)), false, "잠근 뒤에는 실행하지 않음");
   assert.equal(sent.length, n, "채널에 아무것도 올리지 않음");
@@ -171,7 +173,9 @@ test("!lock으로 잠그면 예약 작업도 멈추고, 풀면 다시 돈다 (�
   assert.match(r, /풀었어요/);
   assert.match(r, /멈춰 있던 예약 작업 1개가 다시 실행돼요.*!예약 목록/s);
   assert.equal(bot.areSchedulesPaused(), false);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, "state", "lock.json"), "utf8")).schedules_paused, false);
+  const unlocked = JSON.parse(fs.readFileSync(path.join(tmp, "state", "lock.json"), "utf8"));
+  assert.equal(unlocked.schedules_paused, false);
+  assert.equal(unlocked.locked_manually, false, "풀면 잠김 표시도 파일에서 사라짐");
   assert.equal(await bot.runScheduled(sched, async (t) => sent.push(t)), true);
 });
 

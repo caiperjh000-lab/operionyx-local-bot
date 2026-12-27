@@ -1,4 +1,4 @@
-// 디스코드 카드(임베드)와 버튼: 디스코드 없이, 보낼 내용이 디스코드의 제한에 맞는지 확인한다
+// 디스코드 보고서(강조 글)와 버튼: 디스코드 없이, 보낼 내용이 디스코드의 제한에 맞는지 확인한다
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -60,6 +60,7 @@ function checkPayload(p, where) {
   assert.ok((p.content ?? "") !== "" || (p.embeds || []).length, `${where}: 빈 메시지는 보낼 수 없음`);
 }
 
+// 카드 구조 → 임베드 꼴 변환. 디스코드에는 이제 임베드를 보내지 않지만, 화면 기준 파일과 시험이 카드 내용을 볼 때 쓰는 꼴이다.
 test("카드는 디스코드 임베드로 바뀌고, 제한을 넘는 부분은 잘린다", () => {
   const big = new Card({
     title: "제".repeat(400),
@@ -81,6 +82,7 @@ test("카드는 디스코드 임베드로 바뀌고, 제한을 넘는 부분은 
   checkPayload(toDiscord(new Card({})), "빈 카드도 보낼 수 있는 꼴");
 });
 
+// 이제 모든 보고가 이 글(Card.toString)로 디스코드에 올라간다 — 임베드 대신 강조 글(**제목**, -# 꼬리말).
 test("카드를 쓸 수 없는 곳에서는 같은 내용을 글로 쓴다", () => {
   const card = new Card({ title: "제목", body: "본문", fields: [{ name: "한 줄", value: "값" }, { name: "여러 줄", value: "1\n2" }], footer: "꼬리말" });
   assert.equal(String(card), "**제목**\n본문\n**한 줄** 값\n**여러 줄**\n1\n2\n-# 꼬리말");
@@ -120,6 +122,7 @@ async function ask(text, channelId = "cards-1") {
   return out;
 }
 
+// 명령의 답은 카드 구조로 오고, 디스코드에는 sendOut이 같은 내용을 강조 글로 보낸다.
 test("명령의 답은 카드로 오고, 디스코드 제한에 맞는다", async () => {
   for (const cmd of ["!도움말", "!상태", "!사용량", "!맥락", "!시스템", "!보안"]) {
     const [first, ...rest] = await ask(cmd);
@@ -164,18 +167,20 @@ test("예약 목록: 있으면 카드, 없으면 한 줄, 너무 길면 글", as
   assert.equal(sent.map((p) => p.content).join(""), long, "빠진 글자가 없음");
 });
 
+// 톤(색)은 카드 구조와 화면 기준 파일에 남고, 디스코드에는 제목·본문·꼬리말(작은 글) 강조 글로 올라간다.
 test("검토 결과 카드: 완료·미완료·중단을 색으로 구분", () => {
-  const tone = (code) => toDiscord(bot.outcomeCard(code)).embeds[0].color;
+  const tone = (code) => toDiscord(bot.outcomeCard(code)).embeds[0].color; // 카드 구조의 톤 (화면 기준 파일이 쓴다)
   for (const c of ["approved", "accepted", "fixed"]) assert.equal(tone(c), COLORS.ok, c);
   for (const c of ["escalated", "no_ruling", "no_arbiter", "not_fixed", "unverified", "unchecked", "review_failed"]) assert.equal(tone(c), COLORS.warn, c);
   for (const c of ["fix_failed", "owner_failed"]) assert.equal(tone(c), COLORS.error, c);
   assert.equal(tone("cancelled"), COLORS.muted);
-  assert.equal(bot.outcomeCard(""), null, "검토를 생략했으면 카드도 없음");
+  assert.equal(bot.outcomeCard(""), null, "검토를 생략했으면 보고서도 없음");
   for (const c of ["approved", "escalated", "cancelled", "fix_failed"]) {
     const card = bot.outcomeCard(c, { reviews: 2, fixes: 1, ms: 125_000 });
     checkPayload(toDiscord(card), c);
-    assert.equal(String(card), bot.outcomeLine(c), "글로는 예전의 한 줄 그대로");
-    assert.equal(toDiscord(card).embeds[0].footer.text, "검토 2회 · 수정 1회 · 걸린 시간 2분 5초");
+    const text = String(card);
+    assert.ok(text.startsWith("**") && text.includes("**\n"), `${c}: 제목은 굵은 글씨`);
+    assert.ok(text.includes("-# 검토 2회 · 수정 1회 · 걸린 시간 2분 5초"), `${c}: 횟수·시간은 꼬리말(작은 글)`);
   }
   assert.match(bot.outcomeLine("cancelled"), /^🛑 \*\*작업 중단\*\*/);
   assert.doesNotMatch(bot.outcomeLine("cancelled"), /작업 완료/);
@@ -199,8 +204,12 @@ test("작업 중 상태 카드: 역할 색, 최근 단계, [중단] 버튼", asy
   assert.equal(d.embeds[0].description, "✓ 읽기: `src/a_b*.js`\n▸ mcp\\_\\_x\\_\\_y", "지난 단계는 ✓, 지금 단계는 ▸. 경로는 코드 글씨로, 꾸밈 문자는 그대로 보이게");
   assert.match(d.embeds[0].footer.text, /^2단계 · \d+초$/);
   assert.deepEqual(d.components[0].components.map((b) => [b.custom_id, b.label, b.style]), [[bot.STOP_BUTTON_ID, "중단", 4]]);
+  // 디스코드에는 이 카드 대신 압축 글이 올라간다: 역할 이름·단계 수·경과 시간, 단계는 작은 글씨로
+  const text = String(card);
+  assert.match(text, /^⚙️ \*\*리뷰어 검토 중\*\* · 2단계 · \d+초\n-# 읽기: src\/a_b\*\.js\n-# mcp__x__y$/, "올라가는 글");
 });
 
+// 이제 카드는 항상 글로 올라간다: 임베드도, 거절했을 때의 뒤처리도 없다. 버튼과 부르기는 마지막 조각에만.
 test("카드 올리기: 카드를 쓸 수 있으면 카드로, 권한이 없으면 글과 버튼으로, 디스코드가 거절하면 글로", async () => {
   const stop = { id: bot.STOP_BUTTON_ID, label: "중단", style: "danger", emoji: "🛑" };
   const card = new Card({ title: "⚙️ 작업 중", body: "▸ 읽기", footer: "1단계 · 3초", buttons: [stop], text: "⚙️ **작업 중** · 1단계 · 3초" });
@@ -215,64 +224,46 @@ test("카드 올리기: 카드를 쓸 수 있으면 카드로, 권한이 없으�
     };
     return { sent, deliver };
   };
-  const refuse = (code) => (p) => (p.embeds?.length ? Object.assign(new Error("Missing Permissions"), { code }) : null);
 
   // 글은 그대로
   let d = fake();
   await bot.sendOut(d.deliver, "안녕", { mention: "42" });
   assert.deepEqual(d.sent, [{ content: "안녕\n-# <@42>" }]);
 
-  // 카드를 쓸 수 있는 곳: 카드 한 장 (버튼 포함)
+  // 카드: 따로 정한 글(text)로 올리고, [중단] 버튼은 그대로 단다. 임베드는 보내지 않는다.
   d = fake();
   assert.deepEqual(await bot.sendOut(d.deliver, card), { id: 1 }, "보낸 메시지를 돌려준다 (나중에 고치거나 지우는 데 씀)");
   assert.equal(d.sent.length, 1);
-  checkPayload(d.sent[0], "카드");
-  assert.equal(d.sent[0].embeds[0].title, "⚙️ 작업 중");
-  assert.equal(d.sent[0].components[0].components[0].custom_id, bot.STOP_BUTTON_ID);
-
-  // '링크 첨부' 권한이 없는 채널: 같은 내용을 글로 올리되, [중단] 버튼은 그대로 단다
-  d = fake();
-  await bot.sendOut(d.deliver, card, { embed: false });
-  assert.equal(d.sent.length, 1);
+  checkPayload(d.sent[0], "보고");
   assert.equal(d.sent[0].content, "⚙️ **작업 중** · 1단계 · 3초");
-  assert.equal(d.sent[0].embeds, undefined, "카드는 보내지 않음");
+  assert.equal(d.sent[0].embeds, undefined, "임베드는 보내지 않음");
   assert.deepEqual(d.sent[0].components[0].components.map((b) => [b.custom_id, b.label]), [[bot.STOP_BUTTON_ID, "중단"]]);
-  checkPayload(d.sent[0], "글 + 버튼");
 
-  // 버튼이 없는 카드는 글만
+  // text가 없는 카드: **제목**, 본문, **항목** 값, -# 꼬리말 꼴의 강조 글
   d = fake();
-  await bot.sendOut(d.deliver, new Card({ title: "제목", body: "본문" }), { embed: false, mention: "42" });
-  assert.deepEqual(d.sent, [{ content: "**제목**\n본문\n-# <@42>" }]);
+  await bot.sendOut(d.deliver, new Card({ title: "제목", body: "본문", fields: [{ name: "한 줄", value: "값" }], footer: "꼬리말" }), { mention: "42" });
+  assert.deepEqual(d.sent, [{ content: "**제목**\n본문\n**한 줄** 값\n-# 꼬리말\n-# <@42>" }]);
 
   // 긴 내용은 나눠 올리고, 부르기와 버튼은 마지막 조각에만
   d = fake();
-  await bot.sendOut(d.deliver, new Card({ title: "긴 글", body: "가".repeat(4000), buttons: [stop] }), { embed: false, mention: "42" });
+  await bot.sendOut(d.deliver, new Card({ title: "긴 글", body: "가".repeat(4000), buttons: [stop] }), { mention: "42" });
   assert.equal(d.sent.length, 3);
   for (const p of d.sent) checkPayload(p, "나눠 올린 글");
   assert.deepEqual(d.sent.map((p) => !!p.components), [false, false, true]);
   assert.deepEqual(d.sent.map((p) => p.content.includes("<@42>")), [false, false, true]);
 
-  // 디스코드가 카드를 거절하면(권한 없음, 형식 오류, 빈 메시지) 글만 다시 올린다
-  for (const code of [50013, 50035, 50006]) {
-    d = fake(refuse(code));
-    await bot.sendOut(d.deliver, card);
-    assert.deepEqual(d.sent, [{ content: "⚙️ **작업 중** · 1단계 · 3초" }], `오류 ${code}: 글만`);
-  }
-
-  // 그 밖의 오류(연결 끊김 등)는 숨기지 않는다
+  // 오류(연결 끊김 등)는 숨기지 않는다
   d = fake(() => Object.assign(new Error("Unknown Channel"), { code: 10003 }));
   await assert.rejects(bot.sendOut(d.deliver, card), /Unknown Channel/);
   assert.equal(d.sent.length, 0);
 
-  // 올리기 직전에 비밀값을 가린다 (카드로 올릴 때도, 글로 올릴 때도)
+  // 올리기 직전에 비밀값을 가린다 (카드든 글이든)
   const key = "sk-ant-api03-" + "B".repeat(40);
-  for (const embed of [true, false]) {
-    d = fake();
-    await bot.sendOut(d.deliver, new Card({ title: "결과", body: `키는 ${key}` }), { embed });
-    await bot.sendOut(d.deliver, `키는 ${key}`, { embed });
-    assert.equal(d.sent.length, 2);
-    assert.doesNotMatch(JSON.stringify(d.sent), /sk-ant-api03/);
-  }
+  d = fake();
+  await bot.sendOut(d.deliver, new Card({ title: "결과", body: `키는 ${key}` }));
+  await bot.sendOut(d.deliver, `키는 ${key}`);
+  assert.equal(d.sent.length, 2);
+  assert.doesNotMatch(JSON.stringify(d.sent), /sk-ant-api03/);
 });
 
 test("sendOut: 나가는 글·카드에 섞인 한자(중국어·일본어)를 지운다 — 한글만 출력", async () => {
@@ -287,19 +278,13 @@ test("sendOut: 나가는 글·카드에 섞인 한자(중국어·일본어)를 �
   assert.ok(!CJK.test(text), `글에 한자가 남으면 안 됨: ${text}`);
   assert.ok(text.includes("오늘") && text.includes("Seoul") && text.includes("입니다"), `한국어·영문은 남아야 함: ${text}`);
 
-  // 카드(글로 올릴 때): 제목·본문의 한자를 지운다
+  // 카드: 제목·본문의 한자를 지운다 (이제 카드는 항상 글로 올라간다)
   sent.length = 0;
-  await bot.sendOut(deliver, new Card({ title: "작업 結果", body: "완료 東京 travel 82" }), { embed: false });
+  await bot.sendOut(deliver, new Card({ title: "작업 結果", body: "완료 東京 travel 82" }));
   const cardText = sent.at(-1).content;
   assert.ok(!CJK.test(cardText), `카드에 한자가 남으면 안 됨: ${cardText}`);
   assert.ok(cardText.includes("작업") && cardText.includes("완료") && cardText.includes("travel"), `한국어·영문은 남아야 함: ${cardText}`);
-
-  // 카드(embed로 올릴 때): 임베드 제목·본문의 한자를 지운다
-  sent.length = 0;
-  await bot.sendOut(deliver, new Card({ title: "작업 結果", body: "완료 東京 travel" }), { embed: true });
-  const embed = sent.at(-1).embeds[0];
-  assert.ok(!CJK.test(`${embed.title}${embed.description}`), `임베드에 한자가 남으면 안 됨: ${embed.title}${embed.description}`);
-  assert.ok(embed.description.includes("travel"), `영문은 남아야 함: ${embed.description}`);
+  assert.equal(sent.at(-1).embeds, undefined, "임베드는 보내지 않음");
 });
 
 test("긴 글은 카드가 아니어도 나눠 올리고, 슬래시 답장에서는 첫 조각만 답장 자리에 쓴다", async () => {
@@ -320,7 +305,7 @@ test("긴 글은 카드가 아니어도 나눠 올리고, 슬래시 답장에서
   assert.equal(follow.length, 2);
   assert.equal([...slot, ...follow].map((p) => p.content).join(""), long);
 
-  // 답장 자리가 카드를 거절하면, 글로 바꾼 첫 조각을 다시 답장 자리에 쓴다 ('생각 중…'이 남지 않게)
+  // 답장 자리가 임베드 꼴을 받으면 버그이다 (이제 카드는 처음부터 글로 나간다): first가 던지면 시험이 실패한다
   slot = [];
   follow = [];
   const first = async (p) => {

@@ -51,9 +51,9 @@ test("서버급 보안: TOTP 재사용 방지와 실패·잠금 상태가 재시
   const state = g1.exportState();
   assert.equal(state.usedCounter, totpCounter(t));
 
-  // 새 인스턴스(재시작): 같은 코드는 다시 쓸 수 없고, 풀린 상태는 이어지지 않는다
+  // 새 인스턴스(재시작): 같은 코드는 다시 쓸 수 없고, '풀린 세션'은 이어지지 않는다 (평시엔 잠기지 않으므로 명령은 바로 실행된다)
   const g2 = new UnlockGate({ secret: SECRET, state, now: () => t });
-  assert.equal(g2.isUnlocked("u1"), false, "재시작하면 항상 잠긴 상태로 시작");
+  assert.equal(g2.isUnlocked("u1"), false, "재시작해도 풀린 세션은 이어지지 않음");
   assert.equal(g2.check("u1", code).reason, "reused");
 
   // 5번 틀려 잠긴 상태도 재시작 뒤 그대로 막힌다
@@ -108,6 +108,8 @@ test("서버급 보안: 봇의 인증 상태가 lock.json에 저장되고 예약
   await bot.handleMessage(msg);
   assert.match(replies.join("\n"), /잠갔어요/);
   assert.equal(JSON.parse(fs.readFileSync(lockFile, "utf8")).schedules_paused, true);
+  // 응급 브레이크는 재시작으로 녹지 않게 잠김 표시도 파일에 남긴다 (!unlock 하면 False로 바뀜)
+  assert.equal(JSON.parse(fs.readFileSync(lockFile, "utf8")).locked_manually, true);
   bot.unlockGate.check("1", "000000");
   const pausedAfterFail = JSON.parse(fs.readFileSync(lockFile, "utf8"));
   assert.equal(pausedAfterFail.schedules_paused, true, "예약 일시정지 상태 유지");

@@ -110,7 +110,9 @@ test("리뷰어가 승인하면 중재 없이 끝난다", { skip }, async () => 
   assert.match(by(r, "owner"), /오너 작업 결과/, "오너 이름으로 올라옴");
   assert.match(by(r, "reviewer"), /리뷰어 검토 1차 · ✅ 승인/, "리뷰어 이름으로, 판정은 한국어로 올라옴");
   assert.doesNotMatch(r.all, /VERDICT:|RULING:|PROGRESS:|CHECK:/, "봇이 읽는 판정 줄은 사람에게 보여주지 않음");
-  assert.match(r.all, /✅ \*\*작업 완료\*\* · 리뷰어가 승인했어요/);
+  // 결과 보고는 임베드 없이 강조 글: 제목은 굵게, 횟수·시간은 꼬리말(작은 글)로
+  assert.match(r.all, /\*\*✅ 작업 완료\*\*/);
+  assert.match(r.all, /리뷰어가 승인했어요/);
 });
 
 test("진전 없음 → 중재자 ACCEPT", { skip }, async () => {
@@ -203,7 +205,7 @@ test("단계 사이에 중단하면 다음 단계로 넘어가지 않는다", { 
   });
   assert.equal(stopped, true, "돌고 있는 Claude가 없어도 중단을 받아 준다");
   assert.deepEqual(r.roles, ["owner", "review"], "오너의 다음 작업을 시작하지 않음");
-  assert.match(r.all, /🛑 \*\*작업 중단\*\*/);
+  assert.match(r.all, /\*\*🛑 작업 중단\*\*/);
   assert.doesNotMatch(r.all, /작업 완료/);
   assert.equal(bot.cancelled.has(cid), false, "중단 표시는 그 작업에서 끝난다");
 
@@ -225,7 +227,7 @@ test("봇을 끄는 중에는 Claude를 새로 띄우지 않는다", { skip }, a
   try {
     const review = await run(script);
     assert.deepEqual(review.roles, [], "검토 작업: Claude를 한 번도 띄우지 않음");
-    assert.match(review.all, /🛑 \*\*작업 중단\*\*/);
+    assert.match(review.all, /\*\*🛑 작업 중단\*\*/);
     const plain = await run(script, { text: "calc.js 설명해줘" });
     assert.deepEqual(plain.roles, [], "보통 작업도 마찬가지");
     assert.match(plain.all, /🛑 중단됨/);

@@ -1,4 +1,5 @@
-// 인증 앱 코드 잠금을 켰을 때 봇이 명령을 막는지 시험: npm test
+// 인증 앱 코드 잠금(응급 브레이크 !lock)이 명령을 막는지 시험: npm test
+// 보안 안전 기준: 평시에는 잠그지 않는다(명령어·작업은 코드 없이 실행). !lock으로 잠갔을 때만 막고, 코드로만 푼다.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -44,22 +45,56 @@ function fakeMsg(text, authorId = "1") {
   };
 }
 
+// 잠긴 상태(응급 브레이크)로 되돌린다: 앞 시험의 잠금 상태에 영향받지 않게 매 시험이 스스로 잠근다
+const lockNow = async () => {
+  const m = fakeMsg("!lock");
+  await bot.handleMessage(m.msg);
+  assert.match(m.replies[0], /잠갔어요/);
+};
+
+// 게이트를 '평시(잠기지 않음)'로 되돌린다. 코드는 쓰지 않는다 — 코드 칸(usedCounter)은 모든 시험이 공용이라
+// 앞 시험이 쓴 코드 칸에 또 같은 칸 코드를 보내면 '재사용'으로 거부된다. 잠금/해제 흐름 자체는 아래 시험들이 확인한다.
+const unlockDirect = () => {
+  bot.unlockGate.manual = false;
+  bot.unlockGate.until.clear();
+  bot.unlockGate.fails.clear();
+  bot.unlockGate.usedCounter = -1;
+};
+
 test("잠긴 상태에서는 작업·명령을 받지 않음", async () => {
+  // 평시(재시작 직후)에는 잠기지 않는다: 코드가 없어도 명령어가 바로 실행된다
+  assert.equal(bot.unlockGate.lockedManually, false, "평시에는 !lock으로 잠가기 전이라 명령을 막지 않음");
+  const free = fakeMsg("!status");
+  await bot.handleMessage(free.msg);
+  assert.equal(free.replies.length, 1);
+  assert.doesNotMatch(free.replies[0], /잠겨 있어요/);
+  // !lock(응급 브레이크)을 걸면 그때부터 명령어·작업을 받지 않는다
+  await lockNow();
   for (const text of ["파일 정리해줘", "!status", "!schedule 09:00 백업", "!reset"]) {
     const m = fakeMsg(text);
     await bot.handleMessage(m.msg);
     assert.equal(m.replies.length, 1, text);
     assert.match(m.replies[0], /잠겨 있어요/, text);
   }
+  // 풀리면 다시 받는다 (코드 칸을 쓰지 않게 게이트를 직접 되돌린다)
+  unlockDirect();
+  const afterUnlock = fakeMsg("!status");
+  await bot.handleMessage(afterUnlock.msg);
+  assert.doesNotMatch(afterUnlock.replies[0], /잠겨 있어요/);
 });
 
 test("도움말은 잠겨 있어도 볼 수 있음", async () => {
+  await lockNow();
   const m = fakeMsg("!help");
   await bot.handleMessage(m.msg);
+  assert.equal(m.replies.length, 1);
   assert.match(m.replies[0], /!unlock/);
+  assert.doesNotMatch(m.replies[0], /잠겨 있어요/, "보류 안내가 아니라 도움말이어야 함");
+  unlockDirect(); // 다른 시험에 영향 없게 평시로 되돌린다
 });
 
 test("틀린 코드는 거부, 맞는 코드면 풀리고 !lock 하면 다시 잠김", async () => {
+  await lockNow();
   const bad = fakeMsg("!unlock 000000");
   await bot.handleMessage(bad.msg);
   assert.match(bad.replies[0], /맞지 않아요/);
@@ -71,6 +106,7 @@ test("틀린 코드는 거부, 맞는 코드면 풀리고 !lock 하면 다시 �
   assert.match(good.replies[0], /풀었어요/);
   assert.equal(good.msg.deleted, true, "코드 메시지를 지우려고 시도");
   assert.equal(bot.unlockGate.isUnlocked("1"), true);
+  assert.equal(bot.unlockGate.lockedManually, false, "맞는 코드를 쓰면 응급 잠금이 풀린다");
 
   const status = fakeMsg("!status");
   await bot.handleMessage(status.msg);
@@ -80,6 +116,8 @@ test("틀린 코드는 거부, 맞는 코드면 풀리고 !lock 하면 다시 �
   await bot.handleMessage(lock.msg);
   assert.match(lock.replies[0], /잠갔어요/);
   assert.equal(bot.unlockGate.isUnlocked("1"), false);
+  assert.equal(bot.unlockGate.lockedManually, true);
+  // 다음 시험(띄어쓰기 있는 !잠금해제)이 잠긴 상태에서 시작하게 둔다
 });
 
 test("! 뒤에 띄어쓰기가 있어도 잠금 해제 명령은 알아듣는다", async () => {
@@ -90,13 +128,11 @@ test("! 뒤에 띄어쓰기가 있어도 잠금 해제 명령은 알아듣는다
   assert.match(m.replies[0], /풀었어요/);
   assert.equal(bot.unlockGate.isUnlocked("1"), true);
   // 다른 시험에 영향 없게 다시 잠근다
-  const lock = fakeMsg("!lock");
-  await bot.handleMessage(lock.msg);
-  assert.equal(bot.unlockGate.isUnlocked("1"), false);
+  await lockNow();
 });
 
 test("!security: 잠겨 있으면 보여주지 않고, 풀면 점검 결과를 보여준다", async () => {
-  bot.unlockGate.lockAll();
+  await lockNow(); // 이미 잠겼을 수도 있으니 다시 잠가 두고 확인한다
   const locked = fakeMsg("!security");
   await bot.handleMessage(locked.msg);
   assert.match(locked.replies[0], /잠겨 있어요/);
@@ -104,6 +140,7 @@ test("!security: 잠겨 있으면 보여주지 않고, 풀면 점검 결과를 �
 
   const report = String(bot.securityReport());
   assert.match(report, /✅ 인증 앱 코드 잠금: 켜짐/);
+  assert.match(report, /!잠금 걸린 상태/, "지금 !lock으로 잠긴 상태를 알려준다");
   assert.match(report, /✅ 비밀값 가리기: 켜짐/);
   assert.match(report, /✅ 채팅 승인: 꺼짐/);
   assert.match(report, /✅ 허용된 사용자: 1명/);
@@ -119,6 +156,7 @@ test("잠긴 상태에서 코드만 보내면 그 자리에서 풀리고, 보류
     bot.unlockGate.until.clear();
     bot.unlockGate.fails.clear();
     bot.unlockGate.usedCounter = -1;
+    bot.unlockGate.manual = true; // 잠긴 상태(응급 브레이크)로 되돌린다
   };
   try {
     // 1) 틀린 코드는 거부하고 보관 메시지는 남긴다. 맞는 코드를 치면 풀리면서 보관했던 메시지가 바로 실행된다
@@ -164,6 +202,6 @@ test("잠긴 상태에서 코드만 보내면 그 자리에서 풀리고, 보류
     assert.match(after.replies[0], /풀었어요/);
     assert.equal(held3.replies.length, 1, "!lock으로 잠그면 보류 메시지는 버려짐");
   } finally {
-    bot.unlockGate.lockAll(); // 다른 시험에 영향 없게 다시 잠근다
+    bot.unlockGate.lockAll(); // 다른 시험에 영향 없게 다시 잠긴다
   }
 });

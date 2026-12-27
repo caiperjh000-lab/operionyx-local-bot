@@ -56,8 +56,8 @@
 개발자 포털의 **OAuth2 → URL Generator**에서 아래처럼 고르고, 아래쪽에 생긴 주소를 브라우저에서 엽니다.
 
 - **Scopes**: `bot`, `applications.commands`
-- **Bot Permissions**: `View Channels`, `Send Messages`, `Read Message History`, `Embed Links`
-  - `Embed Links`(링크 첨부)는 상태·도움말·검토 결과를 색 띠가 있는 카드로 보여주는 데 씁니다. 없으면 같은 내용이 글자로 올라옵니다.
+- **Bot Permissions**: `View Channels`, `Send Messages`, `Read Message History`
+  - 봇은 모든 보고를 글(마크다운)로 보내므로 `Embed Links`(링크 첨부)는 필요 없습니다. 예전 버전에서 쓰던 권한입니다.
   - 역할별 이름 표시(선택 기능)를 쓸 계획이면 `Manage Webhooks`도 고릅니다. 나중에 서버 설정에서 켜도 됩니다.
 
 </details>
@@ -114,7 +114,7 @@ curl -fsSL https://raw.githubusercontent.com/caiperjh000-lab/claude-discord-bot/
 ## 3단계: 디스코드에서 확인하기
 
 1. 디스코드에서 봇에게 DM으로 `!도움말`을 보냅니다. 명령어 목록이 오면 성공입니다.
-2. 인증 앱 코드 잠금을 켰다면 먼저 `!잠금해제 123456`처럼 인증 앱의 코드를 보내 잠금을 풉니다.
+2. 코드 잠금을 켰더라도 평시에는 코드가 필요 없습니다. `!잠금`으로 잠가 둔 상태라면 `!잠금해제 123456`처럼 인증 앱의 코드를 보내 푸세요.
 3. `작업 폴더에 무슨 파일이 있는지 알려줘`처럼 말을 걸어 봅니다.
 
 봇에게 DM을 보낼 수 없다면 봇이 아직 내 서버에 없는 것입니다. 위의 초대 주소로 먼저 초대하세요. 쓰는 방법은 [사용법](usage.md)에, 잘 동작하는지 한 번에 확인하는 방법은 [기능 시험](testing.md)에 있습니다.
