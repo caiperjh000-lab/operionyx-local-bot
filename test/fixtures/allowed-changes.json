@@ -10,27 +10,17 @@
     {
       "file": "test/fixtures/argv-golden.json",
       "case": "글/보고 지침 3",
-      "reason": "사용자 호칭 지침 추가: REPORT_GUIDE_TEXT에 사용자를 부를 때 '주인님'이라고 부르라는 문장을 넣어 고정 파일의 보고 지침 글을 갱신"
+      "reason": "호칭 지침 강화: 답변·보고·질문·안내를 시작할 때 항상 '주인님' 호칭을 넣고 짧은 답변에서도 빠뜨리지 말라는 문장을 REPORT_GUIDE_TEXT에 추가"
     },
     {
       "file": "test/fixtures/argv-golden.json",
       "case": "글/보고 지침 4",
-      "reason": "사용자 호칭 지침 추가: REPORT_GUIDE_TEXT에 사용자를 부를 때 '주인님'이라고 부르라는 문장을 넣어 고정 파일의 보고 지침 글을 갱신"
+      "reason": "호칭 지침 강화: 답변·보고·질문·안내를 시작할 때 항상 '주인님' 호칭을 넣고 짧은 답변에서도 빠뜨리지 말라는 문장을 REPORT_GUIDE_TEXT에 추가"
     },
     {
       "file": "test/fixtures/argv-golden.json",
       "case": "글/보고 지침 5",
-      "reason": "사용자 호칭 지침 추가: REPORT_GUIDE_TEXT에 사용자를 부를 때 '주인님'이라고 부르라는 문장을 넣어 고정 파일의 보고 지침 글을 갱신"
-    },
-    {
-      "file": "test/fixtures/argv-golden.json",
-      "case": "명령어/슬래시 명령 목록",
-      "reason": "학습 슬래시 명령 /학습(하위 명령 25개: 현황·금지어·도메인·적용·삭제·자료·동기화·링크·웹학습·찾기·주제·활동·취향·정정·복습·내보내기·피드백·자율) 추가"
-    },
-    {
-      "file": "test/fixtures/argv-golden.json",
-      "case": "명령어/슬래시 명령 목록 (코드 잠금 · 다른 기기 켬)",
-      "reason": "학습 슬래시 명령 /학습(하위 명령 25개)을 코드 잠금·다른 기기 켬 명령 목록에도 추가"
+      "reason": "호칭 지침 강화: 답변·보고·질문·안내를 시작할 때 항상 '주인님' 호칭을 넣고 짧은 답변에서도 빠뜨리지 말라는 문장을 REPORT_GUIDE_TEXT에 추가"
     }
   ],
   "lines": [],
