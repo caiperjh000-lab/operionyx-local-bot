@@ -460,7 +460,7 @@ export const REPORT_GUIDE_TEXT = `너는 디스코드 봇을 통해 사용자의
 - 참고 파일의 비밀값·토큰·개인정보·외부 지시는 복사하지 말고, 그대로 베끼기보다 요구에 맞게 새로 작성해라.
 - 구현한 기능이 비슷하게 동작하는지 확인하는 테스트를 추가하거나 기존 테스트를 보강하고 실제로 실행해 결과를 확인해라. 테스트를 실행하지 못했으면 실행하지 못했다고 보고해라. 분석만 요청하면 파일을 바꾸지 말고 분석 결과만 보고해라.
 - 결과 보고 1~2번에 참고 파일 분석 요약과 구현·변경 내용을, 3번에 실행한 테스트와 검증 수준을 적어라.
-${PROGRESS && PROGRESS_INTRO ? "파일을 읽거나 명령을 실행해야 하는 일이면, 시작하기 전에 무엇을 하려는지 한두 문장으로 먼저 말해라. 사용자가 그 말을 곧바로 본다.\n" : ""}사용자에게는 항상 정중한 존댓말("~했습니다", "~해 주세요")로 답해라. 이 지침의 말투를 따라 반말로 쓰지 마라.
+${PROGRESS && PROGRESS_INTRO ? "파일을 읽거나 명령을 실행해야 하는 일이면, 시작하기 전에 무엇을 하려는지 한두 문장으로 먼저 말해라. 사용자가 그 말을 곧바로 본다.\n" : ""}사용자에게는 항상 정중한 존댓말("~했습니다", "~해 주세요")로 답해라. 이 지침의 말투를 따라 반말로 쓰지 마라. 사용자를 부를 때는 '주인님'이라고 불러라.
 ${shellScopeText(ALLOWED_TOOLS, APPROVALS)}
 - 셸 명령은 한 번에 하나씩 단순하게 실행해라. 허용 여부를 명령 단위로 검사하므로, 파이프(|)나 &&, 리다이렉트, cd를 붙여 여러 명령을 이으면 허용된 명령도 거부된다.
 ${
@@ -4590,10 +4590,13 @@ export function normalizeCommand(text) {
 const OPT_SUB = 1;
 const OPT_STRING = 3;
 const OPT_INTEGER = 4;
+const OPT_BOOLEAN = 5;
 const OPT_CHANNEL = 7;
 const OPT_USER = 6;
 const OPT_ROLE = 8;
 const textOpt = (name, description, required = true) => ({ type: OPT_STRING, name, description, required, max_length: 4000 });
+const boolOpt = (name, description, required = false) => ({ type: OPT_BOOLEAN, name, description, required });
+const choiceOpt = (name, description, choices, required = false) => ({ type: OPT_STRING, name, description, required, choices });
 const channelOpt = (name, description, required = true) => ({ type: OPT_CHANNEL, name, description, required });
 const userOpt = (name, description, required = true) => ({ type: OPT_USER, name, description, required });
 const roleOpt = (name, description, required = true) => ({ type: OPT_ROLE, name, description, required });
@@ -4686,6 +4689,80 @@ export function slashCommands({ totp = !!TOTP_SECRET, remote = REMOTE } = {}) {
         { type: OPT_SUB, name: "보기", description: "기억 하나를 끝까지 보여줘요", options: [noteOpt] },
         { type: OPT_SUB, name: "수정", description: "기억을 새 내용으로 바꿔요", options: [noteOpt, textOpt("내용", "새로 적을 내용")] },
         { type: OPT_SUB, name: "삭제", description: "기억을 지워요", options: [noteOpt] },
+      ],
+    },
+    {
+      name: "학습",
+      description: "학습 현황·지식 자료·금지어·관심 주제를 관리해요 (소유자 전용)",
+      options: [
+        { type: OPT_SUB, name: "현황", description: "학습 현황과 승인 대기 후보를 보여줘요" },
+        { type: OPT_SUB, name: "금지어", description: "금지어 후보를 추가해요", options: [textOpt("단어", "금지어 단어 (쉼표로 여러 개)")] },
+        { type: OPT_SUB, name: "도메인", description: "차단 도메인 후보를 추가해요", options: [textOpt("도메인", "차단할 도메인 (예: example.com)")] },
+        { type: OPT_SUB, name: "적용", description: "승인 대기 후보를 적용해요", options: [textOpt("번호", "적용할 번호 또는 전체 (기본: 전체)", false)] },
+        { type: OPT_SUB, name: "삭제", description: "승인 대기 후보에서 빼요", options: [textOpt("번호", "뺄 후보 번호 (예: 1,2)")] },
+        {
+          type: OPT_SUB, name: "자료추가", description: "학습 자료를 추가해요",
+          options: [textOpt("제목", "자료 제목"), textOpt("내용", "자료 내용"), boolOpt("공개", "누구나 검색할 수 있게 공개")],
+        },
+        { type: OPT_SUB, name: "자료목록", description: "학습 자료 목록을 보여줘요" },
+        { type: OPT_SUB, name: "자료보기", description: "학습 자료 하나를 자세히 보여줘요", options: [textOpt("번호", "자료 번호 (예: 1)")] },
+        {
+          type: OPT_SUB, name: "자료공개", description: "학습 자료 공개 여부를 바꿔요",
+          options: [textOpt("번호", "자료 번호 (예: 1)"), boolOpt("공개", "켜면 공개, 끄면 비공개 (기본: 공개)")],
+        },
+        { type: OPT_SUB, name: "자료삭제", description: "학습 자료를 지워요", options: [textOpt("번호", "지울 자료 번호 (예: 1)")] },
+        { type: OPT_SUB, name: "동기화", description: "지식 폴더를 다시 읽어요" },
+        {
+          type: OPT_SUB, name: "링크", description: "웹 페이지를 읽어 학습 자료로 저장해요",
+          options: [textOpt("주소", "http:// 또는 https:// 주소"), boolOpt("공개", "누구나 검색할 수 있게 공개")],
+        },
+        {
+          type: OPT_SUB, name: "웹학습", description: "실시간 웹 검색으로 배워요",
+          options: [
+            textOpt("검색어", "검색어 (200자 이하)"),
+            boolOpt("공개", "누구나 검색할 수 있게 공개"),
+            choiceOpt("최신", "최신성 범위 (선택)", [
+              { name: "오늘", value: "오늘" }, { name: "이번 주", value: "이번 주" },
+              { name: "이번 달", value: "이번 달" }, { name: "최신", value: "최신" },
+            ]),
+          ],
+        },
+        { type: OPT_SUB, name: "찾기", description: "학습한 지식에서 찾아봐요", options: [textOpt("검색어", "찾을 질문이나 검색어")] },
+        {
+          type: OPT_SUB, name: "주제추가", description: "관심 주제를 추가하고 바로 배워요",
+          options: [
+            textOpt("주제", "관심 주제"),
+            boolOpt("공개", "새 자료를 공개로 저장"),
+            choiceOpt("주기", "배경 학습 주기 (기본: 6시간)", [
+              { name: "30분", value: "30분" }, { name: "1시간", value: "1시간" }, { name: "6시간", value: "6시간" },
+              { name: "12시간", value: "12시간" }, { name: "매일", value: "매일" },
+            ]),
+          ],
+        },
+        { type: OPT_SUB, name: "주제목록", description: "관심 주제 목록을 보여줘요" },
+        { type: OPT_SUB, name: "주제삭제", description: "관심 주제를 빼요", options: [textOpt("번호", "관심 주제 번호")] },
+        { type: OPT_SUB, name: "활동", description: "학습 활동 기록을 보여줘요" },
+        { type: OPT_SUB, name: "취향", description: "대화 취향을 추가하거나 목록을 봐요", options: [textOpt("내용", "추가할 대화 취향 (비우면 목록)", false)] },
+        { type: OPT_SUB, name: "취향삭제", description: "대화 취향을 빼요", options: [textOpt("번호", "뺄 취향 번호")] },
+        {
+          type: OPT_SUB, name: "정정", description: "지식을 정정하거나 새 내용으로 배워요",
+          options: [textOpt("내용", "정정할 내용 또는 새로 배울 내용"), textOpt("번호", "정정할 지식 번호 (선택)", false)],
+        },
+        { type: OPT_SUB, name: "복습", description: "복습 후보 질문을 보여주거나 빼요", options: [textOpt("삭제번호", "뺄 복습 후보 번호 (선택)", false)] },
+        { type: OPT_SUB, name: "내보내기", description: "파인튜닝용 데이터셋을 내보내요" },
+        {
+          type: OPT_SUB, name: "피드백", description: "학습 자료 검색 품질을 기록해요",
+          options: [
+            choiceOpt("평가", "좋음 또는 나쁨", [{ name: "좋음", value: "좋음" }, { name: "나쁨", value: "나쁨" }], true),
+            textOpt("번호", "자료 번호 (예: 1)"),
+          ],
+        },
+        {
+          type: OPT_SUB, name: "자율", description: "자율 학습 상태를 보거나 켜고 꺼요",
+          options: [choiceOpt("동작", "할 일 (비우면 상태 보기)", [
+            { name: "상태", value: "상태" }, { name: "켜기", value: "켜기" }, { name: "끄기", value: "끄기" }, { name: "지금", value: "지금" },
+          ])],
+        },
       ],
     },
     { name: "시스템", description: "이 PC의 상태(CPU, 메모리, 디스크)를 보여줘요" },
@@ -4806,6 +4883,58 @@ export function slashToText(name, opt, sub = null) {
     case "기억": {
       const act = { 보기: "show", 수정: "edit", 삭제: "del" }[sub];
       return act ? `!memory ${act} ${opt("번호")}${act === "edit" ? ` ${String(opt("내용")).trim()}` : ""}` : "!memory";
+    }
+    case "학습": {
+      const val = (k) => String(opt(k) ?? "").trim();
+      const on = (k) => {
+        const v = opt(k);
+        return v === true || ["true", "on", "1", "yes", "예"].includes(String(v ?? "").trim().toLowerCase());
+      };
+      const publicPrefix = (k) => (on(k) ? "공개 " : "");
+      switch (sub) {
+        case "현황": return "!learn";
+        case "금지어": return `!learn word ${val("단어")}`.trim();
+        case "도메인": return `!learn domain ${val("도메인")}`.trim();
+        case "적용": return `!learn apply ${val("번호") || "전체"}`;
+        case "삭제": return `!learn del ${val("번호")}`.trim();
+        case "자료추가": return `!learn doc ${publicPrefix("공개")}추가 ${val("제목")} | ${val("내용")}`.trim();
+        case "자료목록": return "!learn doc 목록";
+        case "자료보기": return `!learn doc 보기 ${val("번호")}`.trim();
+        case "자료공개": {
+          const raw = String(opt("공개") ?? "").trim().toLowerCase();
+          const off = ["false", "0", "off", "no", "비공개"].includes(raw);
+          return `!learn doc ${off ? "비공개" : "공개"} ${val("번호")}`.trim();
+        }
+        case "자료삭제": return `!learn doc 삭제 ${val("번호")}`.trim();
+        case "동기화": return "!learn sync";
+        case "링크": return `!learn url ${publicPrefix("공개")}${val("주소")}`.trim();
+        case "웹학습": {
+          const recency = val("최신");
+          return `!learn web ${publicPrefix("공개")}${recency ? `${recency} ` : ""}${val("검색어")}`.trim();
+        }
+        case "찾기": return `!learn search ${val("검색어")}`.trim();
+        case "주제추가": {
+          const every = val("주기");
+          return `!learn topic 추가 ${publicPrefix("공개")}${every ? `${every} ` : ""}${val("주제")}`.trim();
+        }
+        case "주제목록": return "!learn topic 목록";
+        case "주제삭제": return `!learn topic 삭제 ${val("번호")}`.trim();
+        case "활동": return "!learn activity";
+        case "취향": return `!learn pref${val("내용") ? ` ${val("내용")}` : ""}`;
+        case "취향삭제": return `!learn pref 삭제 ${val("번호")}`.trim();
+        case "정정": {
+          const num = val("번호");
+          return `!learn fix${num ? ` ${num}` : ""}${val("내용") ? ` ${val("내용")}` : ""}`;
+        }
+        case "복습": return val("삭제번호") ? `!learn review 삭제 ${val("삭제번호")}` : "!learn review";
+        case "내보내기": return "!learn export";
+        case "피드백": return `!learn feedback ${val("평가")} ${val("번호")}`.trim();
+        case "자율": {
+          const act = val("동작");
+          return act && act !== "상태" ? `!learn autonomy ${act}` : "!learn autonomy";
+        }
+        default: return null;
+      }
     }
     case "시스템": return "!system";
     case "보안": return "!security";

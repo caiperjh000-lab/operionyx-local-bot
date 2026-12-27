@@ -150,6 +150,24 @@ test("고른 슬래시 명령을 같은 뜻의 명령으로 바꾼다", () => {
   assert.equal(t("예약", {}, "목록"), "!schedule list");
   assert.equal(t("예약", { 번호: 2 }, "삭제"), "!schedule del 2");
   assert.equal(t("잠금해제", { 코드: "123456" }), "!unlock 123456");
+  assert.equal(t("학습", {}, "현황"), "!learn");
+  assert.equal(t("학습", { 단어: "시발,욕설" }, "금지어"), "!learn word 시발,욕설");
+  assert.equal(t("학습", { 번호: "2,3" }, "적용"), "!learn apply 2,3");
+  assert.equal(t("학습", {}, "적용"), "!learn apply 전체");
+  assert.equal(t("학습", { 제목: "조선", 내용: "1392년", 공개: true }, "자료추가"), "!learn doc 공개 추가 조선 | 1392년");
+  assert.equal(t("학습", { 번호: 1, 공개: false }, "자료공개"), "!learn doc 비공개 1");
+  assert.equal(t("학습", { 주소: "https://example.com", 공개: true }, "링크"), "!learn url 공개 https://example.com");
+  assert.equal(t("학습", { 검색어: "환율", 공개: true, 최신: "오늘" }, "웹학습"), "!learn web 공개 오늘 환율");
+  assert.equal(t("학습", { 주제: "환율", 주기: "1시간", 공개: true }, "주제추가"), "!learn topic 추가 공개 1시간 환율");
+  assert.equal(t("학습", { 번호: 2 }, "주제삭제"), "!learn topic 삭제 2");
+  assert.equal(t("학습", {}, "취향"), "!learn pref");
+  assert.equal(t("학습", { 내용: "존댓말로 짧게" }, "취향"), "!learn pref 존댓말로 짧게");
+  assert.equal(t("학습", { 번호: 2 }, "취향삭제"), "!learn pref 삭제 2");
+  assert.equal(t("학습", { 내용: "수도는 서울", 번호: 1 }, "정정"), "!learn fix 1 수도는 서울");
+  assert.equal(t("학습", { 삭제번호: "1,2" }, "복습"), "!learn review 삭제 1,2");
+  assert.equal(t("학습", { 평가: "좋음", 번호: 3 }, "피드백"), "!learn feedback 좋음 3");
+  assert.equal(t("학습", {}, "자율"), "!learn autonomy");
+  assert.equal(t("학습", { 동작: "켜기" }, "자율"), "!learn autonomy 켜기");
   assert.equal(t("없는명령"), null);
   // 등록하는 모든 명령이 처리된다
   for (const c of bot.slashCommands({ totp: true, remote: true })) {
