@@ -194,6 +194,8 @@ test("웹 학습 옵션과 자동 학습 판단: 최신·시간 표현·모르�
   assert.equal(planAutoWebLearning("```js\nconst x = 1;\n```", none), null);
   assert.equal(planAutoWebLearning("가".repeat(200) + " 알려줘", none), null);
   assert.equal(planAutoWebLearning("오늘 날씨", none).recency, "day", "질문 꼴이 아니어도 시간 표현이 있으면 검색");
+  assert.ok(planAutoWebLearning("블록체인이 잘 모르겠어", none), "'모르겠' 표현도 검색 후보");
+  assert.equal(planAutoWebLearning("이 코드 에러 모르겠어", none), null, "코드 오류는 검색하지 않는다");
 });
 
 test("자동 웹 학습기: 쿨다운·동시 실행 방지·저장 실패·검색 실패를 처리한다", async () => {

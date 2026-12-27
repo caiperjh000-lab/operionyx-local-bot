@@ -20,7 +20,7 @@ const TASK_REQUEST_RE = /(?:고쳐|만들|커밋|푸시|설치|실행|삭제|추
 const NOISE_QUERY_RE = /https?:\/\/|(?:고쳐|만들|커밋|푸시|리팩터|삭제해|추가해)(?:\s|$)/i;
 const FILLER_HEAD_RE = /^(?:혹시|근데|그런데|저기|있잖아|그럼|그래서|음+|아+|어+)\s+/i;
 const SOURCE_LABEL = { question: "복습 질문", conversation: "대화 주제", topic: "관심 주제", angle: "자율 탐색" };
-const CONVERSATION_QUESTION_RE = /\?|？|(?:뭐|뭔|무슨|왜|어떻게|어디|언제|누가|누구|몇|얼마|인가|일까|인지|한가|할까|될까|알려|설명|뜻|의미|차이|방법|이유|원리|정리해)/;
+const CONVERSATION_QUESTION_RE = /\?|？|(?:뭐|뭔|무슨|왜|어떻게|어디|언제|누가|누구|몇|얼마|인가|일까|인지|한가|할까|될까|알려|설명|뜻|의미|차이|방법|이유|원리|정리해|모르겠|모르는데)/;
 const SOURCE_COOLDOWN_MS = {
   question: 6 * 3600_000,
   conversation: 7 * 86400_000,

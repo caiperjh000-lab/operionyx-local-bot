@@ -170,6 +170,7 @@ test("대화 중 모르는 지식: 안전한 질문만 검색어로 뽑고 개�
   assert.match(q1, /React 서버 컴포넌트/);
   assert.ok(!q1.startsWith("혹시"));
   assert.match(conversationLearningQuery("A4000 중고 가격이 얼마해?", { learning, redact }), /A4000 중고 가격이/);
+  assert.match(conversationLearningQuery("메타프롬프팅이 잘 모르겠어", { learning, redact }), /메타프롬프팅/, "'모르겠' 표현도 학습 후보");
   for (const bad of [
     "이 코드 오류 고쳐줘?",
     "로그인 오류 고쳐줄 수 있어?",
