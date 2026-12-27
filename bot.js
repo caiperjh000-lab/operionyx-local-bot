@@ -6389,7 +6389,11 @@ async function start() {
           }
           const since = learningReportState.lastSentAt || new Date(now.getTime() - LEARNING_REPORT_INTERVAL_HOURS * 3600_000);
           const summary = learningReport(learning, { since, now, limit: LEARNING_REPORT_MAX_ITEMS });
-          const card = learningReportCard(learning, { since, now, limit: LEARNING_REPORT_MAX_ITEMS, intervalHours: LEARNING_REPORT_INTERVAL_HOURS });
+          const card = learningReportCard(learning, {
+            since, now, limit: LEARNING_REPORT_MAX_ITEMS, intervalHours: LEARNING_REPORT_INTERVAL_HOURS,
+            autonomy: autonomyState,
+            autonomyLimits: { intervalMin: AUTO_LEARN_INTERVAL_MIN, batch: AUTO_LEARN_BATCH, dailyMax: AUTO_LEARN_DAILY_MAX },
+          });
           const detailCards = learningReportDetailCards(learning, { since, now, limit: LEARNING_REPORT_MAX_ITEMS, intervalHours: LEARNING_REPORT_INTERVAL_HOURS });
           await sendOut((payload) => channel.send(payload), card, { embed: canEmbed(channel) });
           for (const detail of detailCards) {

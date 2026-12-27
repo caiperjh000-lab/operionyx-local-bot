@@ -1426,8 +1426,8 @@ function reportDetailText(text, max = 800) {
   return v.length > max ? `${cut(v, max)} (전체 ${v.length}자)` : v;
 }
 
-/** 봇이 자기 학습 내용을 알려 주는 카드. `since` 뒤에 새로 배우거나 갱신한 지식·활동을 보여 준다. */
-export function learningReportCard(state, { since = null, now = new Date(), limit = 6, intervalHours = 3 } = {}) {
+/** 봇이 자기 학습 내용을 알려 주는 카드. 작업 결과 보고 항목(10개 + A/B/C) 형식으로 최근 학습 현황을 보여 준다. */
+export function learningReportCard(state, { since = null, now = new Date(), limit = 6, intervalHours = 3, autonomy = null, autonomyLimits = null } = {}) {
   const report = learningReport(state, { since, now, limit });
   const nowMs = Date.parse(report.at);
   const sinceMs = Date.parse(report.since);
@@ -1435,13 +1435,34 @@ export function learningReportCard(state, { since = null, now = new Date(), limi
   const kindText = Object.entries(report.knowledgeKinds)
     .map(([k, n]) => `${REPORT_KIND_LABEL[k] || k} ${n}`)
     .join(" · ") || "없음";
+  const auto = autonomy && typeof autonomy === "object" && !Array.isArray(autonomy) ? autonomy : null;
+  const limits = autonomyLimits && typeof autonomyLimits === "object" && !Array.isArray(autonomyLimits) ? autonomyLimits : {};
+  const todayKst = reportKst(nowMs).slice(0, 10);
+  const autoUsed = auto && auto.day === todayKst ? Math.max(0, Number(auto.dayCount) || 0) : 0;
+  const autoDailyMax = Math.max(1, Math.min(100, Math.floor(Number(limits.dailyMax) || 10)));
+  const autoBatch = Math.max(1, Math.min(5, Math.floor(Number(limits.batch) || 2)));
+  const autoInterval = Math.max(0, Math.floor(Number(limits.intervalMin) || 0));
+  const autoText = auto
+    ? `자율 학습 ${auto.enabled === false ? "꺼짐" : "켜짐"} · 오늘 ${autoUsed}/${autoDailyMax}개 · 한 번에 최대 ${autoBatch}개 · ${autoInterval > 0 ? `${autoInterval}분 간격` : "예약 실행 꺼짐"}`
+    : "자율 학습 상태: 확인하지 못함 (autonomy.json 참고)";
+  const recentFailures = report.activityRecent.filter((a) => !a.ok);
+  const topicErrors = report.topics.filter((t) => t.lastError);
   const fields = [
+    {
+      name: "1. 최종 결과 요약",
+      value: reportClip(
+        `최근 ${hours}시간 학습 보고 · 상태: 완료 (보고 집계)\n` +
+          `최초 승인 범위: 해당 없음 (자동 학습 보고) · 실제 수행 범위: ${reportKst(sinceMs)} ~ ${reportKst(nowMs)} KST 집계\n` +
+          `새 지식 ${report.knowledgeAdded}개 · 갱신 ${report.knowledgeUpdated}개 · 새 FAQ ${report.faqRecentCount}개 · 활동 ${report.activityRecentCount}건${report.questionsRecent ? ` · 새 복습 후보 ${report.questionsRecent}개` : ""}`,
+        500,
+      ),
+    },
     {
       name: "📊 현재 학습 상태",
       value: reportClip(
         `지식 ${report.knowledgeTotal}개 (${kindText}) · FAQ ${report.faqTotal}개 · 대화 취향 ${report.preferencesTotal}개\n` +
           `학습 금지어 +${report.wordsCount} · 차단 도메인 +${report.domainsCount} · 복습 후보 ${report.questionsTotal}개 · 관심 주제 ${report.topicsTotal}개`,
-        1000,
+        500,
       ),
     },
   ];
@@ -1451,14 +1472,14 @@ export function learningReportCard(state, { since = null, now = new Date(), limi
       return `${i + 1}. ${k.added ? "🆕" : "♻️"} ${oneLine(k.title, 80)} (${REPORT_KIND_LABEL[k.kind] || k.kind}, ${k.chars}자)${src}`;
     });
     if (report.knowledgeRecentCount > report.knowledgeRecent.length) lines.push(`… 외 ${report.knowledgeRecentCount - report.knowledgeRecent.length}개`);
-    fields.push({ name: `🆕 최근 배운 지식 ${report.knowledgeRecentCount}개`, value: reportClip(lines.join("\n"), 1000) });
+    fields.push({ name: `2. 실제 변경 내역 · 🆕 최근 배운 지식 ${report.knowledgeRecentCount}개`, value: reportClip(lines.join("\n"), 550) });
   } else {
-    fields.push({ name: "🆕 최근 배운 지식", value: `최근 ${hours}시간 동안 새로 배운 지식이 없어요.` });
+    fields.push({ name: "2. 실제 변경 내역 · 🆕 최근 배운 지식", value: `최근 ${hours}시간 동안 새로 배운 지식이 없어요.` });
   }
   if (report.faqRecent.length) {
     const lines = report.faqRecent.map((f, i) => `${i + 1}. ${oneLine(f.question, 100)} — ${oneLine(f.answer, 140)}`);
     if (report.faqRecentCount > report.faqRecent.length) lines.push(`… 외 ${report.faqRecentCount - report.faqRecent.length}개`);
-    fields.push({ name: `❓ 최근 배운 FAQ ${report.faqRecentCount}개`, value: reportClip(lines.join("\n"), 1000) });
+    fields.push({ name: `2. 실제 변경 내역 · ❓ 최근 배운 FAQ ${report.faqRecentCount}개`, value: reportClip(lines.join("\n"), 550) });
   }
   if (report.activityRecent.length) {
     const lines = report.activityRecent.map((a) => {
@@ -1466,8 +1487,36 @@ export function learningReportCard(state, { since = null, now = new Date(), limi
       const res = a.ok ? `새로 ${a.added} · 갱신 ${a.updated}` : `실패: ${oneLine(a.note, 80)}`;
       return `• ${kind} · ${oneLine(a.topic, 80)} — ${res}${a.ok && a.note ? ` (${oneLine(a.note, 50)})` : ""}`;
     });
-    fields.push({ name: `🎯 최근 학습 활동 ${report.activityRecentCount}건`, value: reportClip(lines.join("\n"), 1000) });
+    fields.push({ name: `2. 실제 변경 내역 · 🎯 최근 학습 활동 ${report.activityRecentCount}건`, value: reportClip(lines.join("\n"), 550) });
   }
+  fields.push(
+    {
+      name: "3. 테스트 및 검증",
+      value: "해당 없음 (학습 보고에는 코드 변경·자동 테스트 없음) · 집계 기준: learning.json의 저장 기록",
+    },
+    {
+      name: "4. 기존 기능 영향",
+      value: "해당 없음 (학습 데이터 보고, 코드·설정 변경 없음) · 학습 자료는 이후 답변 검색에 참고됩니다.",
+    },
+    {
+      name: "5. 보안 영향",
+      value: "해당 없음 (권한·접근 범위 변경 없음) · 비밀값은 저장 전 검사하고 보고 시 가리며, 공개 범위를 유지합니다.",
+    },
+    {
+      name: "6. 운영 및 배포 상태",
+      value: "해당 없음 (코드 배포·봇 재시작 아님) · 상태 파일: learning.json, learning-report.json · 학습 데이터만 갱신됩니다.",
+    },
+    {
+      name: "7. 미해결 문제 및 위험",
+      value: reportClip(
+        `${topicErrors.length || recentFailures.length ? "확인된 문제 있음" : "확인된 문제 없음"} · 복습 후보 ${report.questionsTotal}개${report.questionsRecent ? ` (최근 ${report.questionsRecent}개)` : ""}` +
+          (topicErrors.length ? ` · 관심 주제 오류 ${topicErrors.length}개` : "") +
+          (recentFailures.length ? ` · 최근 학습 실패 ${recentFailures.length}건` : "") +
+          ` · 학습 자료의 사실 정확성·최신성은 자동 검증하지 않음`,
+        500,
+      ),
+    },
+  );
   if (report.topics.length) {
     const lines = report.topics.slice(0, 5).map((t) => {
       const status = t.lastError ? `오류: ${oneLine(t.lastError, 60)}` : t.lastRun ? `최근 ${t.lastCount}개` : "아직 실행 전";
@@ -1475,8 +1524,37 @@ export function learningReportCard(state, { since = null, now = new Date(), limi
       return `• ${oneLine(t.topic, 70)} (${t.auto ? "자동" : "직접"}, ${formatMinLabel(t.everyMin)}마다, ${status}${q})`;
     });
     if (report.topics.length > 5) lines.push(`… 외 ${report.topics.length - 5}개`);
-    fields.push({ name: `🔥 관심 주제 ${report.topicsTotal}개`, value: reportClip(lines.join("\n"), 1000) });
+    fields.push({ name: `7·8. 미해결·실행 제한 · 🔥 관심 주제 ${report.topicsTotal}개`, value: reportClip(lines.join("\n"), 500) });
   }
+  fields.push(
+    {
+      name: "8. 실행 제한 및 중단 상태",
+      value: reportClip(`${autoText} · 중단 조건: 해당 없음 (예약 학습 한도는 자율 학습 상태 기준)`, 700),
+    },
+    {
+      name: "9. 증거 자료",
+      value: reportClip(
+        `learning.json · learning-report.json · 집계 기간 ${reportKst(sinceMs)} ~ ${reportKst(nowMs)} KST · 최근 지식 출처 ${report.knowledgeRecent.filter((k) => k.source).length}개`,
+        700,
+      ),
+    },
+    {
+      name: "10. 다음 작업 및 사용자 승인",
+      value: reportClip(
+        `복습 후보 ${report.questionsTotal}개${report.questionsTotal ? " — !학습 복습으로 확인·삭제" : ""} · 틀린 자료는 !학습 정정·!학습 자료 삭제로 정리 · 추가 결정 사항 없음`,
+        700,
+      ),
+    },
+    {
+      name: "A/B/C 마무리",
+      value: reportClip(
+        `A. 확인된 사실: 최근 ${hours}시간 지식 ${report.knowledgeAdded}개 새로 · ${report.knowledgeUpdated}개 갱신 · FAQ ${report.faqRecentCount}개 · 활동 ${report.activityRecentCount}건\n` +
+          "B. 미확인 사항: 학습 자료 내용의 사실 정확성·최신성 및 외부 검색 품질은 자동 검증하지 않음\n" +
+          `C. 사용자 결정 사항: 추가 결정 사항 없음${report.questionsTotal ? ` (복습 후보 ${report.questionsTotal}개는 선택적으로 검토)` : ""}`,
+        700,
+      ),
+    },
+  );
   return new Card({
     title: "📚 학습 보고",
     tone: report.knowledgeRecentCount || report.faqRecentCount || report.activityRecentCount ? "ok" : "info",
@@ -1484,7 +1562,7 @@ export function learningReportCard(state, { since = null, now = new Date(), limi
       `최근 ${hours}시간 동안 지식 ${report.knowledgeAdded}개를 새로 배우고 ${report.knowledgeUpdated}개를 갱신했어요.` +
       (report.questionsRecent ? ` 새 복습 후보 질문 ${report.questionsRecent}개가 쌓였어요.` : ""),
     fields,
-    footer: `출처: learning.json · 확인 시각 ${reportKst(nowMs)} KST · ${intervalHours}시간마다 보고`,
+    footer: `출처: learning.json · 확인 시각 ${reportKst(nowMs)} KST · ${intervalHours}시간마다 보고 · 작업 결과 보고 항목 포함`,
   });
 }
 

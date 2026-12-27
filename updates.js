@@ -107,6 +107,62 @@ function cleanPlain(text) {
     .trim();
 }
 
+// 작업 결과 보고 항목(10개)과 A/B/C 마무리. 커밋 메시지 본문에 이 제목으로 나눠 적으면 상세 카드가 그 내용을 그대로 보여 준다.
+const UPDATE_REPORT_SECTIONS = [
+  ["summary", "최종 결과 요약"],
+  ["changes", "실제 변경 내역"],
+  ["tests", "테스트 및 검증"],
+  ["impact", "기존 기능 영향"],
+  ["security", "보안 영향"],
+  ["deploy", "운영 및 배포 상태"],
+  ["risks", "미해결 문제 및 위험"],
+  ["limits", "실행 제한 및 중단 상태"],
+  ["evidence", "증거 자료"],
+  ["next", "다음 작업 및 사용자 승인"],
+  ["facts", "A. 확인된 사실"],
+  ["unknown", "B. 미확인 사항"],
+  ["decisions", "C. 사용자 결정 사항"],
+];
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function reportHeading(rawLine) {
+  let s = String(rawLine ?? "").trim();
+  if (!s) return null;
+  s = s.replace(/^#{1,6}\s*/, "").replace(/\*\*/g, "").trim();
+  for (const [key, label] of UPDATE_REPORT_SECTIONS) {
+    const m = new RegExp(`^(?:(?:10|[1-9])[.)]\\s*)?${escapeRe(label)}(?:\\s*[:：-]\\s*|\\s+|$)(.*)$`).exec(s);
+    if (m) return { key, inline: (m[1] || "").trim() };
+  }
+  return null;
+}
+
+/**
+ * 커밋 메시지 본문에서 작업 결과 보고 항목을 읽는다.
+ * "1. 최종 결과 요약: ..." 같은 제목이 두 개 이상 있을 때만 구조화된 보고로 보고, 없으면 null.
+ */
+export function parseUpdateReport(body) {
+  const sections = {};
+  let current = "";
+  let headings = 0;
+  for (const line of String(body ?? "").split(/\r?\n/)) {
+    const h = reportHeading(line);
+    if (h) {
+      current = h.key;
+      headings += 1;
+      if (!sections[current]) sections[current] = [];
+      if (h.inline) sections[current].push(h.inline);
+      continue;
+    }
+    if (current) sections[current].push(line);
+  }
+  if (headings < 2) return null;
+  const out = {};
+  for (const [key] of UPDATE_REPORT_SECTIONS) {
+    out[key] = (sections[key] || []).join("\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  return out;
+}
+
 /** git show --numstat --format=%h%x1f%cI%x1f%s%x1f%b%x1e 출력에서 커밋 설명·바뀐 파일 통계를 읽는다. */
 export function parseUpdateDetail(text, { hash = "", date = "", subject = "" } = {}) {
   const raw = String(text ?? "");
@@ -143,6 +199,7 @@ export function parseUpdateDetail(text, { hash = "", date = "", subject = "" } =
     date: date || (Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : ""),
     subject: cut(stripHanja(finalSubject), 160),
     body: cut(body, 2000),
+    report: parseUpdateReport(body),
     files,
     filesChanged: files.length,
     added,
@@ -185,22 +242,30 @@ export async function fetchUpdateDetails({ cwd = process.cwd(), commits = [], ru
   return out;
 }
 
-/** 봇 업데이트 상세 카드: 커밋 제목만이 아니라 커밋 설명과 바뀐 파일·줄 수를 자세히 보여 준다. */
+/** 봇 업데이트 상세 카드: 커밋 설명·바뀐 파일 통계와 작업 결과 보고 항목(10개 + A/B/C)을 보여 준다. */
 export function updateDetailCards(details, { fetchedAt = new Date().toISOString(), maxBody = 3600 } = {}) {
   const commits = Array.isArray(details) ? details : [];
   if (!commits.length) return [];
   const blocks = commits.map((c, idx) => {
     const dateText = c.date ? `${kstShort(c.date)} KST` : "시각 없음";
-    const lines = [
-      `**${idx + 1}. ${cleanPlain(c.hash)} · ${dateText}**`,
-      `제목: ${cut(cleanPlain(c.subject) || "(제목 없음)", 180)}`,
-    ];
     const body = cleanPlain(c.body).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-    lines.push(body ? `설명:\n${cut(body, 1200)}` : "설명: 커밋 메시지에 별도 설명이 없어 바뀐 파일과 통계로 정리했어요.");
+    const report = c.report && typeof c.report === "object" ? c.report : null;
+    const section = (key) => cut(cleanPlain(report?.[key] || ""), 700);
+    const hash = cleanPlain(c.hash);
+    const files = Array.isArray(c.files) ? c.files : [];
+    const lines = [
+      `**${idx + 1}. ${hash} · ${dateText}**`,
+      `제목: ${cut(cleanPlain(c.subject) || "(제목 없음)", 180)}`,
+      `1. 최종 결과 요약: ${section("summary") || "확인하지 못함 (커밋 메시지에 보고 없음)"}`,
+      "2. 실제 변경 내역:",
+    ];
+    if (section("changes")) lines.push(section("changes"));
+    if (!report) {
+      lines.push(body ? `설명:\n${cut(body, 1200)}` : "설명: 커밋 메시지에 별도 설명이 없어 바뀐 파일과 통계로 정리했어요.");
+    }
     if (c.detailError) {
       lines.push(`변경 내용을 읽지 못했어요: ${cut(cleanPlain(c.detailError), 160)}`);
-    } else if (c.filesChanged || (Array.isArray(c.files) && c.files.length)) {
-      const files = Array.isArray(c.files) ? c.files : [];
+    } else if (c.filesChanged || files.length) {
       const hasBinary = files.some((f) => f.binary);
       lines.push(`변경 통계: 파일 ${c.filesChanged ?? files.length}개 · +${c.added || 0}줄 · -${c.deleted || 0}줄${hasBinary ? " (바이너리 포함)" : ""}`);
       const shown = files.slice(0, 14);
@@ -212,6 +277,23 @@ export function updateDetailCards(details, { fetchedAt = new Date().toISOString(
     } else {
       lines.push("변경 통계: 바뀐 파일 없음");
     }
+    const fixed = [
+      ["tests", "3. 테스트 및 검증", "확인하지 못함"],
+      ["impact", "4. 기존 기능 영향", "확인하지 못함"],
+      ["security", "5. 보안 영향", "확인하지 못함"],
+      ["deploy", "6. 운영 및 배포 상태", `로컬 커밋 ${hash} · GitHub 푸시/PR/main 반영/봇 적용·재시작 확인하지 못함`],
+      ["risks", "7. 미해결 문제 및 위험", "확인하지 못함"],
+      ["limits", "8. 실행 제한 및 중단 상태", "확인하지 못함"],
+      ["evidence", "9. 증거 자료", `커밋 ${hash} · 변경 통계·바뀐 파일`],
+      ["next", "10. 다음 작업 및 사용자 승인", "확인하지 못함"],
+    ];
+    for (const [key, label, fallback] of fixed) {
+      lines.push(`${label}: ${section(key) || fallback}`);
+    }
+    const factFallback = `로컬 커밋 ${hash} · 제목 · 바뀐 파일 ${c.filesChanged ?? files.length}개 (+${c.added || 0}/-${c.deleted || 0})${c.detailError ? ` · 상세 읽기 실패: ${cut(cleanPlain(c.detailError), 120)}` : ""}`;
+    lines.push(`A. 확인된 사실: ${section("facts") || factFallback}`);
+    lines.push(`B. 미확인 사항: ${section("unknown") || (report ? "확인하지 못함" : "테스트·영향·보안·배포·위험·다음 작업은 커밋 메시지에 기록 없음")}`);
+    lines.push(`C. 사용자 결정 사항: ${section("decisions") || (report ? "확인하지 못함" : "확인하지 못함 (커밋 메시지에 기록 없음)")}`);
     return lines.join("\n");
   });
   const maxLen = Math.max(1200, Math.min(3900, Math.floor(Number(maxBody) || 3600)));
@@ -235,7 +317,7 @@ export function updateDetailCards(details, { fetchedAt = new Date().toISOString(
         title: `📋 업데이트 상세 ${idx + 1}/${pages.length} · ${commits.length}건`,
         tone: "info",
         body: page.join("\n\n"),
-        footer: `출처: ${UPDATE_SOURCE} · 확인 시각 ${updateKstClock(new Date(fetchedAt))} KST · 커밋 설명과 바뀐 파일 통계`,
+        footer: `출처: ${UPDATE_SOURCE} · 확인 시각 ${updateKstClock(new Date(fetchedAt))} KST · 커밋 설명과 바뀐 파일 통계 · 작업 결과 보고 항목 포함`,
       }),
   );
 }
