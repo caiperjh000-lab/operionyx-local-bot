@@ -35,7 +35,7 @@ Object.assign(process.env, {
   ATTACH_KEEP_HOURS: "1",
   DENY_RULES: "Read(./secrets/**)",
 });
-const { testEnv } = await import("../tools/test-env.mjs");
+const { testEnv } = await import("../tools/testenv.mjs");
 testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);

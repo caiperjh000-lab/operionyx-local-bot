@@ -38,7 +38,7 @@ Object.assign(process.env, {
 // 시험 환경에서 다른 보안 스위치가 켜져 있지 않게 한다
 for (const k of ["REMOTE", "APPROVALS", "SANDBOX", "GUEST_CHAT", "AUTOMOD"]) delete process.env[k];
 
-const { testEnv } = await import("../tools/test-env.mjs");
+const { testEnv } = await import("../tools/testenv.mjs");
 testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 

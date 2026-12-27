@@ -64,7 +64,7 @@ if (!skip) {
   });
   process.env.TOTP_SECRET = ""; // .env의 TOTP_SECRET이 테스트에 안 새게 빈 값으로 (delete는 loadEnvFile이 .env 값 가져와 잠김)
   globalThis.fetch = async () => ({ ok: true }); // 인터넷이 되는지 보는 것 하나뿐
-  const { testEnv } = await import("../tools/test-env.mjs");
+  const { testEnv } = await import("../tools/testenv.mjs");
   testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
   process.argv[1] = path.join(botDir, "bot.js"); // 직접 켠 것처럼 (그래야 디스코드에 접속하는 부분이 돈다)
   bot = await import(pathToFileURL(process.argv[1]).href);

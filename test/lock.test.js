@@ -20,7 +20,7 @@ Object.assign(process.env, {
   ALLOWED_TOOLS: "Read,Edit,Write,Glob,Grep",
   APPROVALS: "false",
 });
-const { testEnv } = await import("../tools/test-env.mjs");
+const { testEnv } = await import("../tools/testenv.mjs");
 testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 

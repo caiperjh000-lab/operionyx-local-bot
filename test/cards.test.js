@@ -20,7 +20,7 @@ Object.assign(process.env, {
 });
 // .env에 TOTP_SECRET이 있어도 잠금 안 걸리게 빈 값으로 미리 설정한다 (loadEnvFile은 이미 설정된 변수를 덮어쓰지 않음. delete로는 .env 값이 새어 들어온다)
 process.env.TOTP_SECRET = "";
-const { testEnv } = await import("../tools/test-env.mjs");
+const { testEnv } = await import("../tools/testenv.mjs");
 testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 

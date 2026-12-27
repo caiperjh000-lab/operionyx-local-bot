@@ -46,7 +46,7 @@ Object.assign(process.env, {
 });
 process.env.TOTP_SECRET = ""; // .env의 TOTP_SECRET이 테스트에 안 새게 빈 값으로 (delete는 loadEnvFile이 .env 값 가져와 잠김)
 delete process.env.FAKE_CHILD_DEPTH; // 가짜 Claude가 자식 역할로 시작하지 않게
-const { testEnv } = await import("../tools/test-env.mjs");
+const { testEnv } = await import("../tools/testenv.mjs");
 testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = skip ? null : await import("../bot.js");
 
