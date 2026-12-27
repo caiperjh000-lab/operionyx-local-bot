@@ -31,6 +31,9 @@ if (!skip) {
   fs.mkdirSync(lib, { recursive: true });
   fs.mkdirSync(path.join(tmp, "ws"));
   for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "autonomy.js", "backup-report.js", "web-tools.js", "server-admin.js", "learning.js", "web-learning.js", "weather.js", "transit.js", "updates.js", "ui.js", "version.js"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));
+  // 봇이 백업 도구를 나중에만 불러("./tools/...") 없으면 "자동 백업을 실행하지 못했어요"로 경고한다
+  fs.mkdirSync(path.join(botDir, "tools"), { recursive: true });
+  for (const f of ["tools/backup-core.mjs", "tools/backup-tar.mjs", "tools/backup-remote.mjs"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));
   fs.writeFileSync(path.join(botDir, "package.json"), '{ "type": "module" }\n');
   fs.writeFileSync(path.join(lib, "package.json"), '{ "name": "discord.js", "type": "module", "exports": "./index.js" }\n');
   fs.copyFileSync(path.join(repo, "tools", "fake-discord.mjs"), path.join(lib, "index.js"));
@@ -59,8 +62,10 @@ if (!skip) {
     TIMEOUT_SEC: String(TIMEOUT_SEC),
     ALLOWED_TOOLS: "Read,Edit,Write,Glob,Grep",
   });
-  delete process.env.TOTP_SECRET;
+  process.env.TOTP_SECRET = ""; // .env의 TOTP_SECRET이 테스트에 안 새게 빈 값으로 (delete는 loadEnvFile이 .env 값 가져와 잠김)
   globalThis.fetch = async () => ({ ok: true }); // 인터넷이 되는지 보는 것 하나뿐
+  const { testEnv } = await import("../tools/test-env.mjs");
+  testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
   process.argv[1] = path.join(botDir, "bot.js"); // 직접 켠 것처럼 (그래야 디스코드에 접속하는 부분이 돈다)
   bot = await import(pathToFileURL(process.argv[1]).href);
   await until("로그인", () => discord.presence.length > 0);

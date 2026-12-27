@@ -56,7 +56,7 @@ Object.assign(process.env, {
   DENY_RULES: "Read(./private/**)",
   ALLOWED_TOOLS: "Read,Edit,Write,Glob,Grep",
 });
-delete process.env.TOTP_SECRET;
+process.env.TOTP_SECRET = ""; // .env의 TOTP_SECRET이 테스트에 안 새게 빈 값으로 (delete는 loadEnvFile이 .env 값 가져와 잠김)
 
 const write = (name, text) => {
   fs.mkdirSync(path.dirname(path.join(ws, name)), { recursive: true });
@@ -71,6 +71,8 @@ if (!skip) {
   git("add", "-A", "-f");
   git("commit", "-q", "-m", "init");
 }
+const { testEnv } = await import("../tools/test-env.mjs");
+testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = skip ? null : await import("../bot.js");
 
 // 진짜 키가 아니다: 모양만 GitHub 토큰인 글자

@@ -217,6 +217,9 @@ async function withRoot(fn) {
       dirs[name] = path.join(root, name);
       fs.mkdirSync(dirs[name]);
     }
+    // CONFIG_DIR는 cwd의 .env부터 찾는다. 자식으로 띄우는 봇은 봇 폴더(저장소)의 .env(사용자 실제 설정)를
+    // BOT_DIR 물림으로 찾을 수 있는데, config 폴더의 빈 .env가 그것 막는다. .env가 없는 CI와 같은 동작이다.
+    fs.writeFileSync(path.join(dirs.config, ".env"), "");
     dirs.path.push(dirs.bin);
     if (!WIN) {
       // 가짜 Claude 스크립트의 첫 줄(#!/usr/bin/env node)이 node를 찾을 수 있게, PATH에 넣는 폴더에 node만 둔다

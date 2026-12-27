@@ -43,6 +43,8 @@ Object.assign(process.env, {
   ALLOWED_TOOLS: "Read,Edit,Write,Glob,Grep",
 });
 delete process.env.FAKE_CHILD_DEPTH; // 가짜 Claude가 자식 역할로 시작하지 않게
+const { testEnv } = await import("../tools/test-env.mjs");
+testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = skip ? null : await import("../bot.js");
 
 const readJsonl = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);

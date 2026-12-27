@@ -14,6 +14,8 @@ Object.assign(process.env, {
   WORKING_DIR: path.join(tmp, "ws"),
   TIMEZONE: "Asia/Seoul",
 });
+const { testEnv } = await import("../tools/test-env.mjs");
+testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 
 test("예약 문장 해석", () => {

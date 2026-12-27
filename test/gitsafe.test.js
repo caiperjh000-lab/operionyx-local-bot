@@ -23,6 +23,8 @@ Object.assign(process.env, {
   DISCORD_BOT_TOKEN: TOKEN, TOTP_SECRET: SECRET, ALLOWED_USER_IDS: "1", CLAUDE_BIN: process.execPath,
   WORKING_DIR: ws, STATE_DIR: path.join(root, "state"),
 });
+const { testEnv } = await import("../tools/test-env.mjs");
+testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 
 // 실행되면 흔적 파일에 자기 환경변수를 적는 프로그램

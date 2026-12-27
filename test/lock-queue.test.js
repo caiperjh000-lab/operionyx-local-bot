@@ -33,6 +33,8 @@ Object.assign(process.env, {
 // 저장하다 끊겨 깨진 잠금 기록이 있는 채로 봇을 켠다
 fs.mkdirSync(process.env.STATE_DIR);
 fs.writeFileSync(path.join(process.env.STATE_DIR, "lock.json"), '{"schedules_pau');
+const { testEnv } = await import("../tools/test-env.mjs");
+testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = skip ? null : await import("../bot.js");
 
 test("잠금: 잠금 기록이 깨져 있으면 예약 작업을 멈춘 채로 켠다", { skip }, () => {

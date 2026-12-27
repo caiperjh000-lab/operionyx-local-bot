@@ -14,8 +14,12 @@ Object.assign(process.env, {
   STATE_DIR: path.join(tmp, "state"),
   WORKING_DIR: path.join(tmp, "ws"),
   REMOTE: "false",
+  // .env의 서버 관리자 목록이 시험에 안 새게 빈 값으로 (비우면 ALLOWED_USER_IDS를 그대로 씀 → 시험 사용자 "1"이 관리자가 됨)
+  SERVER_ADMIN_USER_IDS: "",
 });
-delete process.env.TOTP_SECRET;
+process.env.TOTP_SECRET = ""; // .env의 TOTP_SECRET이 테스트에 안 새게 빈 값으로 (delete는 loadEnvFile이 .env 값 가져와 잠김)
+const { testEnv } = await import("../tools/test-env.mjs");
+testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 
 test("한국어 느낌표 명령을 영어 명령으로 바꾼다", () => {
@@ -24,6 +28,10 @@ test("한국어 느낌표 명령을 영어 명령으로 바꾼다", () => {
   assert.equal(n("!검토 로그인 고쳐줘"), "!review 로그인 고쳐줘");
   assert.equal(n("!검토"), "!review");
   assert.equal(n("!상태"), "!status");
+  assert.equal(n("!모델"), "!model");
+  // ! 뒤에 띄어쓰기가 있어도 명령어 인식 (실제 발생: "! 잠금해제"로 잠금에서 못 나온 사례)
+  assert.equal(n("! 잠금해제 123456"), "!unlock 123456");
+  assert.equal(n("! 상태"), "!status");
   assert.equal(n("!중단"), "!cancel");
   assert.equal(n("!취소"), "!cancel");
   assert.equal(n("!사용량"), "!usage");
@@ -97,6 +105,35 @@ test("한국어 명령이 실제로 동작한다", async () => {
   const autonomy = await send("!학습 자율");
   assert.match(autonomy, /자율 학습\(v1\)/);
   assert.match(autonomy, /!학습 자율 켜기/);
+  assert.match(await send("!모델"), /현재 모델/, "!모델도 실제로 동작한다");
+});
+
+test("!모델: 설정 모델과 서버 확인 결과를 카드로 보여준다", async () => {
+  assert.equal(bot.slashToText("모델", () => ""), "!model");
+  assert.ok(bot.slashCommands().some((c) => c.name === "모델"), "슬래시 명령에도 등록한다");
+  if (bot.AGENT_BACKEND !== "local") return; // 로컬 백엔드일 때만 서버 확인까지 본다
+  const real = globalThis.fetch;
+  const text = (card) => card.fields.map((f) => `${f.name} ${f.value}`).join("\n");
+  try {
+    // 서버가 설정 모델이 실제로 올라와 있다고 답하는 경우
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ data: [{ id: bot.LOCAL_MODEL, status: { value: "loaded" }, context_length: 262144 }] }) });
+    const ok = text(await bot.modelReport());
+    assert.ok(ok.includes(bot.LOCAL_MODEL), `설정 모델이 보여야 함: ${ok}`);
+    assert.ok(ok.includes("확인됨"), `서버 확인이 성공해야 함: ${ok}`);
+    assert.ok(ok.includes("262.1k"), `컨텍스트 길이를 보여야 함: ${ok}`);
+
+    // 서버에 설정 모델이 없는 경우
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ data: [{ id: "other-model" }] }) });
+    const mismatch = text(await bot.modelReport());
+    assert.ok(mismatch.includes("없어요") && mismatch.includes("other-model"), `없는 모델과 올려둔 목록을 알려야 함: ${mismatch}`);
+
+    // 서버 연결이 안 되는 경우
+    globalThis.fetch = async () => { throw new Error("ECONNREFUSED"); };
+    const down = text(await bot.modelReport());
+    assert.ok(down.includes("연결 실패"), `연결 실패를 알려야 함: ${down}`);
+  } finally {
+    globalThis.fetch = real;
+  }
 });
 
 // 디스코드의 슬래시 명령 규칙: https://discord.com/developers/docs/interactions/application-commands

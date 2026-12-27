@@ -16,7 +16,9 @@ Object.assign(process.env, {
   STATE_DIR: path.join(tmp, "state"),
   WORKING_DIR: path.join(tmp, "ws"),
 });
-delete process.env.TOTP_SECRET;
+process.env.TOTP_SECRET = ""; // .env의 TOTP_SECRET이 테스트에 안 새게 빈 값으로 (delete는 loadEnvFile이 .env 값 가져와 잠김)
+const { testEnv } = await import("../tools/test-env.mjs");
+testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 
 // 봇 코드를 임시 폴더에 복사해 놓고, 여러 폴더에서 불러 본다 (디스코드 라이브러리는 접속할 때만 불러오므로 없어도 된다).

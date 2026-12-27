@@ -248,6 +248,8 @@ test("문서: 적혀 있는 명령어는 봇이 실제로 알아듣는 명령어
   Object.assign(process.env, forBot);
   let normalizeCommand;
   try {
+    const { testEnv } = await import("../tools/test-env.mjs");
+    testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
     ({ normalizeCommand } = await import("../bot.js"));
   } finally {
     for (const [k, v] of Object.entries(before)) {

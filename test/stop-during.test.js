@@ -35,7 +35,9 @@ Object.assign(process.env, {
   COMPACT_AFTER_RUNS: "1", // 한 번 일한 대화는 다음 요청 때 자동으로 요약한다
   ALLOWED_TOOLS: "Read,Edit,Write,Glob,Grep",
 });
-delete process.env.TOTP_SECRET;
+process.env.TOTP_SECRET = ""; // .env의 TOTP_SECRET이 테스트에 안 새게 빈 값으로 (delete는 loadEnvFile이 .env 값 가져와 잠김)
+const { testEnv } = await import("../tools/test-env.mjs");
+testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = skip ? null : await import("../bot.js");
 
 const result = (text, session_id) => ({ type: "result", subtype: "success", is_error: false, result: text, session_id, num_turns: 1, usage: {} });

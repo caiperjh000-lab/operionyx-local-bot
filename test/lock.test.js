@@ -16,7 +16,12 @@ Object.assign(process.env, {
   WORKING_DIR: path.join(tmp, "ws"),
   TIMEZONE: "Asia/Seoul",
   TOTP_SECRET: SECRET,
+  // .env의 설정이 시험에 안 새게 원하는 값으로 고정한다 (Bash 도구가 있으면 샌드박스 보고가 달라짐, APPROVALS가 켜지면 승인 보고가 달라짐)
+  ALLOWED_TOOLS: "Read,Edit,Write,Glob,Grep",
+  APPROVALS: "false",
 });
+const { testEnv } = await import("../tools/test-env.mjs");
+testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 
 function fakeMsg(text, authorId = "1") {
@@ -74,6 +79,19 @@ test("틀린 코드는 거부, 맞는 코드면 풀리고 !lock 하면 다시 �
   const lock = fakeMsg("!lock");
   await bot.handleMessage(lock.msg);
   assert.match(lock.replies[0], /잠갔어요/);
+  assert.equal(bot.unlockGate.isUnlocked("1"), false);
+});
+
+test("! 뒤에 띄어쓰기가 있어도 잠금 해제 명령은 알아듣는다", async () => {
+  // 실제로 일어난 일: "! 잠금해제 123456"처럼 치면 명령 인식을 못 해 잠금에서 못 나오던 문제
+  const code = totpAt(SECRET, totpCounter() + 1); // 직전 시험이 쓴 코드 다음 칸 (재사용 거부 방지)
+  const m = fakeMsg(`! 잠금해제 ${code}`);
+  await bot.handleMessage(m.msg);
+  assert.match(m.replies[0], /풀었어요/);
+  assert.equal(bot.unlockGate.isUnlocked("1"), true);
+  // 다른 시험에 영향 없게 다시 잠근다
+  const lock = fakeMsg("!lock");
+  await bot.handleMessage(lock.msg);
   assert.equal(bot.unlockGate.isUnlocked("1"), false);
 });
 

@@ -38,6 +38,8 @@ Object.assign(process.env, {
 // 시험 환경에서 다른 보안 스위치가 켜져 있지 않게 한다
 for (const k of ["REMOTE", "APPROVALS", "SANDBOX", "GUEST_CHAT", "AUTOMOD"]) delete process.env[k];
 
+const { testEnv } = await import("../tools/test-env.mjs");
+testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 
 test("서버급 보안: TOTP 재사용 방지와 실패·잠금 상태가 재시작(새 인스턴스)에도 이어진다", () => {

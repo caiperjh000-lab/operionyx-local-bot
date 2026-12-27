@@ -18,7 +18,10 @@ Object.assign(process.env, {
   REMOTE: "false",
   DAILY_RUN_LIMIT: "50",
 });
-delete process.env.TOTP_SECRET;
+// .env에 TOTP_SECRET이 있어도 잠금 안 걸리게 빈 값으로 미리 설정한다 (loadEnvFile은 이미 설정된 변수를 덮어쓰지 않음. delete로는 .env 값이 새어 들어온다)
+process.env.TOTP_SECRET = "";
+const { testEnv } = await import("../tools/test-env.mjs");
+testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 
 // 디스코드의 제한: https://discord.com/developers/docs/resources/message#embed-object-embed-limits
@@ -270,6 +273,33 @@ test("카드 올리기: 카드를 쓸 수 있으면 카드로, 권한이 없으�
     assert.equal(d.sent.length, 2);
     assert.doesNotMatch(JSON.stringify(d.sent), /sk-ant-api03/);
   }
+});
+
+test("sendOut: 나가는 글·카드에 섞인 한자(중국어·일본어)를 지운다 — 한글만 출력", async () => {
+  const CJK = /[㐀-䶿一-鿿豈-﫿]/u;
+  const sent = [];
+  const deliver = async (p) => (sent.push(p), { id: sent.length });
+
+  // 글: 한자만 지우고 한국어·영문은 남긴다
+  sent.length = 0;
+  await bot.sendOut(deliver, "오늘 天气 Seoul 很好 입니다");
+  const text = sent.at(-1).content;
+  assert.ok(!CJK.test(text), `글에 한자가 남으면 안 됨: ${text}`);
+  assert.ok(text.includes("오늘") && text.includes("Seoul") && text.includes("입니다"), `한국어·영문은 남아야 함: ${text}`);
+
+  // 카드(글로 올릴 때): 제목·본문의 한자를 지운다
+  sent.length = 0;
+  await bot.sendOut(deliver, new Card({ title: "작업 結果", body: "완료 東京 travel 82" }), { embed: false });
+  const cardText = sent.at(-1).content;
+  assert.ok(!CJK.test(cardText), `카드에 한자가 남으면 안 됨: ${cardText}`);
+  assert.ok(cardText.includes("작업") && cardText.includes("완료") && cardText.includes("travel"), `한국어·영문은 남아야 함: ${cardText}`);
+
+  // 카드(embed로 올릴 때): 임베드 제목·본문의 한자를 지운다
+  sent.length = 0;
+  await bot.sendOut(deliver, new Card({ title: "작업 結果", body: "완료 東京 travel" }), { embed: true });
+  const embed = sent.at(-1).embeds[0];
+  assert.ok(!CJK.test(`${embed.title}${embed.description}`), `임베드에 한자가 남으면 안 됨: ${embed.title}${embed.description}`);
+  assert.ok(embed.description.includes("travel"), `영문은 남아야 함: ${embed.description}`);
 });
 
 test("긴 글은 카드가 아니어도 나눠 올리고, 슬래시 답장에서는 첫 조각만 답장 자리에 쓴다", async () => {
