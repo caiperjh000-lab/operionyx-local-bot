@@ -16,6 +16,7 @@
  *   - AUTOGUARD=false면 자동 조치(L2~L4) 없이 기록(L1)만 남긴다.
  *   - 실패 대응 ⑥: 조치마다 3회 재시도, 최종 실패는 좁은 쪽 기본(조임 플래그는 항상 먼저 켠다),
  *     알림 실패는 호출자가 콘솔+audit.log로 받침, 반복 실패는 한 단계 승격(actionFailure 기록).
+ *   - ⑥ 한계 도달: 잠금·동결 조치가 3번 다 실패하면 actions.onLimit → 자동 비상 정지(EP)로 넘어간다.
  */
 
 export const LEVEL = { L1: 1, L2: 2, L3: 3, L4: 4 };
@@ -79,7 +80,7 @@ export class AutoGuard {
     this.enabled = enabled;
     this.totpEnabled = Boolean(totpEnabled);
     this.now = now;
-    this.actions = { notify: null, narrow: null, lock: null, freeze: null, ...actions };
+    this.actions = { notify: null, narrow: null, lock: null, freeze: null, onLimit: null, ...actions };
     this.times = new Map(); // 신호 종류 → [시각] (창 안것만 유효)
     this.applied = 0; // 지금까지 취한 최고 단계 (상향 결합 — 스스로 내려가지 않음)
     this.narrowed = false; // L3 런타임 좁힘 적용 여부 (재시작하면 거짓)
@@ -214,6 +215,16 @@ export class AutoGuard {
     // 반복 실패 = 신호 승격: 실패할 때마다 한 단계 높이고 기록한다 (최후의 최후는 사람: !긴급 종료·네트워크 차단).
     this.applied = Math.min(this.applied + 1, LEVEL.L4);
     this.log.push({ kind: "actionFailure", at: this.now(), detail: { label: name, error: message }, n: 1 });
+    // ⑥ 한계 도달: 조임 조치(잠금·동결)가 세 번 다 실패하면 자동 비상 정지(EP)로 넘어간다 — 조치를 못 취했으므로 동결+보존+알림으로 최후 대응.
+    // EP 자체의 실패는 EP가 기록한다 (여기서 던지지 않는다 — 무한 루프 방지).
+    if ((name === "lock" || name === "freeze") && this.actions.onLimit) {
+      try {
+        await this.actions.onLimit(name, message);
+        return { name, ok: false, error: new Error(message), emergency: true };
+      } catch {
+        return { name, ok: false, error: new Error(message), emergencyFailed: true };
+      }
+    }
     return { name, ok: false, error: new Error(message) };
   }
 

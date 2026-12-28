@@ -965,6 +965,19 @@
         "test/autoguard.test.js › 연결: L3 좁힘이면 예약 작업이 건너뛰어진다 (런타임 — 재시작하면 풀림)",
         "test/autoguard.test.js › 연결: 재시작 점검에서 같은 위험 2회 연속 → 승격 알림"
       ]
+    },
+    {
+      "task": "emergency",
+      "tests": [
+        "test/emergency.test.js › 오토타 가드 ⑥ 한계: 자동 잠금이 세 번 다 실패하면 비상 정지(onLimit)를 부른다",
+        "test/emergency.test.js › 오토타 가드 ⑥ 한계: 동결 실패도 EP로 가지만 알림·좁힘 실패는 안 부른다",
+        "test/emergency.test.js › 연결: !긴급 → 비상 정지(EP): 밀폐 기록·명령 거부·해제 안내",
+        "test/emergency.test.js › 연결: EP 해제 — 코드 틀리면 실패 신호, 맞으면 풀림 + 사건 리포트",
+        "test/emergency.test.js › 연결: TOTP 꺼짐 + !긴급 → 동결만 (emergency 기록 없음) + !긴급 종료 거부 + 예약 건너뜀",
+        "test/emergency.test.js › 연결: !긴급 종료 — 코드 맞으면 종료 요청(emergency-stop), 틀리면 실패",
+        "test/emergency.test.js › 연결: !긴급 종료 — 종료 후크가 없으면 그대로 우아하게 끝난다 (exit 0 + 감사 흔적)",
+        "test/emergency.test.js › 연결: 재시작 뒤에도 EP 이어짐 (lock.json emergency 복원) + 해제 동작"
+      ]
     }
   ],
   "reasons": {

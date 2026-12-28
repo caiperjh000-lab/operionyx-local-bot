@@ -9,24 +9,9 @@
   "cases": [],
   "lines": [
     {
-      "file": "test/startup.test.js",
-      "line": "for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
-      "reason": "오토타 가드: 봇이 새로 불러오는 모듈 목록에 autoguard.js 추가 (신규 모듈 파일 — 사본 폴더에서 봇을 불러오는 시험)"
-    },
-    {
-      "file": "test/discord-glue.test.js",
-      "line": "  for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
-      "reason": "오토타 가드: 봇이 새로 불러오는 모듈 목록에 autoguard.js 추가 (신규 모듈 파일 — 사본 폴더에서 봇을 불러오는 시험)"
-    },
-    {
-      "file": "test/crossplatform.test.js",
-      "line": "    for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(dir, f));",
-      "reason": "오토타 가드: 봇이 새로 불러오는 모듈 목록에 autoguard.js 추가 (신규 모듈 파일 — 사본 폴더에서 봇을 불러오는 시험)"
-    },
-    {
-      "file": "test/local-agent.test.js",
-      "line": "for (const f of [\"bot.js\", \"security.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) {",
-      "reason": "오토타 가드: 봇이 새로 불러오는 모듈 목록에 autoguard.js 추가 (신규 모듈 파일 — 사본 폴더에서 봇을 불러오는 시험)"
+      "file": "test/install-scripts.test.js",
+      "line": "  for (const ko of [\"도움말\", \"검토\", \"예약\", \"맥락\", \"요약\", \"사용량\", \"상태\", \"시스템\", \"보안\", \"중단\", \"초기화\", \"기기\", \"잠금\", \"잠금해제\"]) {",
+      "reason": "비상 정지(EP): !긴급 명령을 문서에 반드시 등장시키도록 요구 목록에 추가 (2c 구현과 함께 security.md·README에 등장)"
     }
   ],
   "tools": []
