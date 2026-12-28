@@ -160,3 +160,41 @@ console.log("RESULT " + JSON.stringify({ warnCount: s.warns.length, limitKeys })
   assert.deepEqual(j.limitKeys, [], "플랫폼 한계 안내는 스트릭에 안 든다");
   assert.ok(r.out.includes("같은 위험이 2회 연속"), "실제 위험 승격은 제외의 영향을 받지 않는다: " + r.out);
 });
+
+test("일부러 고른 설정 안내(채팅 승인에서 코드 확인 끔)는 표시는 되고 지속 스트릭에는 안 든다", () => {
+  const code = `
+const b = await import(${JSON.stringify(botUrl)});
+const chosen = "⚠️ 채팅 승인: 켜짐, 코드 확인 없음. '허용' 한 번이면 작업 폴더 밖의 명령도 실행돼요.";
+const other = "⚠️ 인증 앱 코드 잠금: 꺼짐 — 치명 신호가 있으면 동결로 대체합니다";
+const isChosen = { chosen: b.isChosenSettingWarn(chosen), other: b.isChosenSettingWarn(other), off: b.isChosenSettingWarn("✅ 채팅 승인: 꺼짐 (허용 목록에 없는 명령은 거부)") };
+const s1 = b.streaksFor([chosen, other], null);
+const kChosen = b.normalizeWarn(chosen);
+const s2 = b.streaksFor([chosen], { warns: [chosen], streaks: { [kChosen]: 3 } });
+console.log("RESULT " + JSON.stringify({ isChosen, s1Keys: Object.keys(s1).length, chosenKeyInS1: kChosen in s1, s2Keys: Object.keys(s2).length }));
+`;
+  const r = load({ TOTP_SECRET: "" }, code);
+  assert.equal(r.status, 0, r.out);
+  const j = JSON.parse(r.out.split("\n").find((l) => l.startsWith("RESULT ")).slice("RESULT ".length));
+  assert.deepEqual(j.isChosen, { chosen: true, other: false, off: false }, r.out);
+  assert.equal(j.chosenKeyInS1, false, "일부러 고른 설정 안내는 스트릭에 안 든다");
+  assert.equal(j.s1Keys, 1, "설정 안내를 제외하고 나머지 1개만 남는다");
+  assert.equal(j.s2Keys, 0, "이전 스트릭이 있어도 이번 점검에서 제외하면 승격하지 않는다");
+});
+
+test("연결: 재시작 점검 두 번 — 일부러 고른 설정 안내는 스트릭에서 빠지고 실제 위험 승격은 그대로", () => {
+  const code = `
+const b = await import(${JSON.stringify(botUrl)});
+const client = { channels: { fetch: async () => null } };
+await b.runRestartSecurityCheck(client); // 1회: 스트릭 1
+await b.runRestartSecurityCheck(client); // 2회: 실제 위험(코드 잠금 꺼짐 ⚠️) 지속 → 승격. 설정 안내(승인에서 코드 확인 끔)는 승격에서 빠져야 한다
+const s = b.loadSecurityCheckState();
+const chosenKeys = Object.keys(s.streaks).filter((k) => b.isChosenSettingWarn(k));
+console.log("RESULT " + JSON.stringify({ warnCount: s.warns.length, chosenKeys }));
+`;
+  const r = load({ TOTP_SECRET: "", APPROVALS: "on", APPROVAL_TOTP: "false" }, code); // 코드 잠금이 꺼져 있으면 ⚠️가 나온다 — 제외의 영향을 받지 않는 실제 위험. 승인은 켜지고 코드 확인이 꺼져 있어 설정 안내 ⚠️도 나온다
+  assert.equal(r.status, 0, r.out);
+  const j = JSON.parse(r.out.split("\n").find((l) => l.startsWith("RESULT ")).slice("RESULT ".length));
+  assert.ok(j.warnCount >= 2, `설정 안내와 실제 위험 경고가 모두 나와야 함: ${r.out}`);
+  assert.deepEqual(j.chosenKeys, [], "일부러 고른 설정 안내는 스트릭에 안 든다");
+  assert.ok(r.out.includes("같은 위험이 2회 연속"), "실제 위험 승격은 제외의 영향을 받지 않는다: " + r.out);
+});

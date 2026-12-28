@@ -985,6 +985,13 @@
         "test/restart-check.test.js › 플랫폼 한계 안내(윈도우 샌드박스)는 표시는 되고 지속 스트릭에는 안 든다",
         "test/restart-check.test.js › 연결: 재시작 점검 두 번 — 플랫폼 한계 안내는 스트릭에서 빠지고 실제 위험 승격은 그대로"
       ]
+    },
+    {
+      "task": "chosen-setting-warn",
+      "tests": [
+        "test/restart-check.test.js › 일부러 고른 설정 안내(채팅 승인에서 코드 확인 끔)는 표시는 되고 지속 스트릭에는 안 든다",
+        "test/restart-check.test.js › 연결: 재시작 점검 두 번 — 일부러 고른 설정 안내는 스트릭에서 빠지고 실제 위험 승격은 그대로"
+      ]
     }
   ],
   "reasons": {

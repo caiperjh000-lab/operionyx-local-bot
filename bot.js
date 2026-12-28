@@ -5552,13 +5552,22 @@ export function isPlatformLimitWarn(w) {
 }
 
 /**
- * 연속 횟수(streaks): 같은 ⚠️(숫자 정규화)이 연속 재시작 점검에 나온 횟수. 플랫폼 한계 안내는 제외한다(isPlatformLimitWarn).
+ * 일부러 고른 설정 ⚠️: 오너가 일부러 끈 것 때문에 나오는 안내 (예: 채팅 승인에서 코드 확인 끔 — APPROVAL_TOTP=false).
+ * 표시는 계속 ⚠️이지만 '위험 지속' 연속 횟수에는 넣지 않는다 — 고친 게 아니라 일부러 둔 것이라,
+ * 넣으면 재시작할 때마다 승격해서(2회 알림·3회 좁힘·4회 자동 잠금) 오너가 원한 '계속 열림'을 가드가 잠근다.
+ */
+export function isChosenSettingWarn(w) {
+  return /채팅 승인: 켜짐, 코드 확인 없음/.test(String(w ?? ""));
+}
+
+/**
+ * 연속 횟수(streaks): 같은 ⚠️(숫자 정규화)이 연속 재시작 점검에 나온 횟수. 플랫폼 한계 안내와 일부러 고른 설정 안내는 제외한다(isPlatformLimitWarn·isChosenSettingWarn).
  * prev: 지난 점검 상태(loadSecurityCheckState 결과) 또는 null. 이번 점검에 나온 경고의 스트릭만 돌려준다.
  */
 export function streaksFor(warns, prev) {
   const streaks = {};
   for (const w of warns) {
-    if (isPlatformLimitWarn(w)) continue; // 플랫폼 한계 안내: 표시는 하되 승격시키지 않는다
+    if (isPlatformLimitWarn(w) || isChosenSettingWarn(w)) continue; // 플랫폼 한계 안내·일부러 고른 설정 안내: 표시는 하되 승격시키지 않는다
     const k = normalizeWarn(w);
     const before = prev?.streaks?.[k] ?? (prev?.warns?.some((p) => normalizeWarn(p) === k) ? 1 : 0);
     streaks[k] = (Number(before) || 0) + 1;
@@ -5599,7 +5608,7 @@ export async function runRestartSecurityCheck(client) {
   const report = securityReport();
   const warns = securityWarnLines(report);
   // 연속 횟수(스트릭): 같은 ⚠️(숫자 정규화)이 2회 이상 = 위험 지속 → 오토타 가드 승격.
-  // 플랫폼 한계 안내(예: 윈도우 샌드박스)는 스트릭에 넣지 않는다 — 고칠 수 없어서 넣으면 승격이 무의미해지기 때문 (streaksFor).
+  // 플랫폼 한계 안내(예: 윈도우 샌드박스)와 일부러 고른 설정 안내(예: 승인에서 코드 확인 끔)는 스트릭에 넣지 않는다 — 고칠 수 없거나 일부러 둔 것이라 넣으면 승격이 무의미해지거나 오너가 원한 상태를 가드가 잠그기 때문 (streaksFor).
   const prev = loadSecurityCheckState();
   const streaks = streaksFor(warns, prev);
   saveSecurityCheckState(warns, streaks);
