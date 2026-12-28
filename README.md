@@ -554,7 +554,7 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (691개: 통과 663, 건너뜀 28, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (693개: 통과 665, 건너뜀 28, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험

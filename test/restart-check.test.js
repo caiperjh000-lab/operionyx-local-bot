@@ -118,3 +118,45 @@ console.log("RESULT " + JSON.stringify({ same, warnCount: warns.length, allWarn:
   assert.ok(j.brokenNull, r.out);
   assert.ok(j.warnCount >= 1, `코드 잠금이 꺼져 있으면 확인 필요 항목이 있어야 함: ${r.out}`);
 });
+
+test("플랫폼 한계 안내(윈도우 샌드박스)는 표시는 되고 지속 스트릭에는 안 든다", () => {
+  const code = `
+const b = await import(${JSON.stringify(botUrl)});
+const notice = "⚠️ 샌드박스: 꺼짐 (윈도우에서는 쓸 수 없음. WSL2에서 실행하면 쓸 수 있어요)";
+const fixable = "⚠️ 샌드박스: 꺼짐. 셸 명령을 허용했다면 SANDBOX=true를 권해요.";
+const other = "⚠️ 인증 앱 코드 잠금: 꺼짐 — 치명 신호가 있으면 동결로 대체합니다";
+const isLimit = { notice: b.isPlatformLimitWarn(notice), fixable: b.isPlatformLimitWarn(fixable), other: b.isPlatformLimitWarn(other) };
+const s1 = b.streaksFor([notice, other], null);
+const s2 = b.streaksFor([fixable, other], null);
+const kOther = b.normalizeWarn(other);
+const s3 = b.streaksFor([other], { warns: [other], streaks: { [kOther]: 3 } });
+const s4 = b.streaksFor([other], { warns: [other] });
+console.log("RESULT " + JSON.stringify({ isLimit, s1Keys: Object.keys(s1).length, s2Keys: Object.keys(s2).length, s3: Object.values(s3)[0], s4: Object.values(s4)[0], noticeKeyInS1: b.normalizeWarn(notice) in s1 }));
+`;
+  const r = load({ TOTP_SECRET: "" }, code);
+  assert.equal(r.status, 0, r.out);
+  const j = JSON.parse(r.out.split("\n").find((l) => l.startsWith("RESULT ")).slice("RESULT ".length));
+  assert.deepEqual(j.isLimit, { notice: true, fixable: false, other: false }, r.out);
+  assert.equal(j.noticeKeyInS1, false, "플랫폼 한계 안내는 스트릭에 안 든다");
+  assert.equal(j.s1Keys, 1, "샌드박스 안내를 제외하고 나머지 1개만 남는다");
+  assert.equal(j.s2Keys, 2, "고칠 수 있는 샌드박스 안내(윈도우 밖)는 기존대로 카운트된다");
+  assert.equal(j.s3, 4, "이전 3회 + 이번 1회 = 4회");
+  assert.equal(j.s4, 2, "이전 기록(v1 호환) 1회 + 이번 1회 = 2회");
+});
+
+test("연결: 재시작 점검 두 번 — 플랫폼 한계 안내는 스트릭에서 빠지고 실제 위험 승격은 그대로", () => {
+  const code = `
+const b = await import(${JSON.stringify(botUrl)});
+const client = { channels: { fetch: async () => null } };
+await b.runRestartSecurityCheck(client); // 1회: 스트릭 1
+await b.runRestartSecurityCheck(client); // 2회: 실제 위험(코드 잠금 꺼짐 ⚠️) 지속 → 승격
+const s = b.loadSecurityCheckState();
+const limitKeys = Object.keys(s.streaks).filter((k) => b.isPlatformLimitWarn(k));
+console.log("RESULT " + JSON.stringify({ warnCount: s.warns.length, limitKeys }));
+`;
+  const r = load({ TOTP_SECRET: "" }, code); // 코드 잠금이 꺼져 있으면 ⚠️가 나온다 — 제외의 영향을 받지 않는 실제 위험
+  assert.equal(r.status, 0, r.out);
+  const j = JSON.parse(r.out.split("\n").find((l) => l.startsWith("RESULT ")).slice("RESULT ".length));
+  assert.deepEqual(j.limitKeys, [], "플랫폼 한계 안내는 스트릭에 안 든다");
+  assert.ok(r.out.includes("같은 위험이 2회 연속"), "실제 위험 승격은 제외의 영향을 받지 않는다: " + r.out);
+});

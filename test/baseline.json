@@ -978,6 +978,13 @@
         "test/emergency.test.js › 연결: !긴급 종료 — 종료 후크가 없으면 그대로 우아하게 끝난다 (exit 0 + 감사 흔적)",
         "test/emergency.test.js › 연결: 재시작 뒤에도 EP 이어짐 (lock.json emergency 복원) + 해제 동작"
       ]
+    },
+    {
+      "task": "platform-warn",
+      "tests": [
+        "test/restart-check.test.js › 플랫폼 한계 안내(윈도우 샌드박스)는 표시는 되고 지속 스트릭에는 안 든다",
+        "test/restart-check.test.js › 연결: 재시작 점검 두 번 — 플랫폼 한계 안내는 스트릭에서 빠지고 실제 위험 승격은 그대로"
+      ]
     }
   ],
   "reasons": {

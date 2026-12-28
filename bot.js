@@ -5542,6 +5542,30 @@ export function normalizeWarn(w) {
   return String(w).replace(/\d+/g, "#").trim();
 }
 
+/**
+ * 플랫폼 한계 ⚠️: 이 플랫폼에서는 고칠 수 없는 것의 안내 (예: 윈도우는 샌드박스를 쓸 수 없음).
+ * 표시는 계속 ⚠️이지만 '위험 지속' 연속 횟수에는 넣지 않는다 — 넣으면 재시작할 때마다 승격해서(2회 알림·3회 좁힘·4회 자동 잠금)
+ * 고칠 수 없는 안내 때문에 오너까지 잠기게 된다. 윈도우 밖에서 꺼진 샌드박스는 문장이 달라서 기존대로 카운트된다.
+ */
+export function isPlatformLimitWarn(w) {
+  return /샌드박스: 꺼짐 \(윈도우에서는 쓸 수 없음/.test(String(w ?? ""));
+}
+
+/**
+ * 연속 횟수(streaks): 같은 ⚠️(숫자 정규화)이 연속 재시작 점검에 나온 횟수. 플랫폼 한계 안내는 제외한다(isPlatformLimitWarn).
+ * prev: 지난 점검 상태(loadSecurityCheckState 결과) 또는 null. 이번 점검에 나온 경고의 스트릭만 돌려준다.
+ */
+export function streaksFor(warns, prev) {
+  const streaks = {};
+  for (const w of warns) {
+    if (isPlatformLimitWarn(w)) continue; // 플랫폼 한계 안내: 표시는 하되 승격시키지 않는다
+    const k = normalizeWarn(w);
+    const before = prev?.streaks?.[k] ?? (prev?.warns?.some((p) => normalizeWarn(p) === k) ? 1 : 0);
+    streaks[k] = (Number(before) || 0) + 1;
+  }
+  return streaks;
+}
+
 /** 재시작 보안 점검 상태 저장 (security-check.json). ⚠️ 줄과 연속 횟수(streaks)를 남긴다 — 위험 지속 승격에 씀. 저장 실패는 경고 로그만 남기고 넘어간다. */
 export function saveSecurityCheckState(warns, streaks = {}) {
   try {
@@ -5574,14 +5598,10 @@ export function loadSecurityCheckState() {
 export async function runRestartSecurityCheck(client) {
   const report = securityReport();
   const warns = securityWarnLines(report);
-  // 연속 횟수(스트릭): 같은 ⚠️(숫자 정규화)이 연속 재시작 점검에 나온 횟수. 2회 이상 = 위험 지속 → 오토타 가드 승격.
+  // 연속 횟수(스트릭): 같은 ⚠️(숫자 정규화)이 2회 이상 = 위험 지속 → 오토타 가드 승격.
+  // 플랫폼 한계 안내(예: 윈도우 샌드박스)는 스트릭에 넣지 않는다 — 고칠 수 없어서 넣으면 승격이 무의미해지기 때문 (streaksFor).
   const prev = loadSecurityCheckState();
-  const streaks = {};
-  for (const w of warns) {
-    const k = normalizeWarn(w);
-    const before = prev?.streaks?.[k] ?? (prev?.warns?.some((p) => normalizeWarn(p) === k) ? 1 : 0);
-    streaks[k] = (Number(before) || 0) + 1;
-  }
+  const streaks = streaksFor(warns, prev);
   saveSecurityCheckState(warns, streaks);
   const persisting = Object.entries(streaks).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]);
   log.info(`재시작 보안 점검: ${warns.length ? `확인할 항목 ${warns.length}개` : "모두 정상"} (점검 채널 ${SECURITY_CHANNEL_ID || "없음 — 로그만"})`);
