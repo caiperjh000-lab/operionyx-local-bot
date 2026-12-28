@@ -30,7 +30,7 @@ let bot = null;
 if (!skip) {
   fs.mkdirSync(lib, { recursive: true });
   fs.mkdirSync(path.join(tmp, "ws"));
-  for (const f of ["bot.js", "security.js", "remote.js", "local-agent.js", "autonomy.js", "backup-report.js", "web-tools.js", "server-admin.js", "learning.js", "web-learning.js", "weather.js", "transit.js", "updates.js", "ui.js", "version.js"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));
+  for (const f of ["bot.js", "security.js", "autoguard.js", "remote.js", "local-agent.js", "autonomy.js", "backup-report.js", "web-tools.js", "server-admin.js", "learning.js", "web-learning.js", "weather.js", "transit.js", "updates.js", "ui.js", "version.js"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));
   // 봇이 백업 도구를 나중에만 불러("./tools/...") 없으면 "자동 백업을 실행하지 못했어요"로 경고한다
   fs.mkdirSync(path.join(botDir, "tools"), { recursive: true });
   for (const f of ["tools/backup-core.mjs", "tools/backup-tar.mjs", "tools/backup-remote.mjs"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));

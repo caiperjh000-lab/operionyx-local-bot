@@ -60,6 +60,7 @@ import {
   tightenFiles, unsafeGitConfig, workingDirProblems,
   AUDIT_CHAIN_GENESIS, auditChainOf, auditChainStep, auditLinesOf,
 } from "./security.js";
+import { AutoGuard } from "./autoguard.js";
 import {
   STATUS_COMMAND, checkSsh, hostNameProblem, mentionsRemote, parseTarget, remoteGuide, remoteRisks, selfInfo, summarizeStatus,
   targetOf,
@@ -501,6 +502,9 @@ const BESZEL_URL = str("BESZEL_URL");
 // 디스코드 계정이 털렸을 때 !lock 한 번으로 봇을 즉흥 정지시킬 수 있다. (npm run setup 으로 만들기)
 const TOTP_SECRET = str("TOTP_SECRET").toUpperCase().replace(/\s/g, "");
 const UNLOCK_HOURS = int("UNLOCK_HOURS", 4); // 코드로 푼 뒤 '풀린 세션'으로 기록하는 시간
+// 오토타 가드: 보안 신호를 받아 기준표대로 좁힌다 (L1 기록 → L2 경고 → L3 좁힘 → L4 자동 잠금).
+// 끄면(L1 기록만) 신호는 계속 audit.log에 남기지만 자동 조치는 하지 않는다.
+const AUTOGUARD = bool("AUTOGUARD", true);
 // 채팅 승인에서 '허용'을 누를 때도 코드를 물어봄 (TOTP_SECRET이 있을 때만)
 const APPROVAL_TOTP = bool("APPROVAL_TOTP", true);
 // 디스코드에 올리는 글에서 토큰·키 모양의 문자열을 가림
@@ -1285,6 +1289,13 @@ const LOCK_FILE = path.join(STATE_DIR, "lock.json");
 // 파일이 깨져 알 수 없으면 멈춘 것으로 본다 (잠근 줄 아는데 예약이 도는 것보다 낫다).
 // 깨진 파일은 브레이크 기록이 지워졌다는 뜻일 수도 있으니 잠긴 것으로 본다 (보안 안전 기준: 응급 브레이크는 fail-safe).
 // 코드로 !unlock 하면 새 기록이 생겨 복구된다. 파일이 처음부터 없으면(새 설치) 잠기지 않는다.
+// 깨진 흔적은 오토타 가드에도 남긴다 (L2 알림: 잠긴 것으로 간주 중 + 원인 확인 권유).
+let lockFileBroken = false;
+try {
+  JSON.parse(fs.readFileSync(LOCK_FILE, "utf8"));
+} catch (e) {
+  if (e?.code !== "ENOENT") lockFileBroken = true;
+}
 let lockFileData = loadJson(LOCK_FILE, {}, { schedules_paused: true, locked_manually: true });
 let schedulesPaused = lockFileData?.schedules_paused === true;
 export const areSchedulesPaused = () => schedulesPaused;
@@ -1298,6 +1309,54 @@ unlockGate = new UnlockGate({
 });
 // !lock으로 잠긴 채 껐다면 켜진 뒤에도 잠긴다 (응급 브레이크는 재시작으로 녹지 않는다).
 if (lockFileData?.locked_manually === true) unlockGate.lockAll();
+
+// ── 오토타 가드: 보안 신호 → L1 기록 / L2 경고 / L3 좁힘 / L4 자동 잠금 ──
+//AUTOGUARD=false면 신호 기록만 하고 자동 조치는 하지 않는다 (autoguard.js 참고).
+let discordClient = null; // ClientReady에서 채움 — SECURITY_CHANNEL_ID 알림 전송에 씀
+export const autoguard = new AutoGuard({
+  enabled: AUTOGUARD,
+  totpEnabled: Boolean(TOTP_SECRET),
+  actions: {
+    notify: (text) => postSecurityNotice(text),
+    narrow: () => {
+      log.warn("오토타 가드: L3 좁힘 적용 — 위험 승인에 코드 강제, 예약 작업 제한 (재시작하면 풀림)");
+    },
+    lock: (by) => {
+      engageLock(by || "autoguard");
+    },
+    freeze: (reason) => {
+      log.error(`오토타 가드: 동결 — ${reason} (명령·작업·예약 정지, 재시작하면 풀림)`);
+    },
+  },
+});
+
+/**
+ * 보안 알림(L2 경고·L4 사건·EP 알림)을 SECURITY_CHANNEL_ID 채널에 보낸다.
+ * 채널이 비어 있으면 로그만 남긴다(콘솔 + audit.log). 채널을 못 찾으면 로그로 대체하고 넘어간다.
+ * 채널이 있는데 보내기 실패하면 로그로 남긴 뒤 던진다 — 가드가 실패 조지로 기록하고 단계를 승격한다.
+ */
+async function postSecurityNotice(text) {
+  const lines = String(text).split("\n");
+  const toLog = () => {
+    for (const line of lines) log.warn(`보안 알림 │ ${line}`);
+  };
+  if (!SECURITY_CHANNEL_ID || !discordClient) {
+    toLog();
+    return;
+  }
+  const channel = await discordClient.channels.fetch(SECURITY_CHANNEL_ID).catch(() => null);
+  if (!channel || typeof channel.send !== "function") {
+    log.warn(`보안 알림: 채널을 찾지 못했어요(${SECURITY_CHANNEL_ID}) — 로그로 남깁니다`);
+    toLog();
+    return;
+  }
+  try {
+    await sendOut((payload) => channel.send(payload), text);
+  } catch (e) {
+    toLog();
+    throw new Error(`보안 알림 보내기 실패: ${e?.message || e}`);
+  }
+}
 function writeLockFile(extra) {
   const next = { ...(lockFileData && typeof lockFileData === "object" ? lockFileData : {}), ...extra, auth: unlockGate.exportState() };
   lockFileData = next;
@@ -5336,7 +5395,7 @@ export function settingsSummary() {
     `  업데이트         ${UPDATE_CHANNEL_ID ? `켬 (${UPDATE_INTERVAL_HOURS}시간마다)` : "끔"}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
-    `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)} · 재시작 점검 ${SECURITY_CHANNEL_ID ? "채널 보고" : "로그만"}`,
+    `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)} · 재시작 점검 ${SECURITY_CHANNEL_ID ? "채널 보고" : "로그만"} · 오토타 가드 ${onOff(AUTOGUARD)}`,
     ...(TOTP_SECRET ? [] : ["  ⚠ 코드 잠금이 꺼져 있어요. 디스코드 계정이 도용되면 그 사람이 봇을 쓸 수 있습니다."]),
     "  설정 바꾸기: npm run setup    설명과 함께 보기: npm run setup -- --show",
     "  끄려면 Ctrl+C",
@@ -5391,9 +5450,13 @@ export function securityReport(now = Date.now()) {
     auditTampered
       ? "⚠️ 감사 로그 무결성: 변조 의심 — audit.log 또는 audit.log.1의 HMAC-SHA256 체인이 저장된 봉인과 달라요. 기록을 보관하고 원인을 확인하세요."
       : "✅ 감사 로그 무결성: 확인됨 (HMAC-SHA256 체인 · 재시작해도 검증)",
+    ...(autoguard.frozen ? ["🧊 오토타 가드: 동결 중 — 명령·작업·예약 정지 (치명 신호가 떴는데 코드 잠금이 꺼져 있어요. 재시작하면 풀림)"] : []),
+    ...(autoguard.narrowed ? ["⚠️ 오토타 가드: 좁힘 적용 중 — 위험 승인에 코드 강제·예약 작업 제한 (재시작하면 풀림)"] : []),
     ...(GUEST_CHAT ? ["➖ 게스트 대화: 켬 (도구·파일·기억·서버 관리 없음)"] : []),
     ...(AUTOMOD ? [`✅ 자동 모더레이션: 켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)`] : []),
   ];
+  const guardSum = autoguard.summary();
+  if (guardSum.signals.length) checks.push(`⚠️ 오토타 가드 신호(지금 세션): ${guardSum.signals.join(" · ")}`);
   let alerts = null;
   try {
     alerts = countAlerts(fs.readFileSync(LOG_FILE, "utf8").split("\n"), now - 24 * 3600_000);
@@ -5436,20 +5499,32 @@ export function securityWarnLines(report) {
     .filter((line) => line.startsWith("⚠️"));
 }
 
-/** 재시작 보안 점검 상태 저장 (security-check.json). 저장 실패는 경고 로그만 남기고 넘어간다. */
-export function saveSecurityCheckState(warns) {
+/** ⚠️ 줄을 '같은 위험' 비교에 쓰게 정규화한다: 숫자(횟수·시각)를 #로 바꿔 종류만 남긴다. */
+export function normalizeWarn(w) {
+  return String(w).replace(/\d+/g, "#").trim();
+}
+
+/** 재시작 보안 점검 상태 저장 (security-check.json). ⚠️ 줄과 연속 횟수(streaks)를 남긴다 — 위험 지속 승격에 씀. 저장 실패는 경고 로그만 남기고 넘어간다. */
+export function saveSecurityCheckState(warns, streaks = {}) {
   try {
-    saveJson(SECURITY_CHECK_FILE, { version: 1, at: new Date().toISOString(), warns: warns.map((w) => String(w)) });
+    saveJson(SECURITY_CHECK_FILE, { version: 2, at: new Date().toISOString(), warns: warns.map((w) => String(w)), streaks });
   } catch (e) {
     log.warn(`보안 점검 상태를 저장하지 못했어요: ${e?.message || e}`);
   }
 }
 
-/** 마지막 재시작 보안 점검 상태. 파일이 없거나 깨졌으면 null (이전 기록이 없는 것으로 본다). */
+/** 마지막 재시작 보안 점검 상태. 파일이 없거나 깨졌으면 null (이전 기록이 없는 것으로 본다). v1 파일(스트릭 없음)은 '줄마다 1회'로 본다. */
 export function loadSecurityCheckState() {
   const s = loadJson(SECURITY_CHECK_FILE, null);
   if (!s || typeof s !== "object" || Array.isArray(s) || !Array.isArray(s.warns)) return null;
-  return { at: String(s.at ?? ""), warns: s.warns.map((w) => String(w)) };
+  const warns = s.warns.map((w) => String(w));
+  const streaks = {};
+  if (s.streaks && typeof s.streaks === "object" && !Array.isArray(s.streaks)) {
+    for (const [k, v] of Object.entries(s.streaks)) streaks[String(k)] = Math.max(0, Math.floor(Number(v) || 0));
+  } else {
+    for (const w of warns) streaks[normalizeWarn(w)] = 1; // v1 호환: 이전 기록에 있던 줄 = 1회 나온 것
+  }
+  return { at: String(s.at ?? ""), warns, streaks };
 }
 
 /**
@@ -5461,8 +5536,24 @@ export function loadSecurityCheckState() {
 export async function runRestartSecurityCheck(client) {
   const report = securityReport();
   const warns = securityWarnLines(report);
-  saveSecurityCheckState(warns);
+  // 연속 횟수(스트릭): 같은 ⚠️(숫자 정규화)이 연속 재시작 점검에 나온 횟수. 2회 이상 = 위험 지속 → 오토타 가드 승격.
+  const prev = loadSecurityCheckState();
+  const streaks = {};
+  for (const w of warns) {
+    const k = normalizeWarn(w);
+    const before = prev?.streaks?.[k] ?? (prev?.warns?.some((p) => normalizeWarn(p) === k) ? 1 : 0);
+    streaks[k] = (Number(before) || 0) + 1;
+  }
+  saveSecurityCheckState(warns, streaks);
+  const persisting = Object.entries(streaks).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]);
   log.info(`재시작 보안 점검: ${warns.length ? `확인할 항목 ${warns.length}개` : "모두 정상"} (점검 채널 ${SECURITY_CHANNEL_ID || "없음 — 로그만"})`);
+  if (persisting.length) {
+    const [warn, streak] = persisting[0];
+    log.warn(`재시작 보안 점검: 같은 위험이 ${streak}회 연속 — 오토타 가드 승격 (${warn.slice(0, 80)})`);
+    await autoguard
+      .observe("restartPersist", { streak, warn })
+      .catch((e) => log.warn(`오토타 가드 승격 처리 실패: ${e?.message || e}`));
+  }
   if (!SECURITY_CHANNEL_ID) {
     for (const line of String(report).split("\n")) log.info(`재시작 점검 │ ${line}`);
     return { posted: false, warns };
@@ -5603,6 +5694,29 @@ export async function handleGuestMessage(msg, text, attachments = []) {
 // 잠긴 상태에서 온 메시지를 보관해 두고, 코드를 치는 그 자리에서 풀고 바로 실행한다 (사용자별 최신 메시지, 10분 보관)
 const pendingUnlock = new Map(); // authorId → { msg, at }
 const PENDING_UNLOCK_MS = 10 * 60_000;
+
+/**
+ * 응급 브레이크(!lock)를 건다. !lock 명령과 오토타 가드 L4가 함께 쓴다.
+ * 명령·작업·예산을 한꺼번에 막고 lock.json에 남겨 재시작해도 잠긴 채로 시작한다.
+ * by: 잠근 사람/주체 (사용자 ID 또는 "autoguard"). 돌려주는 값: 중단시킨 하던 작업 수.
+ */
+function engageLock(by) {
+  unlockGate.lockAll(); // 지금부터 명령·작업·예산을 모두 막는다
+  writeLockFile({ locked_manually: true }); // 재시작해도 잠긴 채로 시작한다 (응급 브레이크는 재시작으로 녹지 않는다)
+  lockEpoch++; // 차례를 기다리던 작업도 시작되지 않게 한다 (시작할 때 이 번호가 달라졌는지 본다)
+  pendingUnlock.clear(); // 코드를 기다리던 보관 메시지도 버린다 (다시 잠갔으므로 실행하지 않는다)
+  // 하던 작업도 모두 멈춘다 (도용한 사람이 시켜 둔 작업이 잠근 뒤에도 계속 돌지 않게)
+  const stopped = running.size;
+  for (const [c, child] of running) {
+    cancelled.add(c);
+    stopProc(child);
+  }
+  // 검토의 단계 사이라서 지금 돌고 있는 Claude가 없는 작업도 다음 단계로 넘어가지 않게 표시해 둔다
+  for (const [c, m] of locks) if (m.locked) cancelled.add(c);
+  setSchedulesPaused(true, by); // 예약 작업도 다시 풀 때까지 멈춘다
+  log.info(`잠금: ${by} (하던 작업 ${stopped}개 중단, 명령·예약 작업 멈춤)`);
+  return stopped;
+}
 /** 잠금 풀고 나면, 잠길 때 보관했던 메시지를 바로 실행한다 (오래된 것은 그냥 버린다). */
 async function runHeldMessage(msg) {
   const held = pendingUnlock.get(msg.authorId);
@@ -5622,6 +5736,14 @@ async function runHeldMessage(msg) {
 export async function handleMessage(msg) {
   const cid = msg.channelId;
   if (IGNORED_CHANNEL_IDS.has(String(cid ?? "")) || IGNORED_CHANNEL_IDS.has(String(msg.channel?.parentId ?? ""))) return;
+  // 오토타 가드 동결: 치명 신호가 떴는데 코드 잠금이 꺼져 있으면 명령·작업을 멈춘다 (재시작하면 풀림)
+  if (autoguard.frozen) {
+    log.warn(`동결 상태에서 요청 거부: user=${msg.authorId} channel=${cid}`);
+    return msg.reply(
+      "🧊 봇이 동결했어요 — 치명 신호가 감지됐는데 코드 잠금이 꺼져 있어 자동 잠금 대신 동결했습니다. 명령·작업·예약을 멈췄고 봇을 재시작하면 풀려요. " +
+        "PC에서 관리 메뉴(manage.bat stop)로 멈춘 뒤 설정을 고치고(TOTP 켜기 등) 다시 켜 주세요.",
+    );
+  }
   const epoch = lockEpoch; // 이 요청을 받은 뒤에 !잠금이 있었는지 알아보려고 적어 둔다
   let text = normalizeCommand(msg.text); // 한국어 명령(!검토 등)을 영어 명령으로
   const attachments = msg.attachments || [];
@@ -5644,20 +5766,7 @@ export async function handleMessage(msg) {
   }
   if (unlockGate.enabled) {
     if (text === "!lock") {
-      unlockGate.lockAll(); // 계정 도용이 의심될 때 바로 쓰는 명령이라, 지금부터 명령·작업·예약을 모두 막는다
-      writeLockFile({ locked_manually: true }); // 재시작해도 잠긴 채로 시작한다 (응급 브레이크는 재시작으로 녹지 않는다)
-      lockEpoch++; // 차례를 기다리던 작업도 시작되지 않게 한다 (시작할 때 이 번호가 달라졌는지 본다)
-      pendingUnlock.clear(); // 코드를 기다리던 보관 메시지도 버린다 (다시 잠갔으므로 실행하지 않는다)
-      // 하던 작업도 모두 멈춘다 (도용한 사람이 시켜 둔 작업이 잠근 뒤에도 계속 돌지 않게)
-      const stopped = running.size;
-      for (const [c, child] of running) {
-        cancelled.add(c);
-        stopProc(child);
-      }
-      // 검토의 단계 사이라서 지금 돌고 있는 Claude가 없는 작업도 다음 단계로 넘어가지 않게 표시해 둔다
-      for (const [c, m] of locks) if (m.locked) cancelled.add(c);
-      setSchedulesPaused(true, msg.authorId); // 예약 작업도 다시 풀 때까지 멈춘다
-      log.info(`잠금: user=${msg.authorId} (하던 작업 ${stopped}개 중단, 명령·예약 작업 멈춤)`);
+      const stopped = engageLock(`user=${msg.authorId}`); // 계정 도용이 의심될 때 바로 쓰는 명령이라, 지금부터 명령·작업·예약을 모두 막는다
       return msg.reply(
         `🔒 잠갔어요.${stopped ? ` 하던 작업 ${stopped}개도 멈췄어요.` : ""} 명령어와 예약 작업도 \`!잠금해제 인증앱코드\`로 풀 때까지 실행하지 않아요.`,
       );
@@ -5682,6 +5791,7 @@ export async function handleMessage(msg) {
         return;
       }
       log.warn(`잠금 해제 실패(${r.reason}): user=${msg.authorId} channel=${cid}`);
+      autoguard.observe("unlockFail", { reason: r.reason, user: msg.authorId, channel: cid }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
       if (r.reason === "blocked") {
         return msg.reply(`⛔ 코드를 여러 번 틀려서 ${Math.ceil(r.retryMs / 60000)}분 뒤에 다시 시도할 수 있어요. 직접 시도한 게 아니라면 디스코드 계정이 털린 것일 수 있으니 비밀번호를 바꾸세요.`);
       }
@@ -5710,6 +5820,7 @@ export async function handleMessage(msg) {
           return;
         }
         log.warn(`잠금 해제 실패(${r.reason}): user=${msg.authorId} channel=${cid}`);
+        autoguard.observe("unlockFail", { reason: r.reason, user: msg.authorId, channel: cid }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
         if (r.reason === "blocked") {
           return msg.reply(`⛔ 코드를 여러 번 틀려서 ${Math.ceil(r.retryMs / 60000)}분 뒤에 다시 시도할 수 있어요. 직접 시도한 게 아니라면 디스코드 계정이 털린 것일 수 있으니 비밀번호를 바꾸세요.`);
         }
@@ -5721,6 +5832,7 @@ export async function handleMessage(msg) {
       for (const [u, p] of pendingUnlock) if (heldNow - p.at > PENDING_UNLOCK_MS) pendingUnlock.delete(u);
       pendingUnlock.set(msg.authorId, { msg, at: heldNow });
       log.warn(`잠긴 상태에서 요청 거부·보류(코드 기다림): user=${msg.authorId} channel=${cid}`);
+      autoguard.observe("lockedRequest", { user: msg.authorId, channel: cid }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
       return msg.reply(
         "🔒 봇이 잠겨 있어요. 방금 보낸 메시지를 10분 동안 보관할게요 — 인증 앱의 6자리 코드만 보내 주세요. " +
           "코드를 받으면 잠금을 풀면서 그 메시지를 바로 실행해요. (`!잠금해제 코드`로도 풀 수 있어요)",
@@ -6350,6 +6462,16 @@ export async function runScheduled(s, send, typing, { status, sendAs, batch = Sy
     log.warn(`예약 건너뜀: #${s.id} channel=${cid} (잠금으로 예약 작업이 멈춰 있음)`);
     return false;
   }
+  if (autoguard.frozen) {
+    // 오토타 가드 동결: 치명 신호가 떴는데 코드 잠금이 꺼져 있으면 예약 작업도 멈춘다 (재시작하면 풀림)
+    log.warn(`예약 건너뜀: #${s.id} channel=${cid} (오토타 가드 동결 — 명령·작업·예약 정지)`);
+    return false;
+  }
+  if (autoguard.narrowed) {
+    // 오토타 가드 좁힘(L3): 예약 작업을 제한한다 (런타임 — 재시작하면 풀림, lock.json에 쓰지 않음)
+    log.warn(`예약 건너뜀: #${s.id} channel=${cid} (오토타 가드 좁힘(L3)으로 예약 작업을 제한함 — 재시작하면 풀림)`);
+    return false;
+  }
   if (s.created_by && !ALLOWED_USER_IDS.has(String(s.created_by))) {
     // 봇을 쓸 수 있는 사람 목록에서 빠진 사람이 만들어 둔 예약
     log.warn(`예약 건너뜀: #${s.id} channel=${cid} (만든 사람이 허용 목록에 없음: user=${s.created_by})`);
@@ -6558,7 +6680,7 @@ async function start() {
    */
   const askButtons = async (channel, { text: raw, signal }) => {
     const text = R(raw);
-    const needCode = unlockGate.enabled && APPROVAL_TOTP;
+    const needCode = unlockGate.enabled && (APPROVAL_TOTP || autoguard.narrowed); // 오토타 가드 좁힘(L3)이면 위험 승인에 코드를 강제한다
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("approve").setLabel("허용").setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId("deny").setLabel("거부").setStyle(ButtonStyle.Danger),
@@ -6571,12 +6693,18 @@ async function start() {
         filter: async (i) => {
           if (!ALLOWED_USER_IDS.has(i.user.id)) {
             log.warn(`승인 버튼 거부: user=${i.user.id} channel=${channel.id}`);
+            autoguard.observe("approvalFail", { reason: "notAllowed", user: i.user.id, channel: channel.id }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
             await i.reply({ content: "이 버튼은 봇 사용이 허용된 사람만 누를 수 있어요.", flags: MessageFlags.Ephemeral }).catch(() => {});
+            return false;
+          }
+          if (autoguard.frozen) {
+            await i.reply({ content: "봇이 동결 상태라 승인할 수 없어요. 봇을 재시작하고 설정을 고친 뒤 다시 눌러 주세요.", flags: MessageFlags.Ephemeral }).catch(() => {});
             return false;
           }
           // 작업 도중에 !lock으로 잠갔으면, 그 뒤에는 '거부'만 누를 수 있다 (평시 잠금 검사는 하지 않는다)
           if (i.customId === "approve" && unlockGate.lockedManually) {
             log.warn(`승인 버튼 거부(잠김): user=${i.user.id} channel=${channel.id}`);
+            autoguard.observe("approvalFail", { reason: "locked", user: i.user.id, channel: channel.id }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
             await i.reply({ content: "봇이 잠겨 있어서 허용할 수 없어요. 채팅에 6자리 코드만 보내거나 `!잠금해제 코드`로 푼 뒤 다시 누르세요.", flags: MessageFlags.Ephemeral }).catch(() => {});
             return false;
           }
@@ -6639,6 +6767,7 @@ async function start() {
         const r = unlockGate.check(i.user.id, sub.fields.getTextInputValue("code").trim());
         if (!r.ok) {
           log.warn(`승인 코드 실패(${r.reason}): user=${i.user.id} channel=${channel.id}`);
+          autoguard.observe("approvalFail", { reason: r.reason, user: i.user.id, channel: channel.id }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
           const why =
             r.reason === "blocked"
               ? `코드를 여러 번 틀려서 ${Math.ceil(r.retryMs / 60000)}분 동안 막혔어요.`
@@ -6715,6 +6844,10 @@ async function start() {
     log.info(`스케줄러 시작 (${TIMEZONE})`);
     console.log(settingsSummary());
     showPresence();
+    discordClient = c; // 보안 알림(L2/L4)을 보낼 채널의 접속 대상
+    // 오토타 가드 시작 신호: 감사 변조(L4 직행), lock.json 깨짐(L2 알림). AUTOGUARD 꺼짐이면 기록만 한다.
+    if (lockFileBroken) autoguard.observe("lockFileBroken").catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
+    if (auditTampered) autoguard.observe("auditTampered").catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
     // 재시작 보안 점검 (필수): 매 시작마다 !보안 점검을 자동 실행해 SECURITY_CHANNEL_ID 채널에 결과를 보낸다 (비우면 로그만).
     // 봇 시작을 막지 않는다: 3초 뒤 돌리고, 실패하면 경고 로그만 남긴다.
     setTimeout(() => {
@@ -7065,7 +7198,10 @@ async function start() {
         if (!ownerPlace) return;
       } else {
         if (!GUEST_CHAT) {
-          if (ownerPlace) log.warn(`거부: user=${message.author.id} channel=${message.channelId}`);
+          if (ownerPlace) {
+            log.warn(`거부: user=${message.author.id} channel=${message.channelId}`);
+            autoguard.observe("stranger", { user: message.author.id, channel: message.channelId }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
+          }
           return; // 응답하지 않음
         }
         // 게스트는 멘션·DM·GUEST_CHANNEL_IDS 채널에서만 기본 대화를 할 수 있다
@@ -7169,6 +7305,10 @@ async function start() {
     if (!ALLOWED_USER_IDS.has(it.user.id)) {
       log.warn(`중단 버튼 거부: user=${it.user.id} channel=${it.channelId}`);
       return it.reply({ content: "이 버튼은 봇 사용이 허용된 사람만 누를 수 있어요.", flags: MessageFlags.Ephemeral });
+    }
+    if (autoguard.frozen) {
+      log.warn(`중단 버튼 거부(동결): user=${it.user.id} channel=${it.channelId}`);
+      return it.reply({ content: "봇이 동결 상태예요. 봇을 재시작하고 설정을 고친 뒤 사용해 주세요.", flags: MessageFlags.Ephemeral });
     }
     if (unlockGate.lockedManually) {
       log.warn(`중단 버튼 거부(잠김): user=${it.user.id} channel=${it.channelId}`);

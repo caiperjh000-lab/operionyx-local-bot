@@ -944,6 +944,27 @@
         "test/restart-check.test.js › 재시작 보안 점검: 채널을 못 찾거나 보내기 실패해도 던지지 않는다",
         "test/restart-check.test.js › 보안 점검 경고 줄 골라내기와 점검 상태 저장"
       ]
+    },
+    {
+      "task": "autoguard",
+      "tests": [
+        "test/autoguard.test.js › L1 단독 신호: 기록만 하고 능동 조치 없음",
+        "test/autoguard.test.js › L2 신호 반복: 낯선 사람이 반복되면 알림 한 번, 낯선 사람은 L2를 못 넘음",
+        "test/autoguard.test.js › L3 코드 실패 연쇄: 3회 → 좁힘, 5회 → 자동 잠금 (TOTP 켜짐)",
+        "test/autoguard.test.js › L4 + TOTP 꺼짐: 자동 잠금 대신 동결 + 알림 (잠그면 오너도 못 풀기 때문)",
+        "test/autoguard.test.js › 감사 변조는 L4 직행: TOTP 켜짐 → 자동 잠금",
+        "test/autoguard.test.js › lock.json 깨짐: L2 알림 (잠긴 것으로 간주는 fail-safe가 함)",
+        "test/autoguard.test.js › 재시작 위험 지속 승격: 같은 ⚠️ 연속 2회 → L2, 3회 → L3, 4회 → L4",
+        "test/autoguard.test.js › 복수 신호 결합: 서로 다른 신호가 L2 이상 2종이면 L3 (상향 결합)",
+        "test/autoguard.test.js › AUTOGUARD 꺼짐: 자동 조치 없이 기록만 (L1)",
+        "test/autoguard.test.js › 실패 대응 ⑥: 알림이 3번 다 실패하면 승격 기록, 던지지 않고 루프 없음",
+        "test/autoguard.test.js › 하향은 사람만: 좁힘/동결/잠금은 가드가 스스로 풀지 않음",
+        "test/autoguard.test.js › levelOf 문턱값과 요약",
+        "test/autoguard.test.js › 연결: 동결 상태에서는 명령을 거부하고 안내한다 (치명 신호 + TOTP 꺼짐)",
+        "test/autoguard.test.js › 연결: 감사 변조 + TOTP 켜짐 → L4 자동 잠금 (lock.json + 게이트)",
+        "test/autoguard.test.js › 연결: L3 좁힘이면 예약 작업이 건너뛰어진다 (런타임 — 재시작하면 풀림)",
+        "test/autoguard.test.js › 연결: 재시작 점검에서 같은 위험 2회 연속 → 승격 알림"
+      ]
     }
   ],
   "reasons": {
