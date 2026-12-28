@@ -501,7 +501,6 @@ const BESZEL_URL = str("BESZEL_URL");
 // !unlock 6자리코드로 풀 때까지 하던 작업·예약·명령을 멈춘다. 이 잠긴 상태는 lock.json에 남아 재시작해도 유지된다.
 // 디스코드 계정이 털렸을 때 !lock 한 번으로 봇을 즉흥 정지시킬 수 있다. (npm run setup 으로 만들기)
 const TOTP_SECRET = str("TOTP_SECRET").toUpperCase().replace(/\s/g, "");
-const UNLOCK_HOURS = int("UNLOCK_HOURS", 4); // 코드로 푼 뒤 '풀린 세션'으로 기록하는 시간
 // 오토타 가드: 보안 신호를 받아 기준표대로 좁힌다 (L1 기록 → L2 경고 → L3 좁힘 → L4 자동 잠금).
 // 끄면(L1 기록만) 신호는 계속 audit.log에 남기지만 자동 조치는 하지 않는다.
 const AUTOGUARD = bool("AUTOGUARD", true);
@@ -678,7 +677,6 @@ if (TOTP_SECRET) {
   } catch (e) {
     fail(`TOTP_SECRET이 올바르지 않습니다 (${e.message}). npm run setup 으로 새로 만드세요.`);
   }
-  if (UNLOCK_HOURS < 1 || UNLOCK_HOURS > 24) fail("UNLOCK_HOURS는 1~24 사이여야 합니다.");
 } else {
   console.warn(
     "[권장] TOTP_SECRET이 없습니다. 디스코드 계정이 털리면 그 사람이 이 봇으로 PC에 작업을 시킬 수 있어요. " +
@@ -1303,7 +1301,6 @@ export const areSchedulesPaused = () => schedulesPaused;
 // (풀린 세션은 메모리에만 둔다. 평시에는 잠그지 않으므로 재시작 뒤에도 명령은 항상 잠기지 않고 실행된다 — !lock으로 잠갔을 때만 lock.json의 locked_manually가 재시작 뒤에도 잠김을 이어 간다.)
 unlockGate = new UnlockGate({
   secret: TOTP_SECRET,
-  unlockMs: UNLOCK_HOURS * 3600_000,
   state: lockFileData?.auth,
   onChange: () => writeLockFile({}),
 });
