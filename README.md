@@ -10,12 +10,6 @@
 - 기반: [OPERIONYX Demo](https://github.com/caiperjh000-lab/claude-discord-bot)의 기능을 유지하면서 로컬 백엔드(`AGENT_BACKEND=local`)를 추가한 버전입니다.
 - 로컬 백엔드는 Claude Code 실행 파일도, Anthropic API 키도, Claude 구독도 사용하지 않습니다. (디스코드와의 통신은 인터넷을 사용합니다.)
 
-```text
-나   temp-converter.js에 화씨 변환 함수를 추가해줘
-봇   🧭 temp-converter.js와 시험 파일을 먼저 확인하겠습니다.
-봇   화씨 변환 함수와 테스트를 추가했습니다. 테스트 4개가 모두 통과했습니다.
-```
-
 ## 할 수 있는 일
 
 - **말로 일 시키기**: DM이나 멘션으로 "이 오류 고쳐줘", "테스트 추가해줘"라고 보내면 됩니다. 이미지를 첨부하면 로컬 모델이 열어 봅니다.
@@ -203,7 +197,6 @@ curl -fsSL https://raw.githubusercontent.com/caiperjh000-lab/claude-discord-bot/
 - **봇이 반응하지 않는 채널**: `.env`의 `IGNORED_CHANNEL_IDS`에 채널 ID를 적으면 그 채널과 스레드에서는 멘션·`!` 명령·슬래시 명령·자동 모더레이션까지 모두 무시합니다. 운용 서버의 메모 채널은 `01 — WORKSPACE`의 **`🗒️・메모`**이며 `IGNORED_CHANNEL_IDS`로 지정되어 있습니다.
 
 ```
-temp-converter.js에 테스트를 추가하고 실행해서 결과 알려줘
 !검토 이 프로젝트 구조를 분석해줘
 !예약 평일 18:30 오늘 바뀐 내용 요약해줘
 ```
