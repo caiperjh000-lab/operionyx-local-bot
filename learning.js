@@ -347,6 +347,43 @@ export function syncKnowledgeFolder(state, dir, { maxFiles = 100, maxFileBytes =
   return { added, updated, removed, files: files.length };
 }
 
+/**
+ * 분야별 지식 시드(knowledge-seeds/)를 지식 폴더로 복사한다.
+ * 같은 이름의 파일이 이미 있으면 건드리지 않는다(사용자 수정·직접 추가본 보존).
+ * 최상위 파일 중 지식 확장자만 복사하고, 시드 폴더가 없거나 읽을 수 없으면 0을 돌려준다(시작을 막지 않는다).
+ */
+export function copyKnowledgeSeeds(seedsDir, destDir) {
+  if (!seedsDir || !destDir) return 0;
+  const src = path.resolve(String(seedsDir));
+  const dst = path.resolve(String(destDir));
+  if (!fs.existsSync(src)) return 0;
+  let entries;
+  try {
+    entries = fs.readdirSync(src, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  try {
+    fs.mkdirSync(dst, { recursive: true });
+  } catch {
+    return 0;
+  }
+  let copied = 0;
+  for (const ent of entries) {
+    if (!ent.isFile()) continue;
+    if (!KNOWLEDGE_EXTS.has(path.extname(ent.name).toLowerCase())) continue;
+    const target = path.join(dst, ent.name);
+    if (fs.existsSync(target)) continue; // 기존 파일 보존(사용자 수정)
+    try {
+      fs.copyFileSync(path.join(src, ent.name), target);
+      copied += 1;
+    } catch {
+      // 일부 파일 실패는 건너뛰고 나머지 파일은 계속 복사한다.
+    }
+  }
+  return copied;
+}
+
 const SEARCH_STOP = new Set(["알려줘", "알려", "뭐야", "뭐가", "무엇", "대해", "대한", "설명", "설명해", "해줘", "그거", "이거", "관련", "어떻게", "언제", "왜", "누가", "있어", "하는", "있는", "것", "수", "좀", "그리고", "그럼", "the", "and", "for", "with", "what", "is", "are", "how", "why", "who", "when", "where", "please", "tell", "me", "about"]);
 const SEARCH_K1 = 1.2;
 const SEARCH_B = 0.75;
@@ -662,7 +699,7 @@ function tokens(rest) {
   return String(rest ?? "").split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
 }
 
-/** 명령 하나를 처리한다. 학습 명령이 아니면 null. ctx: { allowed, authorId, state, save(), redact?, referenced?, wordsBase?, domainsBase?, fetchUrl?, syncKnowledge?, knowledgeDir? } */
+/** 명령 하나를 처리한다. 학습 명령이 아니면 null. ctx: { allowed, authorId, state, save(), redact?, referenced?, wordsBase?, domainsBase?, fetchUrl?, syncKnowledge?, knowledgeDir?, feedbackSignal? } */
 export async function handleLearningCommand(text, ctx = {}) {
   const m = /^(!(?:learn|banword|bandomain|knowledge))(?:\s+([\s\S]*))?$/.exec(String(text ?? "").trim());
   if (!m) return null;
@@ -769,6 +806,12 @@ export async function handleLearningCommand(text, ctx = {}) {
         return k;
       });
       if (!save()) return saveFail;
+      // 저장에 성공했으니 ML 피드백 신호에도 남긴다 (선택 콜백, 실패해도 학습 결과는 그대로).
+      try {
+        ctx.feedbackSignal?.(verdict, now);
+      } catch {
+        // ML 신호 기록 실패는 학습 응답을 바꾸지 않는다.
+      }
       const list = changed.map((k, j) => `#${p.indexes[j] + 1} **${mdInline(k.title, 80)}** (👍 ${k.helpful} · 👎 ${k.wrong})`).join(", ");
       if (verdict === "good") return `👍 도움됨으로 기록했어요: ${list}`;
       return `👎 아쉬움으로 기록했어요: ${list}\n틀린 내용은 \`!학습 정정 번호 새 내용\`으로 고치거나 \`!학습 자료 삭제 번호\`로 지울 수 있어요.`;

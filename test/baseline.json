@@ -992,6 +992,19 @@
         "test/restart-check.test.js › 일부러 고른 설정 안내(채팅 승인에서 코드 확인 끔)는 표시는 되고 지속 스트릭에는 안 든다",
         "test/restart-check.test.js › 연결: 재시작 점검 두 번 — 일부러 고른 설정 안내는 스트릭에서 빠지고 실제 위험 승격은 그대로"
       ]
+    },
+    {
+      "task": "ml-core",
+      "tests": [
+        "test/ml.test.js › RNG: random·uniform·gauss가 Python random.Random과 비트 단위로 같다",
+        "test/ml.test.js › RNG: getrandbits·shuffle이 Python과 비트 단위로 같다",
+        "test/ml.test.js › 자료: makeData(시드 42)와 splitData(시드 7, 8:2)가 참고값과 같다",
+        "test/ml.test.js › 선형 회귀: 경사 하강법 훈련 결과가 참고값과 같다 (w·b·mse·예측 3개)",
+        "test/ml.test.js › Dense: 초기 가중치 W가 참고값과 비트 단위로 같다 (W[i][j] = 출력 i ← 입력 j)",
+        "test/ml.test.js › XOR: 2-1 망(3000 에폭)과 2-6-1 망(5000 에폭) 훈련 결과가 참고값과 같다",
+        "test/ml.test.js › 신호 기록: teach·피드백 신호가 카운트와 최근 목록에 남는다",
+        "test/ml.test.js › 저장/로드: ml-model.json이 왕복하고, 깨진 파일은 빈 상태로 시작한다"
+      ]
     }
   ],
   "reasons": {

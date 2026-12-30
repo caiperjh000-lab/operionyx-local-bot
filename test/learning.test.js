@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  emptyLearning, handleLearningCommand, addKnowledge, syncKnowledgeFolder, searchKnowledge, formatKnowledgeContext, formatFaqForPrompt, formatPreferencesForPrompt,
+  emptyLearning, handleLearningCommand, addKnowledge, syncKnowledgeFolder, copyKnowledgeSeeds, searchKnowledge, formatKnowledgeContext, formatFaqForPrompt, formatPreferencesForPrompt,
   getLearnedRules, loadLearning, saveLearning, normalizeDomain, normalizeWord, recordOpenQuestion, hasKnowledgeFor, exportLearningDataset,
 } from "../learning.js";
 
@@ -194,6 +194,29 @@ test("지식 자료: 노트·공개 전환·검색, 폴더 동기화, URL 학습
   assert.equal(r.removed, 1);
   assert.ok(state.knowledge.some((k) => k.source === "history.md" && /백제/.test(k.text)));
   assert.ok(!state.knowledge.some((k) => k.source === "notes.txt"));
+
+  // 분야별 지식 시드 복사: 지식 확장자 파일만 복사, 기존 파일 보존, 없는 폴더는 0
+  const seedSrc = path.join(tmp, "seeds");
+  const seedDst = path.join(tmp, "seed-dest");
+  fs.mkdirSync(seedSrc, { recursive: true });
+  fs.writeFileSync(path.join(seedSrc, "3d-printing.md"), "# 3D 프린팅\nFDM은 필라멘트를 녹여 쌓는다.\n");
+  fs.writeFileSync(path.join(seedSrc, "mechanical.md"), "# 기계 공학\n");
+  fs.writeFileSync(path.join(seedSrc, "ignore.exe"), "binary");
+  fs.mkdirSync(path.join(seedSrc, "subdir"));
+  assert.equal(copyKnowledgeSeeds(seedSrc, seedDst), 2);
+  assert.ok(fs.existsSync(path.join(seedDst, "3d-printing.md")));
+  assert.ok(!fs.existsSync(path.join(seedDst, "ignore.exe")));
+  assert.ok(!fs.existsSync(path.join(seedDst, "subdir")));
+  // 기존 파일은 덮어쓰지 않는다(모두 이미 있으므로 0개 복사, 수정본 보존)
+  fs.writeFileSync(path.join(seedDst, "3d-printing.md"), "사용자가 수정한 내용");
+  assert.equal(copyKnowledgeSeeds(seedSrc, seedDst), 0);
+  assert.equal(fs.readFileSync(path.join(seedDst, "3d-printing.md"), "utf8"), "사용자가 수정한 내용");
+  // 새로 생긴 시드 파일만 복사된다
+  fs.writeFileSync(path.join(seedSrc, "new-material.md"), "# 새 자료\n");
+  assert.equal(copyKnowledgeSeeds(seedSrc, seedDst), 1);
+  assert.ok(fs.existsSync(path.join(seedDst, "new-material.md")));
+  // 시드 폴더가 없으면 복사 없이 0
+  assert.equal(copyKnowledgeSeeds(path.join(tmp, "no-seeds"), seedDst), 0);
 
   // !learn sync는 ctx.syncKnowledge 콜백 사용
   let synced = false;

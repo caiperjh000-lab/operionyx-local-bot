@@ -17,6 +17,8 @@ usage.json
 audit.log
 learning.json
 learning.json.tmp-*
+ml-model.json
+ml-model.json.tmp-*
 weather.json
 transit.json
 home.json

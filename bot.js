@@ -74,8 +74,9 @@ import {
 import { AutoModSpam, AutoModStrikes, enforceAutoMod, handleServerAdmin, renderWelcome } from "./server-admin.js";
 import {
   LEARNING_FILE_NAME, addKnowledge, exportLearningDataset, formatFaqForPrompt, formatKnowledgeContext, formatPreferencesForPrompt,
-  getLearnedRules, handleLearningCommand, hasKnowledgeFor, learningReport, learningReportCard, learningReportDetailCards, loadLearning, recordOpenQuestion, saveLearning, syncKnowledgeFolder,
+  copyKnowledgeSeeds, getLearnedRules, handleLearningCommand, hasKnowledgeFor, learningReport, learningReportCard, learningReportDetailCards, loadLearning, recordOpenQuestion, saveLearning, syncKnowledgeFolder,
 } from "./learning.js";
+import { ML_MODEL_FILE_NAME, loadMlModel, saveMlModel, recordTeachSignal, recordFeedbackSignal, mlFeedbackBias } from "./ml.js";
 import { executeWebTool, validateWebToolInput } from "./web-tools.js";
 import { fetchWeather, weatherBucketKey, weatherCard, WEATHER_DEFAULT_INTERVAL_HOURS, WEATHER_DEFAULT_LOCATION } from "./weather.js";
 import {
@@ -803,7 +804,7 @@ const ENV_FILE = path.join(CONFIG_DIR, ".env");
 {
   const fixed = tightenFiles([
     ENV_FILE,
-    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "stops.json", "subway.json", "autonomy.json", "backup.json", "updates.json", "review.json", "learning-report.json", "audit.log", "audit.log.1", "audit.key", "audit-integrity.json"].map((f) => path.join(STATE_DIR, f)),
+    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "stops.json", "subway.json", "autonomy.json", "backup.json", "updates.json", "review.json", "learning-report.json", "audit.log", "audit.log.1", "audit.key", "audit-integrity.json", "ml-model.json"].map((f) => path.join(STATE_DIR, f)),
   ]);
   if (fixed.length) {
     console.warn(`[보안] 다른 사용자가 읽을 수 있던 파일의 권한을 '나만 읽기'로 좁혔습니다: ${fixed.map((f) => path.basename(f)).join(", ")}`);
@@ -1006,7 +1007,13 @@ export function replaceFile(tmp, file, { tries = 5, waitMs = 60 } = {}) {
 // sessions[channel] = { id: 세션ID, runs: 실행 횟수, carry: 이전 세션 요약 }
 // 학습(관리 규칙·FAQ·대화 취향·지식 자료) 저장소. 소유자만 바꿀 수 있고 STATE_DIR/learning.json에 남는다.
 const LEARNING_FILE = path.join(STATE_DIR, LEARNING_FILE_NAME);
+// 미니 ML 신호 저장소(ml-model.json): teach·!학습 피드백 신호를 모은다 (ml.js의 신호 API가 읽고 씀).
+const ML_MODEL_FILE = path.join(STATE_DIR, ML_MODEL_FILE_NAME);
+// 신호를 메모리에 들고 있어 매 신호마다 파일에서 다시 읽지 않는다 (저장만 파일로).
+let mlModel = loadMlModel(ML_MODEL_FILE);
 const KNOWLEDGE_DIR = str("KNOWLEDGE_DIR") ? path.resolve(CONFIG_DIR, expandHome(str("KNOWLEDGE_DIR"))) : path.join(STATE_DIR, "knowledge");
+// 분야별 지식 시드(knowledge-seeds/): 시작 때 KNOWLEDGE_DIR로 복사된 뒤 기존 동기화 경로가 그대로 적재한다.
+const KNOWLEDGE_SEED_DIR = path.join(BOT_DIR, "knowledge-seeds");
 // 실시간 웹 학습: 소유자 질문에 최신 정보가 필요하거나 모르는 질문이면 웹을 검색·읽어 지식으로 저장한다.
 const AUTO_WEB_LEARN = bool("AUTO_WEB_LEARN", true);
 // 말을 걸지 않아도 도는 배경 웹 학습: 기본은 끔(0). 켤 때만 이 간격(분)마다 관심 주제·복습 질문을 학습한다.
@@ -1212,6 +1219,12 @@ const syncKnowledgeNow = () => {
 };
 try {
   fs.mkdirSync(KNOWLEDGE_DIR, { recursive: true });
+  // 시드 부트스트랩은 봇을 직접 실행해 시작할 때만 한다.
+  // 시험이 bot.js를 불러올 때 학습 상태에 시드 자료가 새는 것을 막는다(함수는 선언부가 뒤에 있어도 호이스팅으로 호출 가능).
+  if (isMainModule()) {
+    const seeded = copyKnowledgeSeeds(KNOWLEDGE_SEED_DIR, KNOWLEDGE_DIR);
+    if (seeded) log.info(`지식 시드 복사: ${seeded}개 파일 (기존 파일은 보존)`);
+  }
   const firstSync = syncKnowledgeNow();
   if (firstSync.added || firstSync.updated || firstSync.removed) {
     log.info(`지식 폴더 동기화: 파일 ${firstSync.files}개 (새로 ${firstSync.added}, 갱신 ${firstSync.updated}, 삭제 ${firstSync.removed})`);
@@ -1228,7 +1241,11 @@ const learnedPromptExtras = ({ query = "", includeFaq = true, includePrefs = tru
     if (faq) parts.push(faq);
   }
   if (query) {
-    const knowledge = formatKnowledgeContext(learning, query, { publicOnly, redact: learningRedact, limit: 4, includeFaq });
+    // 폐루프: !학습 피드백 good/bad 신뢰도에 따라 지식 검색 최소 커버리지를 조정한다.
+    // 신뢰↑ → 엄격(관련 조각만), 신뢰↓ → 너그럽게(누락 방지). 표본 부족하면 기본값(0.5).
+    const { coverageDelta } = mlFeedbackBias(mlModel);
+    const minCoverage = Math.max(0.3, Math.min(0.7, 0.5 + coverageDelta));
+    const knowledge = formatKnowledgeContext(learning, query, { publicOnly, redact: learningRedact, limit: 4, includeFaq, minCoverage });
     if (knowledge) parts.push(knowledge);
   }
   if (includePrefs) {
@@ -6161,6 +6178,13 @@ export async function handleMessage(msg) {
         learning.knowledge.splice(res.index - 1, 1);
         return msg.reply("⚠️ 학습 내용을 저장하지 못했어요. 상태 폴더 권한과 디스크 공간을 확인하세요.");
       }
+      // 저장에 성공했으니 ML 신호에도 남긴다 (실패해도 학습 저장은 유지).
+      try {
+        mlModel = recordTeachSignal(mlModel);
+        saveMlModel(ML_MODEL_FILE, mlModel);
+      } catch (e) {
+        log.error("ML teach 신호 저장 실패", e);
+      }
       log.info(`대화 학습: user=${msg.authorId} doc=${res.index}`);
       return msg.reply(R(`📚 대화에서 배웠어요 (#${res.index}, 비공개): **${title.replace(/`/g, "ˋ")}**\n질문하면 이 내용을 찾아 답해요. 공개로 바꾸려면 \`!학습 자료 공개 ${res.index}\`를 보내세요.`));
     }
@@ -6205,6 +6229,14 @@ export async function handleMessage(msg) {
       state: learning,
       save: saveLearningState,
       redact: learningRedact,
+      feedbackSignal: (verdict, at) => {
+        try {
+          mlModel = recordFeedbackSignal(mlModel, { verdict, at });
+          saveMlModel(ML_MODEL_FILE, mlModel);
+        } catch (e) {
+          log.error("ML 피드백 신호 저장 실패", e);
+        }
+      },
       referenced: msg.referenced ?? null,
       wordsBase: AUTOMOD_WORDS,
       domainsBase: AUTOMOD_BLOCKED_DOMAINS,
