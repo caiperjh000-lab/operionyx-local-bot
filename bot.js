@@ -76,7 +76,7 @@ import {
   LEARNING_FILE_NAME, addKnowledge, exportLearningDataset, formatFaqForPrompt, formatKnowledgeContext, formatPreferencesForPrompt,
   copyKnowledgeSeeds, getLearnedRules, handleLearningCommand, hasKnowledgeFor, learningReport, learningReportCard, learningReportDetailCards, loadLearning, recordOpenQuestion, saveLearning, syncKnowledgeFolder,
 } from "./learning.js";
-import { ML_MODEL_FILE_NAME, loadMlModel, saveMlModel, recordTeachSignal, recordFeedbackSignal, mlFeedbackBias } from "./ml.js";
+import { ML_MODEL_FILE_NAME, loadMlModel, saveMlModel, recordTeachSignal, recordFeedbackSignal, mlCycleAutoSignals, recordAutoSignals, mlFeedbackBias } from "./ml.js";
 import { executeWebTool, validateWebToolInput } from "./web-tools.js";
 import { fetchWeather, weatherBucketKey, weatherCard, WEATHER_DEFAULT_INTERVAL_HOURS, WEATHER_DEFAULT_LOCATION } from "./weather.js";
 import {
@@ -1278,7 +1278,7 @@ async function runAutonomyOnce({ force = false } = {}) {
   }
   autonomyCycleRunning = true;
   try {
-    return await runAutonomyCycle({
+    const result = await runAutonomyCycle({
       learning,
       autonomy: autonomyState,
       sessions,
@@ -1291,6 +1291,18 @@ async function runAutonomyOnce({ force = false } = {}) {
       log: (level, msg) => (level === "warn" ? log.warn(msg) : log.info(msg)),
       redact: learningRedact,
     });
+    // 폐루프: 자율 학습 결과를 기계 신호(fill·gapMiss)로 환산해 mlModel에 남긴다.
+    // 신호가 0개면 저장하지 않는다. 실패해도 학습 저장은 유지한다 (teach/피드백과 동일 패턴).
+    const auto = mlCycleAutoSignals(result);
+    if (auto.fill > 0 || auto.gapMiss > 0) {
+      try {
+        mlModel = recordAutoSignals(mlModel, auto);
+        saveMlModel(ML_MODEL_FILE, mlModel);
+      } catch (e) {
+        log.error("ML 자율 학습 신호 저장 실패", e);
+      }
+    }
+    return result;
   } finally {
     autonomyCycleRunning = false;
   }

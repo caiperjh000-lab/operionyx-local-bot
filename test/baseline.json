@@ -1005,6 +1005,15 @@
         "test/ml.test.js › 신호 기록: teach·피드백 신호가 카운트와 최근 목록에 남는다",
         "test/ml.test.js › 저장/로드: ml-model.json이 왕복하고, 깨진 파일은 빈 상태로 시작한다"
       ]
+    },
+    {
+      "task": "ml-auto-signals",
+      "tests": [
+        "test/ml.test.js › 폐루프: 피드백 신호가 검색 조정값(coverageDelta·trust)으로 환산된다",
+        "test/ml.test.js › 자동 신호: 복습 후보 질문에서만 추출한다 (fill·gapMiss)",
+        "test/ml.test.js › 자동 신호: recordAutoSignals가 auto 섹션에 누적하고 사람 신호는 그대로 둔다",
+        "test/ml.test.js › 폐루프: 자동 신호도 환산에 참여한다 — fill은 엄격 방향, gapMiss는 너그러운 방향"
+      ]
     }
   ],
   "reasons": {

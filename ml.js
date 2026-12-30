@@ -356,6 +356,8 @@ export function emptyMlModel() {
   return {
     version: 1,
     signals: { teach: 0, feedbackGood: 0, feedbackBad: 0, lastSignalAt: "" },
+    // auto: 자율 학습이 남기는 기계적 결과 신호(fill·gapMiss). 가치 판단 신호(signals)와 따로 센다.
+    auto: { fill: 0, gapMiss: 0 },
     recent: [],
   };
 }
@@ -388,6 +390,10 @@ export function sanitizeMlModel(data) {
       feedbackGood: clampCount(s.feedbackGood),
       feedbackBad: clampCount(s.feedbackBad),
       lastSignalAt: typeof s.lastSignalAt === "string" ? s.lastSignalAt.slice(0, 40) : "",
+    },
+    auto: {
+      fill: clampCount(d.auto?.fill),
+      gapMiss: clampCount(d.auto?.gapMiss),
     },
     recent: recent.slice(-RECENT_LIMIT),
   };
@@ -433,22 +439,52 @@ export function recordFeedbackSignal(state, { verdict, at = "" } = {}) {
   return s;
 }
 
+/**
+ * 자율 학습 한 주기 결과에서 기계적 신호를 추린다 (순수 함수, side effect 없음).
+ * 복습 후보 질문(source === "question")만 본다:
+ *  - fill: 학습에 성공하고 새 지식을 더하거나 갱신했다 (모르는 질문을 스스로 채움)
+ *  - gapMiss: 학습에 실패했다 (모르는 질문을 채우지 못함)
+ * 다른 출처(관심 주제 등)의 성공·실패는 신호로 바꾸지 않는다 — 공백 메우기가 아니라 평시의 학습이기 때문이다.
+ */
+export function mlCycleAutoSignals(cycleResult) {
+  const out = { fill: 0, gapMiss: 0 };
+  const processed = cycleResult && Array.isArray(cycleResult.processed) ? cycleResult.processed : [];
+  for (const item of processed) {
+    if (!item || typeof item !== "object" || item.source !== "question") continue;
+    if (item.ok === false) out.gapMiss += 1;
+    else if ((Number(item.added) || 0) + (Number(item.updated) || 0) > 0) out.fill += 1;
+  }
+  return out;
+}
+
+/** 자율 학습 기계 신호를 누적한다 (저장 성공 뒤에 호출). signals.lastSignalAt은 건드리지 않는다. */
+export function recordAutoSignals(state, { fill = 0, gapMiss = 0 } = {}) {
+  const s = sanitizeMlModel(state);
+  const f = clampCount(fill);
+  const g = clampCount(gapMiss);
+  if (f > 0) s.auto.fill = Math.min(9999, s.auto.fill + f);
+  if (g > 0) s.auto.gapMiss = Math.min(9999, s.auto.gapMiss + g);
+  return s;
+}
+
 // ── 폐루프: 피드백 신호 → 검색 동작 반영 ────────────────────────────────────
-// !학습 피드백(good/bad) 누적을 신뢰도로 환산해 지식 검색의 최소 커버리지(minCoverage)를
-// 조정한다. 신뢰도가 높으면(좋은 피드백 많음) 검색을 더 엄격게 해 관련 있는 조각만 인용하고,
-// 낮으면(나쁜 피드백 많음) 너그럽게 해 누락을 줄인다. 신호가 충분하지 않으면 조정하지 않는다.
+// !학습 피드백(good/bad)과 자율 학습 기계 신호(auto.fill·auto.gapMiss) 누적을 신뢰도로
+// 환산해 지식 검색의 최소 커버리지(minCoverage)를 조정한다. 신뢰도가 높으면(좋은 신호 많음)
+// 검색을 더 엄격게 해 관련 있는 조각만 인용하고, 낮으면(나쁜 신호 많음) 너그럽게 해 누락을
+// 줄인다. 신호가 충분하지 않으면 조정하지 않는다.
 
 /**
- * 피드백 신호에서 검색 조정값을 만든다 (순수 함수, side effect 없음).
+ * 신호에서 검색 조정값을 만든다 (순수 함수, side effect 없음).
  * @param {object} mlModel ml-model.json 상태 (loadMlModel/recordFeedbackSignal 결과)
  * @param {{ minSamples?: number, maxDelta?: number }} [opts] 최소 표본·최대 조정폭
  * @returns {{ coverageDelta: number, trust: number, samples: number }}
- *   coverageDelta: minCoverage에 더할 값(음수=너그럽게, 양수=엄격하게), trust: 0~1 신뢰도, samples: good+bad
+ *   coverageDelta: minCoverage에 더할 값(음수=너그럽게, 양수=엄격하게), trust: 0~1 신뢰도, samples: good+bad(자동 신호 포함)
  */
 export function mlFeedbackBias(mlModel, { minSamples = 3, maxDelta = 0.15 } = {}) {
-  const s = sanitizeMlModel(mlModel).signals;
-  const good = s.feedbackGood;
-  const bad = s.feedbackBad;
+  const clean = sanitizeMlModel(mlModel);
+  // 자율 학습 기계 신호도 함께 환산한다: fill은 good으로, gapMiss는 bad으로 센다.
+  const good = clean.signals.feedbackGood + clean.auto.fill;
+  const bad = clean.signals.feedbackBad + clean.auto.gapMiss;
   const samples = good + bad;
   const min = Number.isFinite(Number(minSamples)) ? Number(minSamples) : 3;
   const max = Number.isFinite(Number(maxDelta)) ? Number(maxDelta) : 0.15;

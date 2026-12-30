@@ -202,3 +202,71 @@ test("폐루프: 피드백 신호가 검색 조정값(coverageDelta·trust)으�
   assert.equal(empty.coverageDelta, 0);
   assert.equal(empty.samples, 0);
 });
+
+// 자율 학습 자동 신호(폐루프 배선): 위 import 블록은 기준선 지킴이(기존 줄 보존) 때문에 그대로 두고
+// 새 함수만 따로 받아 쓴다.
+import { mlCycleAutoSignals, recordAutoSignals } from "../ml.js";
+
+test("자동 신호: 복습 후보 질문에서만 추출한다 (fill·gapMiss)", () => {
+  // fill: 복습 질문 학습에 성공하고 더하거나 갱신한 것이 있다.
+  // gapMiss: 복습 질문 학습에 실패했다.
+  // 다른 출처(관심 주제)와 증분이 없는 성공은 신호가 아니다.
+  const cycle = {
+    processed: [
+      { query: "q1", source: "question", ok: true, added: 2, updated: 0 },   // fill
+      { query: "q2", source: "question", ok: false, added: 0, updated: 0 },  // gapMiss
+      { query: "q3", source: "question", ok: true, added: 0, updated: 0 },   // 증분 없음 → 신호 0
+      { query: "q4", source: "topic", ok: false, added: 0, updated: 0 },     // 질문 아님 → 무시
+      { query: "q5", source: "topic", ok: true, added: 1, updated: 1 },      // 질문 아님 → 무시
+    ],
+  };
+  assert.deepEqual(mlCycleAutoSignals(cycle), { fill: 1, gapMiss: 1 });
+  // 잘못된 입력에도 안전하다.
+  assert.deepEqual(mlCycleAutoSignals(null), { fill: 0, gapMiss: 0 });
+  assert.deepEqual(mlCycleAutoSignals({ processed: "망가짐" }), { fill: 0, gapMiss: 0 });
+  assert.deepEqual(mlCycleAutoSignals({ processed: [null, 3, "x"] }), { fill: 0, gapMiss: 0 });
+});
+
+test("자동 신호: recordAutoSignals가 auto 섹션에 누적하고 사람 신호는 그대로 둔다", () => {
+  let s = emptyMlModel();
+  assert.deepEqual(s.auto, { fill: 0, gapMiss: 0 });
+  const beforeSignals = JSON.parse(JSON.stringify(s.signals));
+  s = recordAutoSignals(s, { fill: 2, gapMiss: 1 });
+  assert.deepEqual(s.auto, { fill: 2, gapMiss: 1 });
+  assert.deepEqual(s.signals, beforeSignals, "signals(teach·feedback)는 그대로");
+  s = recordAutoSignals(s, { fill: 1, gapMiss: 0 });
+  assert.deepEqual(s.auto, { fill: 3, gapMiss: 1 });
+  // 카운트 제한과 잘못된 입력: 음수·NaN은 0으로 센다.
+  const clamped = recordAutoSignals(emptyMlModel(), { fill: -5, gapMiss: Number.NaN });
+  assert.deepEqual(clamped.auto, { fill: 0, gapMiss: 0 });
+  // 저장/로드 왕복에서 auto 카운트가 보존된다.
+  const file = path.join(tmp, "ml-auto-roundtrip.json");
+  saveMlModel(file, s);
+  assert.deepEqual(loadMlModel(file).auto, { fill: 3, gapMiss: 1 });
+});
+
+test("폐루프: 자동 신호도 환산에 참여한다 — fill은 엄격 방향, gapMiss는 너그러운 방향", () => {
+  // 사람 피드백 0 + fill 3 → 신뢰 1 → +maxDelta.
+  const filled = recordAutoSignals(emptyMlModel(), { fill: 3 });
+  const f = mlFeedbackBias(filled, { maxDelta: 0.15 });
+  assert.equal(f.samples, 3);
+  assert.equal(f.trust, 1);
+  assertClose(f.coverageDelta, 0.15, "fill 3 → +maxDelta");
+
+  // gapMiss 4 → 신뢰 0 → -maxDelta.
+  const missed = recordAutoSignals(emptyMlModel(), { gapMiss: 4 });
+  const b = mlFeedbackBias(missed, { maxDelta: 0.15 });
+  assert.equal(b.trust, 0);
+  assertClose(b.coverageDelta, -0.15, "gapMiss 4 → -maxDelta");
+
+  // 사람 good 1 + fill 3 → 신뢰 1(표본 4) → 엄격 방향 유지.
+  let mix = recordFeedbackSignal(emptyMlModel(), { verdict: "good" });
+  mix = recordAutoSignals(mix, { fill: 3 });
+  const m = mlFeedbackBias(mix, { maxDelta: 0.15 });
+  assert.equal(m.samples, 4);
+  assert.equal(m.trust, 1);
+
+  // teach만 있고 자동 신호 0이면 여전히 조정 없음(samples는 good+bad만 셈).
+  const taught = recordAutoSignals(recordTeachSignal(emptyMlModel()));
+  assert.equal(mlFeedbackBias(taught).samples, 0);
+});
