@@ -52,6 +52,7 @@ if (!skip) {
     PERSONAS: "false",
     PROGRESS: "true",
     PROGRESS_REPORT_SEC: "0",
+    PROGRESS_AFTER_MS: "0", // 진행 카드 시험은 첫 도구에서 바로 뜨는 카드를 단정하므로 지연을 0으로 (운영 기본값은 30초)
     APPROVALS: "false",
     SANDBOX: "false",
     REMOTE: "false",
@@ -73,6 +74,10 @@ if (!skip) {
 // 봇이 타이머를 남겨 두므로, 시험이 끝나면 스스로 끝나게 한다
 test.after(() => setTimeout(() => process.exit(), 200));
 
+// 가짜 메시지에도 고유한 id를 단다: 진짜 디스코드 메시지는 항상 id가 있고,
+// 봇의 전달 중복 방지 작업 ID(msg:<채널>:<메시지 id>:<순번>)가 메시지끼리 겹치지 않게 한다
+let fakeMsgId = 0;
+
 /** 채널 하나. log에는 일어난 일이 차례로 남는다: { t, k: "입력" | "글" | "고침" | "지움", text } */
 function channel(id, { typing } = {}) {
   const log = [];
@@ -91,6 +96,7 @@ function channel(id, { typing } = {}) {
   };
   ch.say = (content) =>
     void discord.client.emit("messageCreate", {
+      id: String(++fakeMsgId),
       author: { id: "1", bot: false }, webhookId: null, channel: ch, channelId: id, content,
       mentions: { users: { has: () => true } }, attachments: new Map(), reply: post, inGuild: () => true, delete: async () => {},
     });

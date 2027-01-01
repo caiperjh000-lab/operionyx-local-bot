@@ -37,6 +37,7 @@ Object.assign(process.env, {
   PERSONAS: "false",
   PROGRESS: "true",
   PROGRESS_REPORT_SEC: "0",
+  PROGRESS_AFTER_MS: "0", // 진행 카드 시험은 첫 도구에서 바로 뜨는 카드를 단정하므로 지연을 0으로 (운영 기본값은 30초)
   APPROVALS: "true",
   APPROVAL_TIMEOUT_SEC: "10",
   TIMEOUT_SEC: "120",

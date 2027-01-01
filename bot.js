@@ -43,6 +43,7 @@
  *
  * 첨부
  *   이미지(png, jpg, gif, webp)     → 작업 폴더에 저장하고 Claude가 열어 봄
+ *   MEDIA:<절대 경로>               → Claude의 답변 끝에 붙이면 그 파일을 첨부로 보냄 (최대 10개·25MB)
  *   !reset                          → 세션 초기화 (결정을 기다리는 중재 내용은 남김)
  *   !reset all                      → 그것까지 전부 버림
  *   !cancel / !status / !model / !help
@@ -391,6 +392,8 @@ const SHOW_USAGE = bool("SHOW_USAGE", true);
 // 진행 상황 표시: 오너가 쓰는 도구를 상태 메시지 하나에 고쳐 가며 보여줌 (on | off)
 const PROGRESS = bool("PROGRESS", true);
 const PROGRESS_INTERVAL_MS = 3000; // 상태 메시지를 고치는 최소 간격 (디스코드 수정 제한을 넘지 않게)
+// 진행 카드의 첫 표시는 작업이 시작된 뒤 이 시간(ms)이 지나야 띄운다: 짧게 끝나는 작업에는 카드를 띄우지 않는다 (EJClaw 이식). 0이면 바로 띄운다
+const PROGRESS_AFTER_MS = int("PROGRESS_AFTER_MS", 30000);
 const PROGRESS_STEPS = 5; // 상태 메시지에 보여줄 최근 단계 수
 // 작업 진행 상황: 작업이 길어지면 이 시간(초)마다 봇이 먼저 진행 상황을 새 메시지로 알림 (0 = 끔)
 // 상태 메시지는 고치기만 해서 알림이 오지 않지만, 작업 진행 상황은 새 메시지라 휴대폰에 알림이 온다.
@@ -474,7 +477,8 @@ ${
 - 토큰, API 키, 비밀번호, 개인 키, 인증서, 쿠키 같은 비밀값은 답변에 그대로 옮기지 마라. 파일에서 봤다면 "어느 파일에 어떤 종류의 비밀값이 있다"고만 알려라.
 - 요청이 모호해서 무엇을 해야 할지 여러 갈래로 갈리면, 추측해서 만들지 말고 무엇을 정해야 하는지 질문 하나로 먼저 물어라.
 - 확인하지 못한 것을 확인한 것처럼 쓰지 마라. 실행해 보지 않았으면 그렇게 말해라.
-- 파일은 작업 폴더 기준의 짧은 경로로 적어라. 전체 경로를 길게 쓰지 마라.
+- 파일은 작업 폴더 기준의 짧은 경로로 적어라. 전체 경로를 길게 쓰지 마라. MEDIA: 줄의 경로만 예외로 절대 경로를 써라.
+- 사용자에게 파일을 직접 첨부해서 보내야 하면(보고서·이미지·결과물 등) 답변 끝에 \`MEDIA:<절대 경로>\`를 줄 하나씩 따로 적어라. 한 답변에 최대 10개, 파일당 최대 25MB이고, .env·키·인증서·토큰 같은 비밀값 파일은 보내면 안 된다. 파일을 보낼 일이 없으면 이 줄을 쓰지 마라.
 - 대화가 바뀌어도 남는 기억(메모리)은 이렇게 다뤄라.
   - 사용자가 앞으로 계속 지키라고 분명히 말한 것과 네 잘못을 바로잡아 준 것은 묻지 말고 저장해라. 이번 일에만 해당하는지 애매하면 저장하지 말고, 답변 끝에 계속 기억할지 한 줄로 물어라.
   - "기억해줘: …"로 직접 부탁한 기억은 봇이 그 자리에서 스스로 저장해요. 목차(MEMORY.md)에 이미 있는 내용은 같은 뜻으로 다시 저장하지 마라.
@@ -1819,13 +1823,14 @@ function stepMarkdown(step) {
 /**
  * 상태 메시지 하나를 올려 두고, 단계가 늘 때마다 고친다 (새 메시지를 계속 보내지 않음).
  * 도구를 처음 쓸 때 올리므로, 도구 없이 바로 답하는 요청에는 나타나지 않는다.
+ * firstAfterMs를 주면 작업이 시작된 뒤 그 시간이 지나기 전까지는 첫 표시를 기다린다 (짧은 작업에는 카드를 띄우지 않음).
  * done()을 부르면 상태 메시지를 지운다. 표시가 실패해도 작업에는 영향을 주지 않는다.
  *
  * 작업 진행 상황: ui.report가 있고 작업이 reportEvery(ms)보다 길어지면, 그 간격마다 지금까지의
  * 진행 상황을 새 메시지로 먼저 알린다. say(text)로 받은 Claude의 중간 설명을 함께 싣는다.
  * hold(true)인 동안(사용자의 승인을 기다리는 중)에는 보고하지 않는다.
  */
-export function makeProgress(ui, { interval = PROGRESS_INTERVAL_MS, reportEvery = PROGRESS_REPORT_SEC * 1000, who = "owner" } = {}) {
+export function makeProgress(ui, { interval = PROGRESS_INTERVAL_MS, reportEvery = PROGRESS_REPORT_SEC * 1000, firstAfterMs = 0, who = "owner" } = {}) {
   // 누가 일하는 중인지 (리뷰어·중재자는 이름을 밝히고, 오너는 그냥 '작업 중')
   const doing = who === "reviewer" ? "리뷰어 검토 중" : who === "arbiter" ? "중재자 확인 중" : "작업 중";
   const whoTag = who === "reviewer" ? " (리뷰어)" : who === "arbiter" ? " (중재자)" : "";
@@ -1856,6 +1861,15 @@ export function makeProgress(ui, { interval = PROGRESS_INTERVAL_MS, reportEvery 
     });
   };
   const flush = () => {
+    // 첫 표시만 늦춘다: 작업이 시작된 뒤 firstAfterMs가 지나기 전에는 카드를 올리지 않는다 (EJClaw의 PROGRESS_AFTER_MS).
+    // 게이트를 여기(동기)에 두는 이유: 카드가 아직 없으면 다시 예약하고, 예약된 타이머는 step()이 겹치지 않게 막는다.
+    if (!handle && ui.status && firstAfterMs > 0) {
+      const wait = t0 + firstAfterMs - Date.now();
+      if (wait > 0) {
+        timer = setTimeout(flush, wait);
+        return;
+      }
+    }
     timer = null;
     last = Date.now();
     chain = chain.then(async () => {
@@ -2446,7 +2460,7 @@ async function runOnce(cid, prompt, opts) {
   };
   arm();
 
-  const progress = showProgress ? makeProgress(ui, { who }) : null;
+  const progress = showProgress ? makeProgress(ui, { who, firstAfterMs: PROGRESS_AFTER_MS }) : null;
   const ended = new AbortController(); // 프로세스가 끝나면 열려 있는 승인 요청을 닫는다
   const asks = new Map(); // 요청 ID → 그 요청을 취소하는 함수
   let resultEv = null;
@@ -2732,7 +2746,7 @@ async function runOnceLocal(cid, prompt, opts, ctx) {
   const ui = who ? uis.get(cid) : null;
   const canAsk = APPROVALS && role === "work" && typeof ui?.ask === "function";
   const showProgress = PROGRESS && typeof ui?.status === "function";
-  const progress = showProgress ? makeProgress(ui, { who }) : null;
+  const progress = showProgress ? makeProgress(ui, { who, firstAfterMs: PROGRESS_AFTER_MS }) : null;
   const isSummary = role === "summary";
   const isReadOnly = ["review", "arbiter", "verify", "summary"].includes(role);
   const useMemory = memory && !isSummary;
@@ -5247,23 +5261,235 @@ export function chunk(text, size = 1900) {
   return parts.length ? parts : [""];
 }
 
+// 첨부로 내보낼 파일의 한도 (EJClaw 기준): 디스코드 첨부 한도에 맞춘 값
+const OUT_MAX_FILES = 10;
+const OUT_MAX_FILE_BYTES = 25 * 1024 * 1024;
+
+/** 파일명이나 경로에 비밀값(인증서·키·토큰 등)이 있을 만한 이름인지 판별한다. */
+export function isSensitiveArtifactName(name) {
+  const lower = path.basename(String(name)).toLowerCase();
+  return (
+    lower === ".env" ||
+    lower.startsWith(".env.") ||
+    /^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/.test(lower) ||
+    /\.(pem|key|p12|pfx|keystore)$/.test(lower) ||
+    /(^|[._-])(secret|token|credentials?|password|passwd|private[-_]?key|api[-_]?key)([._-]|$)/.test(lower)
+  );
+}
+
+/**
+ * 답변 텍스트에서 MEDIA: 줄을 찾아 첨부 파일로 추출한다 (EJClaw 이식).
+ * 규칙: 줄 단위 /^MEDIA:(.+)$/, 절대 경로만 허용, root(기본: 작업 폴더) 하위만 허용,
+ * 중복 제거, 최대 OUT_MAX_FILES개·파일당 OUT_MAX_FILE_BYTES, 심볼릭 링크 거부,
+ * 민감 파일명(비밀값 의심) 거부. 추출한 줄은 본문에서 지우고, 실패한 항목은 본문 끝에 목록으로 남긴다.
+ */
+export function extractMedia(text, { root = WORKING_DIR } = {}) {
+  const kept = [];
+  const files = [];
+  const errors = [];
+  const seen = new Set();
+  for (const line of String(text ?? "").split("\n")) {
+    const match = /^MEDIA:(.+)$/.exec(line.trim());
+    if (!match) {
+      kept.push(line);
+      continue;
+    }
+    const raw = match[1].trim();
+    if (!path.isAbsolute(raw)) {
+      errors.push(`${raw}: 절대 경로가 아님`);
+      continue;
+    }
+    const abs = path.resolve(raw);
+    if (!isInside(abs, root)) {
+      errors.push(`${abs}: 작업 폴더 밖이라 거부`);
+      continue;
+    }
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    if (files.length >= OUT_MAX_FILES) {
+      errors.push(`${abs}: 최대 ${OUT_MAX_FILES}개 초과`);
+      continue;
+    }
+    if (isSensitiveArtifactName(abs)) {
+      errors.push(`${abs}: 비밀값 의심 파일명이라 거부`);
+      continue;
+    }
+    try {
+      const st = fs.lstatSync(abs);
+      if (st.isSymbolicLink()) errors.push(`${abs}: 심볼릭 링크라 거부`);
+      else if (!st.isFile()) errors.push(`${abs}: 일반 파일이 아님`);
+      else if (st.size > OUT_MAX_FILE_BYTES) errors.push(`${abs}: 25MB를 넘어 거부`);
+      else files.push({ path: abs, name: path.basename(abs) });
+    } catch {
+      errors.push(`${abs}: 파일을 찾을 수 없음`);
+    }
+  }
+  while (kept.length && kept[kept.length - 1].trim() === "") kept.pop();
+  if (errors.length) kept.push("", "첨부 실패:\n" + errors.map((e) => `- ${e}`).join("\n"));
+  return { body: kept.join("\n"), files, errors };
+}
+
+// ── 전달 중복 방지 (EJClaw 이식) ─────────────────────────────────────
+// 같은 전달 작업(jobId)의 조각마다 결정적 nonce를 붙이고, 보낸 뒤에는 STATE_DIR/deliveries.json에
+// 커서(몇 번째 조각까지 보냈는지)를 남긴다. 같은 jobId로 다시 보내면(재전송·재시도) 이미 보낸
+// 조각은 건너뛴다. reconcile 함수를 주면 보내기 전에 채널을 nonce로 뒤져 '보냈는데 기록만 잃은'
+// 조각(재시작 뒤 정합)도 찾아낸다. 이 봇은 재시작 뒤 진행 중 작업을 자동 재개하지 않지만,
+// 재전송·재시도에서 중복 조각이 나가지 않게 하는 기반을 마련해 둔다.
+//
+// 배선한 곳(모두 sendOut의 delivery 옵션 경유):
+//   - 예약 작업 sched:<예약 id>:<실행 토큰>:<순번> — 스케줄러 실행마다 새 토큰
+//   - 사용자 메시지 msg:<채널 id>:<메시지 id>:<순번> — handleMessage의 reply/send 콜백
+//   - 슬래시 명령 slash:<상호작용 id>:<순번> — out 클로저(editReply·followUp·channel.send)
+//   - 날씨 weather:<구간 키>, 교통 transit:<구간 키>, 업데이트 update:<구간 키>:<커밋 해시>,
+//     학습 learn:<구간 키> — 구간이 바뀌거나 새 커밋이면 다른 전달로 본다
+// 배선하지 않은 곳(의도적):
+//   - 보안 알림·재시작 점검 보고·백업 알림 — 중복이라도 반드시 나가야 하는 알림
+//   - 상태 카드 — 한 메시지를 고쳐 쓰는(수정) 구조라 조각 전달과 맞지 않음
+//   - 역할 이름 웹훅 sendAs — sendOut 밖에서 보내므로 delivery 옵션을 받을 수 없음
+
+const DELIVERIES_FILE = path.join(STATE_DIR, "deliveries.json");
+/** 완료된 전달 기록을 이만큼 보관한다. 그보다 오래된 기록은 읽을 때 걷어낸다 (파일이 계속 부풀지 않게). */
+const DELIVERY_RECORD_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** (작업 ID, 조각 번호)에서 결정적 nonce를 만든다. EJClaw와 같은 방식: sha256 16진수 앞 16글자 → 10진수 문자열. */
+export function deliveryNonce(jobId, index) {
+  const hex = createHash("sha256").update(`${jobId}:${index}`).digest("hex").slice(0, 16);
+  return BigInt(`0x${hex}`).toString(10);
+}
+
+/** 전달 기록을 읽는다. 7일이 지난 기록은 이때 함께 걷어낸다. */
+function loadDeliveries() {
+  const all = loadJson(DELIVERIES_FILE, {});
+  const now = Date.now();
+  const kept = {};
+  let pruned = 0;
+  for (const [jobId, rec] of Object.entries(all)) {
+    if (rec && Number.isFinite(rec.at) && now - rec.at <= DELIVERY_RECORD_KEEP_MS) kept[jobId] = rec;
+    else pruned++;
+  }
+  if (pruned) saveJson(DELIVERIES_FILE, kept);
+  return kept;
+}
+
+/** 조각 하나를 보낸 뒤 커서를 남긴다. 읽기·고치기·쓰기가 한 번에 끝나서 다른 전달의 기록을 잃지 않는다. */
+function saveDeliveryProgress(jobId, cursor, chunks, notBefore) {
+  const all = loadDeliveries();
+  all[jobId] = { cursor, chunks, notBefore, at: Date.now() };
+  saveJson(DELIVERIES_FILE, all);
+}
+
+/**
+ * 채널 메시지에서 봇 자신이 이 nonce로 보낸 것을 찾는다 (재시작 뒤 정합에 씀).
+ * EJClaw의 discord-reconcile 이식: 페이지당 100개, 최대 1,000페이지, 클록 오차 5분 허용.
+ * messages는 { fetch({ limit, before, cache }) }만 가지면 된다 (디스코드 채널의 messages와 호환).
+ * 못 찾으면 null. 페이지가 진행되지 않거나 한도를 넘으면 중복 전송을 막으려고 에러를 던진다.
+ */
+export async function findBotMessageByNonce(messages, botUserId, nonce, notBeforeMs, options = {}) {
+  const pageSize = options.pageSize ?? 100;
+  const maxPages = options.maxPages ?? 1000;
+  const clockSkewMs = options.clockSkewMs ?? 5 * 60 * 1000;
+  if (!Number.isFinite(notBeforeMs)) throw new Error(`전달 정합 시각이 올바르지 않음: ${notBeforeMs}`);
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) throw new Error(`정합 페이지 크기가 올바르지 않음: ${pageSize}`);
+  if (!Number.isInteger(maxPages) || maxPages < 1) throw new Error(`정합 최대 페이지 수가 올바르지 않음: ${maxPages}`);
+  const lowerBound = notBeforeMs - clockSkewMs;
+  let before;
+  for (let page = 0; page < maxPages; page++) {
+    const collection = await messages.fetch({ limit: pageSize, ...(before ? { before } : {}), cache: false });
+    const entries = [...collection.values()];
+    if (entries.length === 0) return null;
+    const matched = entries.find(
+      (m) => String(m.author?.id ?? "") === String(botUserId) && String(m.nonce ?? "") === String(nonce) && m.createdTimestamp >= lowerBound,
+    );
+    if (matched) return matched;
+    const oldest = entries.reduce((c, m) => (m.createdTimestamp < c.createdTimestamp ? m : c));
+    if (oldest.createdTimestamp < lowerBound || collection.size < pageSize) return null;
+    if (oldest.id === before) throw new Error(`전달 정합 페이지가 진행되지 않음 nonce=${nonce}`);
+    before = oldest.id;
+  }
+  throw new Error(`전달 정합이 페이지 한도(${maxPages})를 넘음 nonce=${nonce}; 중복 전송을 거부함`);
+}
+
+/** 채널에서 봇 자신의 nonce 메시지를 찾아 주는 정합 함수를 만든다. 조회가 실패하면 못 찾은 것으로 간주한다 (답장을 살리기 위해). */
+function nonceReconciler(channel, botUserId) {
+  return async (nonce, notBefore) => {
+    try {
+      return await findBotMessageByNonce(channel.messages, botUserId, nonce, notBefore);
+    } catch (e) {
+      log.warn(`전달 정합 조회 실패(못 찾은 것으로 보고 보냄): ${e?.message || e}`);
+      return null;
+    }
+  };
+}
+
 /**
  * 글이나 카드를 올린다. deliver(payload)가 실제로 보내는 함수다.
  * 임베드는 쓰지 않는다: 카드는 같은 내용을 강조 글(**제목**, **항목** 값, -# 꼬리말)로 올려 보낸다.
  * 비밀값을 가리고 섞인 한자를 걷어낸 뒤 보내고, 디스코드의 글자 수 제한(2,000자)을 넘지 않게 나눈다.
  * 버튼([중단] 등)과 부르기는 마지막 조각에만 단다. mention(사용자 ID)이 있으면 마지막 조각에서 그 사람을 부른다.
+ * MEDIA: 줄은 비밀값 가림·한자 걷어내기와 무관하게 원본 텍스트에서 먼저 추출해 마지막 조각에 첨부로 단다
+ * (한국어 파일명·경로가 한자 걷어내기에 깨지지 않게 하는 것이 이유).
+ * delivery({ jobId, reconcile })를 주면 전달 중복 방지를 쓴다: 조각마다 결정적 nonce를 붙이고
+ * STATE_DIR/deliveries.json에 커서를 남긴다. 같은 jobId로 다시 보내면 이미 보낸 조각은 건너뛰고,
+ * reconcile(nonce, notBefore)를 주면 보내기 전에 채널에서 그 nonce를 찾아 중복을 막는다.
+ * (재시작 뒤 진행 중 작업의 자동 재개까지는 하지 않는다 — 중복 방지 기반만.)
  */
-export async function sendOut(deliver, out, { mention = null } = {}) {
+export async function sendOut(deliver, out, { mention = null, delivery = null } = {}) {
+  // MEDIA: 첨부는 원본 기준에서 먼저 추출한다 (stripHanja보다 앞 — 파일명 보존)
+  const media = typeof out === "string" ? extractMedia(out) : { body: out, files: [] };
   // 비밀값 가린 뒤, 디스코드에 보내기 전에 섞인 한자(중국어·일본어)를 걷어낸다 → 한글만 출력. 카드는 모든 글자리에 적용.
-  const redacted = R(out);
+  const redacted = R(media.body);
   const safe = isCard(redacted) ? redacted.map((s) => stripHanja(String(s ?? ""))) : typeof redacted === "string" ? stripHanja(redacted) : redacted;
   const buttons = isCard(safe) ? safe.toComponents() : [];
   const parts = chunk(String(safe ?? ""));
+  // 전달 중복 방지: jobId가 있으면 조각마다 결정적 nonce를 단고 deliveries.json에 커서를 남긴다.
+  // 같은 jobId로 다시 보내면 이미 보낸 조각은 건너뛴다 (재전송·재시도의 중복 조각 방지 기반).
+  const jobId = delivery && delivery.jobId ? String(delivery.jobId) : null;
+  let record = null;
+  if (jobId) {
+    const found = loadDeliveries()[jobId];
+    // 조각 수가 다른 기록은 다른 전달으로 보고 새로 보낸다 (새 전달이 예전 기록을 덮어씀)
+    if (found && found.chunks === parts.length) record = found;
+  }
+  const notBefore = record ? record.notBefore : Date.now();
+  let done = record ? record.cursor : 0; // 이미 보낸 조각 수
   let last;
   for (let i = 0; i < parts.length; i++) {
     const end = i === parts.length - 1;
     const payload = toDiscord(parts[i], { mention: end ? mention : null });
-    last = await deliver(end && buttons.length ? { ...payload, components: buttons } : payload);
+    const extra = {};
+    if (end && buttons.length) extra.components = buttons;
+    if (end && media.files.length) {
+      // 첨부는 마지막 조각에 단다. 파일을 못 읽으면 그 첨부는 빼고 글만 보낸다
+      const attachments = [];
+      for (const f of media.files) {
+        try {
+          attachments.push({ attachment: fs.readFileSync(f.path), name: f.name });
+        } catch (e) {
+          log.warn(`첨부 파일을 읽지 못함(${f.name}): ${e?.message}`);
+        }
+      }
+      if (attachments.length) extra.files = attachments;
+    }
+    if (jobId) {
+      // 조각마다 결정적 nonce를 단다 (재시작 뒤에도 같은 값 — 채널 조회로 정합할 때 씀)
+      extra.nonce = deliveryNonce(jobId, i);
+      if (i < done) continue; // 기록상 이미 보낸 조각 — 건너뛴다 (재전송에서 두 번 나가지 않게)
+      if (record && delivery.reconcile) {
+        // 보냈는데 기록만 잃은 조각: 보내기 전에 채널에서 같은 nonce를 찾아 커서를 앞으로 당긴다
+        const hit = await delivery.reconcile(extra.nonce, notBefore);
+        if (hit) {
+          done = i + 1;
+          saveDeliveryProgress(jobId, done, parts.length, notBefore);
+          last = hit;
+          continue;
+        }
+      }
+    }
+    last = await deliver(Object.keys(extra).length ? { ...payload, ...extra } : payload);
+    if (jobId) {
+      done = i + 1;
+      saveDeliveryProgress(jobId, done, parts.length, notBefore);
+    }
   }
   return last;
 }
@@ -7091,7 +7317,9 @@ async function start() {
             log.warn(`날씨 채널을 찾지 못했어요: ${WEATHER_CHANNEL_ID}`);
             return;
           }
-          await sendOut((payload) => channel.send(payload), weatherCard(report, { intervalHours: WEATHER_INTERVAL_HOURS }));
+          await sendOut((payload) => channel.send(payload), weatherCard(report, { intervalHours: WEATHER_INTERVAL_HOURS }), {
+            delivery: { jobId: `weather:${key}`, reconcile: nonceReconciler(channel, client.user.id) },
+          });
           weatherState.lastKey = key;
           weatherState.sentAt = new Date().toISOString();
           weatherState.place = report.place;
@@ -7128,7 +7356,9 @@ async function start() {
             log.warn(`교통 채널을 찾지 못했어요: ${TRANSIT_CHANNEL_ID}`);
             return;
           }
-          await sendOut((payload) => channel.send(payload), transitCard(report, { intervalHours: TRANSIT_INTERVAL_HOURS }));
+          await sendOut((payload) => channel.send(payload), transitCard(report, { intervalHours: TRANSIT_INTERVAL_HOURS }), {
+            delivery: { jobId: `transit:${key}`, reconcile: nonceReconciler(channel, client.user.id) },
+          });
           transitState.lastKey = key;
           transitState.sentAt = new Date().toISOString();
           transitState.bus = report.busStops.filter((s) => s.ok).map((s) => s.label);
@@ -7167,9 +7397,17 @@ async function start() {
           const detailCommits = (hasNew ? report.newCommits : report.commits).slice(0, UPDATE_SHOW_LIMIT);
           const details = await fetchUpdateDetails({ cwd: BOT_DIR, commits: detailCommits });
           const detailCards = updateDetailCards(details, { fetchedAt: report.fetchedAt });
-          await sendOut((payload) => channel.send(payload), updateCard(report, { intervalHours: UPDATE_INTERVAL_HOURS }));
-          for (const detail of detailCards) {
-            await sendOut((payload) => channel.send(payload), detail);
+          // 업데이트 jobId: 같은 구간이라도 새 커밋이면 최신 커밋 해시가 바뀌어 다른 전달이 되고,
+          // 정기 전송은 구간마다 다른 ID를 받는다. 상세 카드는 순번을 덧붙여 각자 다른 전달로 본다.
+          const updateJob = `update:${key}:${report.commits[0].hash}`;
+          const updateReconcile = nonceReconciler(channel, client.user.id);
+          await sendOut((payload) => channel.send(payload), updateCard(report, { intervalHours: UPDATE_INTERVAL_HOURS }), {
+            delivery: { jobId: updateJob, reconcile: updateReconcile },
+          });
+          for (let di = 0; di < detailCards.length; di++) {
+            await sendOut((payload) => channel.send(payload), detailCards[di], {
+              delivery: { jobId: `${updateJob}:d${di}`, reconcile: updateReconcile },
+            });
           }
           updateState.lastKey = key;
           updateState.lastHash = report.commits[0].hash;
@@ -7210,9 +7448,13 @@ async function start() {
             autonomyLimits: { intervalMin: AUTO_LEARN_INTERVAL_MIN, batch: AUTO_LEARN_BATCH, dailyMax: AUTO_LEARN_DAILY_MAX },
           });
           const detailCards = learningReportDetailCards(learning, { since, now, limit: LEARNING_REPORT_MAX_ITEMS, intervalHours: LEARNING_REPORT_INTERVAL_HOURS });
-          await sendOut((payload) => channel.send(payload), card);
-          for (const detail of detailCards) {
-            await sendOut((payload) => channel.send(payload), detail);
+          // 학습 보고 jobId: 구간 키 기준 (같은 구간 재전송만 막는다). 상세 카드는 순번을 덧붙인다.
+          const learnReconcile = nonceReconciler(channel, client.user.id);
+          await sendOut((payload) => channel.send(payload), card, { delivery: { jobId: `learn:${key}`, reconcile: learnReconcile } });
+          for (let di = 0; di < detailCards.length; di++) {
+            await sendOut((payload) => channel.send(payload), detailCards[di], {
+              delivery: { jobId: `learn:${key}:d${di}`, reconcile: learnReconcile },
+            });
           }
           learningReportState.lastKey = key;
           learningReportState.lastSentAt = now.toISOString();
@@ -7304,7 +7546,12 @@ async function start() {
       for (const s of due) {
         (async () => {
           const channel = await client.channels.fetch(String(s.channel_id));
-          await runScheduled(s, (t) => sendOut((p) => channel.send(p), t), () => startTyping(channel), {
+          // 전달 중복 방지 기반: 예약 실행마다 고유 ID, 메시지마다 일련번호를 붙이고, 조각마다 결정적 nonce를 단다.
+          // 같은 메시지를 다시 보내는(재시도) 시 이미 보낸 조각은 건너뛰고, reconcile을 주면 채널을 nonce로 찾아 정합한다.
+          const runToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+          const reconcile = nonceReconciler(channel, client.user.id);
+          let deliverySeq = 0;
+          await runScheduled(s, (t) => sendOut((p) => channel.send(p), t, { delivery: { jobId: `sched:${s.id}:${runToken}:${deliverySeq++}`, reconcile } }), () => startTyping(channel), {
             status: (t) => sendStatus(channel, t),
             sendAs: (who, t) => sendAs(channel, who, t),
             batch,
@@ -7390,6 +7637,12 @@ async function start() {
           referenced = null;
         }
       }
+      // 전달 중복 방지: 이 메시지에서 봇이 올리는 모든 글에 요청 단위 작업 ID를 붙인다.
+      // reply·send는 조각마다 따로 불리므로 호출 순서 번호를 함께 넣는다 (같은 내용이 두 번 나가도
+      // 다른 작업으로 보아 건너뛰지 않고, 같은 메시지를 다시 처리하면 같은 번호로 되돌아와 중복을 막는다).
+      let msgDeliverySeq = 0;
+      const msgReconcile = nonceReconciler(message.channel, client.user.id);
+      const msgDelivery = () => ({ jobId: `msg:${message.channelId}:${message.id}:${msgDeliverySeq++}`, reconcile: msgReconcile });
       await handleMessage({
         text: msgText,
         channelId: message.channelId,
@@ -7404,8 +7657,8 @@ async function start() {
           contentType: a.contentType,
           download: () => downloadAttachment(a.url),
         })),
-        reply: (t) => sendOut((p) => message.reply(p), t),
-        send: (t) => sendOut((p) => message.channel.send(p), t),
+        reply: (t) => sendOut((p) => message.reply(p), t, { delivery: msgDelivery() }),
+        send: (t) => sendOut((p) => message.channel.send(p), t, { delivery: msgDelivery() }),
         // (과거: !unlock 코드가 채팅에 남지 않게 지웠음 — 이제 코드가 없어 그대로 둔다)
         deleteSource: () => (message.inGuild() ? message.delete() : Promise.resolve()),
         typing: () => startTyping(message.channel),
@@ -7534,14 +7787,19 @@ async function start() {
       }
       // 답장 자리를 쓴 뒤에 올릴 곳: 채널을 알면 채널에, 못 알면 답장에 이어서 올린다
       const more = channel ? (p) => channel.send(p) : (p) => it.followUp(p);
+      // 전달 중복 방지: 슬래시 명령의 답에도 요청 단위 작업 ID를 붙인다 (메시지 경로와 같은 원리).
+      // 답장 자리(editReply)·이어서 올리기(followUp·channel.send) 모두 MessagePayload를 경유라 nonce가 통한다.
+      let slashDeliverySeq = 0;
+      const slashReconcile = channel ? nonceReconciler(channel, client.user.id) : null;
+      const slashDelivery = () => ({ jobId: `slash:${it.id}:${slashDeliverySeq++}`, reconcile: slashReconcile });
       const out = async (t) => {
         if (first && Date.now() - started < 14 * 60_000) {
           first = false;
           // 글이 길어 여러 조각으로 나뉘면 첫 조각만 답장 자리에 쓰고 나머지는 이어서 올린다.
-          return sendOut(firstThen((p) => it.editReply(p), more), t);
+          return sendOut(firstThen((p) => it.editReply(p), more), t, { delivery: slashDelivery() });
         }
         first = false;
-        return sendOut(more, t);
+        return sendOut(more, t, { delivery: slashDelivery() });
       };
       const member = it.guild ? it.member ?? (await it.guild.members.fetch(it.user.id).catch(() => null)) : null;
       await handleMessage({

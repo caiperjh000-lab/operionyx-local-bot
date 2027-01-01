@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { COLORS, Card, LIMITS, cut, isCard, toDiscord } from "../ui.js";
 import { redactSecrets } from "../security.js";
 
@@ -287,6 +288,196 @@ test("sendOut: 나가는 글·카드에 섞인 한자(중국어·일본어)를 �
   assert.equal(sent.at(-1).embeds, undefined, "임베드는 보내지 않음");
 });
 
+test("sendOut: MEDIA: 줄을 첨부 파일로 추출해 마지막 조각에 단다", async () => {
+  const dir = path.join(tmp, "media-out");
+  fs.mkdirSync(dir, { recursive: true });
+  const ko = path.join(dir, "보고서 결과.hwp");
+  fs.writeFileSync(ko, "한글 내용", "utf8");
+
+  // 추출 자체: 줄이 본문에서 지워지고, 파일 목록이 나오고, 실패 항목은 본문 끝에 남긴다
+  const good = bot.extractMedia(`주인님, 보고드립니다.\nMEDIA:${ko}\nMEDIA:${ko}`, { root: dir });
+  assert.deepEqual(good.files.map((f) => f.name), ["보고서 결과.hwp"], "같은 파일은 한 번만");
+  assert.ok(!good.body.includes("MEDIA:"), "추출한 줄은 본문에서 지움");
+  assert.equal(good.errors.length, 0);
+
+  const bad = bot.extractMedia(
+    [
+      "결과입니다.",
+      `MEDIA:relative/path.txt`, // 절대 경로 아님
+      `MEDIA:${path.join(tmp, "outside.txt")}`, // root 밖 (파일이 없어도 거부 사유가 남음)
+      `MEDIA:${path.join(dir, ".env")}`, // 비밀 파일명
+      `MEDIA:${path.join(dir, "없는파일.hwp")}`, // 없는 파일
+    ].join("\n"),
+    { root: dir },
+  );
+  assert.equal(bad.files.length, 0);
+  assert.equal(bad.errors.length, 4, `거부 사유 4개: ${bad.errors.join(" / ")}`);
+  assert.ok(bad.body.includes("첨부 실패:"), "실패 목록을 본문 끝에 남김");
+
+  // sendOut: MEDIA 줄은 글에서 빠지고, 첨부는 마지막 조각에 단다 (한국어 파일명이 보존되는지 확인)
+  // sendOut은 작업 폴더(WORKING_DIR) 안의 파일만 첨부하므로 시험 파일도 그 안에 만든다
+  const outDir = bot.WORKING_DIR;
+  fs.mkdirSync(outDir, { recursive: true });
+  const koOut = path.join(outDir, "보고서 결과.hwp");
+  fs.writeFileSync(koOut, "한글 내용", "utf8");
+  const sent = [];
+  const deliver = async (p) => (sent.push(p), { id: sent.length });
+  await bot.sendOut(deliver, `주인님, 결과를 보냅니다.\nMEDIA:${koOut}`);
+  assert.equal(sent.length, 1);
+  assert.ok(!sent[0].content.includes("MEDIA:"), "글에는 MEDIA 줄이 남지 않음");
+  assert.ok(sent[0].content.includes("주인님"), "본문은 그대로");
+  assert.equal(sent[0].files?.length, 1, "마지막 조각에 첨부");
+  assert.equal(sent[0].files[0].name, "보고서 결과.hwp", "한국어 파일명 보존");
+
+  // 첨부가 없으면 payload에 files 키가 아예 없다 (기존 동작 유지)
+  sent.length = 0;
+  await bot.sendOut(deliver, "주인님, 첨부 없는 답입니다.");
+  assert.equal("files" in sent[0], false);
+});
+
+test("전달 중복 방지: nonce는 (작업 ID, 조각 번호)에서 결정적으로 나온다", () => {
+  const a = bot.deliveryNonce("작업-1", 0);
+  assert.equal(a, bot.deliveryNonce("작업-1", 0), "같은 입력이면 같은 nonce");
+  assert.notEqual(a, bot.deliveryNonce("작업-1", 1), "조각 번호가 다르면 다른 nonce");
+  assert.notEqual(a, bot.deliveryNonce("작업-2", 0), "작업 ID가 다르면 다른 nonce");
+  assert.match(a, /^\d+$/, "10진수 숫자 문자열");
+  // EJClaw 원본과 같은 공식: sha256("jobId:index")의 16진수 앞 16글자를 10진수로
+  const expected = BigInt(`0x${createHash("sha256").update("작업-1:0").digest("hex").slice(0, 16)}`).toString(10);
+  assert.equal(a, expected);
+});
+
+test("전달 중복 방지: 같은 jobId로 다시 보내면 이미 보낸 조각은 건너뛴다", async () => {
+  const long = "가".repeat(4000); // 1,900자 단위면 3조각
+  const sent = [];
+  const deliver = async (p) => (sent.push(p), { id: sent.length });
+  const delivery = { jobId: "중복시험-1" };
+  await bot.sendOut(deliver, long, { delivery });
+  assert.equal(sent.length, 3, "첫 전달은 3조각 모두 보냄");
+  assert.deepEqual(sent.map((p) => p.nonce), [0, 1, 2].map((i) => bot.deliveryNonce("중복시험-1", i)), "조각마다 결정적 nonce");
+  // 기록이 STATE_DIR/deliveries.json에 남았는지
+  const rec = JSON.parse(fs.readFileSync(path.join(bot.STATE_DIR, "deliveries.json"), "utf8"))["중복시험-1"];
+  assert.equal(rec.cursor, 3, "마지막 조각까지 보냈음");
+  assert.equal(rec.chunks, 3);
+  // 같은 jobId로 다시: 한 조각도 다시 보내지 않음 (재전송 중복 방지)
+  sent.length = 0;
+  const last = await bot.sendOut(deliver, long, { delivery });
+  assert.equal(sent.length, 0, "이미 보낸 조각은 건너뜀");
+  assert.equal(last, undefined, "다시 보낸 조각이 없으면 돌려줄 메시지도 없음");
+  // 다른 jobId면 새로 보냄
+  sent.length = 0;
+  await bot.sendOut(deliver, long, { delivery: { jobId: "중복시험-2" } });
+  assert.equal(sent.length, 3);
+  // 조각 수가 다르면 다른 전달로 보고 전부 새로 보냄
+  sent.length = 0;
+  await bot.sendOut(deliver, "짧은 답", { delivery });
+  assert.equal(sent.length, 1);
+});
+
+test("전달 중복 방지: 중간에 실패하면 다음 시도는 남은 조각부터 다시 보낸다", async () => {
+  const long = "나".repeat(4000);
+  const sent = [];
+  let calls = 0;
+  let failAt = 1; // 두 번째 조각(인덱스 1)에서 실패
+  const deliver = async (p) => {
+    const n = calls++;
+    if (n === failAt) throw new Error("연결 끊김");
+    sent.push(p);
+    return { id: sent.length };
+  };
+  const delivery = { jobId: "중복시험-3" };
+  await assert.rejects(bot.sendOut(deliver, long, { delivery }), /연결 끊김/);
+  assert.equal(sent.length, 1, "첫 조각까지만 나감");
+  sent.length = 0; // 재시도가 무엇을 보냈는지 따로 센다
+  failAt = -1; // 재시도는 전부 성공
+  await bot.sendOut(deliver, long, { delivery });
+  assert.equal(sent.length, 2, "남은 두 조각을 이어서 보냄 (첫 조각은 안 보냄)");
+  assert.equal(sent[0].nonce, bot.deliveryNonce("중복시험-3", 1));
+  assert.equal(sent[1].nonce, bot.deliveryNonce("중복시험-3", 2));
+});
+
+test("전달 중복 방지: reconcile이 채널에서 찾으면 그 조각은 다시 보내지 않는다", async () => {
+  const long = "다".repeat(4000);
+  const sent = [];
+  let calls = 0;
+  let failAt = 1;
+  const deliver = async (p) => {
+    const n = calls++;
+    if (n === failAt) throw new Error("연결 끊김");
+    sent.push(p);
+    return { id: sent.length };
+  };
+  const foundMsg = { id: "채널-메시지-9", nonce: bot.deliveryNonce("중복시험-4", 1), createdTimestamp: Date.now() };
+  const reconciled = [];
+  const delivery = {
+    jobId: "중복시험-4",
+    reconcile: async (nonce, notBefore) => {
+      reconciled.push([nonce, notBefore]);
+      return nonce === foundMsg.nonce ? foundMsg : null;
+    },
+  };
+  // 첫 시도는 기록이 없어서 정합 조회를 하지 않는다
+  await assert.rejects(bot.sendOut(deliver, long, { delivery }), /연결 끊김/);
+  assert.equal(reconciled.length, 0);
+  sent.length = 0; // 첫 시도에 나간 조각은 치우고, 재시도가 무엇을 보냈는지 살핀다
+  failAt = -1;
+  await bot.sendOut(deliver, long, { delivery });
+  assert.equal(reconciled.length, 2, "남은 두 조각은 보내기 전에 채널을 조회함");
+  assert.equal(reconciled[0][1], reconciled[1][1], "정합 시각은 첫 시도의 시각으로 고정");
+  assert.equal(sent.length, 1, "찾은 조각(1번)은 다시 보내지 않고, 없는 조각(2번)만 보냄");
+  assert.equal(sent[0].nonce, bot.deliveryNonce("중복시험-4", 2));
+  // 기록이 정합 결과까지 반영해 앞으로 갔는지
+  const rec = JSON.parse(fs.readFileSync(path.join(bot.STATE_DIR, "deliveries.json"), "utf8"))["중복시험-4"];
+  assert.equal(rec.cursor, 3);
+});
+
+test("전달 정합 조회: nonce로 봇 자신의 메시지를 찾고, 잘못된 설정은 거부한다", async () => {
+  const mk = (id, nonce, ts, author = "7") => ({ id, nonce, createdTimestamp: ts, author: { id: author } });
+  /** 최신순 배열을 디스코드 채널처럼 before 커서로 페이지 나눠 주는 가짜 messages */
+  const fakeChannel = (items) => ({
+    calls: [],
+    async fetch({ limit, before }) {
+      this.calls.push({ limit, before });
+      let start = 0;
+      if (before !== undefined) {
+        const idx = items.findIndex((m) => m.id === before);
+        if (idx < 0) throw new Error(`없는 커서: ${before}`);
+        start = idx + 1;
+      }
+      const page = items.slice(start, start + limit);
+      return { size: page.length, values: () => page.values() };
+    },
+  });
+
+  // 첫 페이지에서 찾음
+  const found = await bot.findBotMessageByNonce(fakeChannel([mk("9", "111", 5000), mk("8", "222", 4000)]), "7", "111", 4500);
+  assert.equal(found.id, "9");
+  // 남의 글·다른 nonce는 못 찾음
+  assert.equal(await bot.findBotMessageByNonce(fakeChannel([mk("9", "111", 5000, "8")]), "7", "111", 4500), null, "남의 글");
+  assert.equal(await bot.findBotMessageByNonce(fakeChannel([mk("9", "999", 5000)]), "7", "111", 4500), null, "다른 nonce");
+  // 빈 채널은 못 찾음
+  assert.equal(await bot.findBotMessageByNonce(fakeChannel([]), "7", "111", 4500), null);
+  // 클록 오차: 기준 시각보다 5분 이내의 글은 인정, 오차를 0으로 주면 기준 이전 글은 거부
+  assert.equal((await bot.findBotMessageByNonce(fakeChannel([mk("9", "111", 99_500)]), "7", "111", 100_000))?.id, "9", "5분 이내");
+  assert.equal(await bot.findBotMessageByNonce(fakeChannel([mk("9", "111", 99_500)]), "7", "111", 100_000, { clockSkewMs: 0 }), null, "오차 0이면 기준 이전");
+  // 페이지를 넘어가서 찾음 (150개 중 가장 오래된 것이 답)
+  const many = [];
+  for (let i = 0; i < 150; i++) many.push(mk(`m${i}`, i === 149 ? "111" : "x", 10_000 - i));
+  const ch = fakeChannel(many);
+  const far = await bot.findBotMessageByNonce(ch, "7", "111", 0, { clockSkewMs: 1_000_000 });
+  assert.equal(far.id, "m149");
+  assert.equal(ch.calls.length, 2, "두 번째 페이지에서 찾음");
+  // 페이지 한도를 넘으면 에러 (중복 전송을 막으려고)
+  await assert.rejects(bot.findBotMessageByNonce(fakeChannel(many), "7", "없음", 0, { clockSkewMs: 1_000_000, maxPages: 1 }), /한도/);
+  // 페이지가 진행되지 않으면 에러
+  const stuck = { async fetch({ limit }) { const page = many.slice(0, limit); return { size: page.length, values: () => page.values() }; } };
+  await assert.rejects(bot.findBotMessageByNonce(stuck, "7", "없음", 0, { clockSkewMs: 1_000_000, maxPages: 3 }), /진행되지 않음/);
+  // 잘못된 설정은 거부
+  await assert.rejects(bot.findBotMessageByNonce(fakeChannel([]), "7", "111", Number.NaN), /시각/);
+  await assert.rejects(bot.findBotMessageByNonce(fakeChannel([]), "7", "111", 0, { pageSize: 0 }), /페이지 크기/);
+  await assert.rejects(bot.findBotMessageByNonce(fakeChannel([]), "7", "111", 0, { pageSize: 101 }), /페이지 크기/);
+  await assert.rejects(bot.findBotMessageByNonce(fakeChannel([]), "7", "111", 0, { maxPages: 0 }), /페이지 수/);
+});
+
 test("긴 글은 카드가 아니어도 나눠 올리고, 슬래시 답장에서는 첫 조각만 답장 자리에 쓴다", async () => {
   const long = "나".repeat(4500);
   const sent = [];
@@ -316,6 +507,50 @@ test("긴 글은 카드가 아니어도 나눠 올리고, 슬래시 답장에서
   assert.equal(slot.length, 1);
   assert.equal(follow.length, 2);
   assert.ok(slot[0].content.startsWith("**긴 글**"));
+});
+
+test("슬래시 경로 배선: 답장 자리(firstThen)와 전달 중복 방지가 함께 쓸린다", async () => {
+  const long = "라".repeat(4000); // 1,900자 단위면 3조각
+  const jobId = "slash:상호작용-9:0";
+  const slot = [];
+  const follow = [];
+  const first = async (p) => void slot.push(p);
+  const rest = async (p) => void follow.push(p);
+  const delivery = { jobId };
+  // 첫 전달: 첫 조각은 답장 자리(editReply)에, 나머지는 이어서(followUp·channel.send) 올린다
+  await bot.sendOut(bot.firstThen(first, rest), long, { delivery });
+  assert.equal(slot.length, 1, "첫 조각만 답장 자리");
+  assert.equal(follow.length, 2, "나머지 두 조각은 이어서");
+  assert.deepEqual([...slot, ...follow].map((p) => p.nonce), [0, 1, 2].map((i) => bot.deliveryNonce(jobId, i)), "조각마다 결정적 nonce");
+  const rec = JSON.parse(fs.readFileSync(path.join(bot.STATE_DIR, "deliveries.json"), "utf8"))[jobId];
+  assert.equal(rec.cursor, 3, "세 조각 모두 보냈음");
+  assert.equal(rec.chunks, 3);
+  // 같은 상호작용을 다시 처리해도(같은 jobId) 이미 보낸 조각은 다시 나가지 않는다
+  slot.length = 0;
+  follow.length = 0;
+  const last = await bot.sendOut(bot.firstThen(first, rest), long, { delivery });
+  assert.equal(slot.length + follow.length, 0, "재전송에서 중복 조각 없음");
+  assert.equal(last, undefined, "다시 보낸 조각이 없으면 돌려줄 메시지도 없음");
+});
+
+test("메시지 경로 배선: reply 호출마다 다른 작업 ID를 쓰고, 같은 메시지를 다시 처리하면 중복 조각이 없다", async () => {
+  const long = "마".repeat(4000); // 3조각
+  const sent = [];
+  const deliver = async (p) => (sent.push(p), { id: sent.length });
+  // 메시지 경로의 jobId 공장: reply 호출마다 순번이 증가한다. 한 처리 안에서는 조각 전달이 하나뿐이라 순번이 늘어난다.
+  let seq = 0;
+  const mkDelivery = () => ({ jobId: `msg:채널-5:메시지-77:${seq++}` });
+  // 첫 번째 처리의 첫 reply: msg:채널-5:메시지-77:0
+  await bot.sendOut(deliver, long, { delivery: mkDelivery() });
+  assert.equal(sent.length, 3, "첫 전달은 3조각 모두 보냄");
+  const rec = JSON.parse(fs.readFileSync(path.join(bot.STATE_DIR, "deliveries.json"), "utf8"))["msg:채널-5:메시지-77:0"];
+  assert.equal(rec.cursor, 3);
+  assert.equal(rec.chunks, 3);
+  // 같은 메시지를 다시 처리: 순번이 0부터 다시 시작해 같은 작업 ID가 된다 → 중복 조각 없음
+  sent.length = 0;
+  seq = 0;
+  await bot.sendOut(deliver, long, { delivery: mkDelivery() });
+  assert.equal(sent.length, 0, "재처리에서 중복 조각 없음");
 });
 
 test("판정 줄 떼어 내기", () => {

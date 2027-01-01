@@ -1014,6 +1014,69 @@
         "test/setup.test.js › 간단 설정(처음 설치): 꼭 필요한 세 가지만 묻고, 나머지 항목은 건드리지 않는다",
         "test/setup.test.js › 간단 설정: 채팅 승인이 꺼져 있으면 '다른 기기 관리'는 함께 끈다"
       ]
+    },
+    {
+      "task": "ejclaw-port-1-2",
+      "tests": [
+        "test/cards.test.js › sendOut: MEDIA: 줄을 첨부 파일로 추출해 마지막 조각에 단다",
+        "test/unit.test.js › 진행 카드의 첫 표시는 firstAfterMs만큼 기다린다"
+      ]
+    },
+    {
+      "task": "ejclaw-port-3",
+      "tests": [
+        "test/cards.test.js › 전달 중복 방지: nonce는 (작업 ID, 조각 번호)에서 결정적으로 나온다",
+        "test/cards.test.js › 전달 중복 방지: 같은 jobId로 다시 보내면 이미 보낸 조각은 건너뛴다",
+        "test/cards.test.js › 전달 중복 방지: 중간에 실패하면 다음 시도는 남은 조각부터 다시 보낸다",
+        "test/cards.test.js › 전달 중복 방지: reconcile이 채널에서 찾으면 그 조각은 다시 보내지 않는다",
+        "test/cards.test.js › 전달 정합 조회: nonce로 봇 자신의 메시지를 찾고, 잘못된 설정은 거부한다"
+      ]
+    },
+    {
+      "task": "ejclaw-port-4",
+      "tests": [
+        "test/github-watch.test.js › PR 감시 마커: 끝의 마커를 떼고 참조 목록을 모은다",
+        "test/github-watch.test.js › PR 감시 마커: 뒤쪽 빈 줄은 건너뛰고 인정한다",
+        "test/github-watch.test.js › PR 감시 마커: 마커가 없는 출력은 그대로 둔다",
+        "test/github-watch.test.js › PR 감시 마커: 본문 중간에 있으면 인정하지 않는다 (끝 줄 마커만 유효)",
+        "test/github-watch.test.js › PR 감시 마커: 코드 블록 안의 마커는 예시로 보고 인정하지 않는다",
+        "test/github-watch.test.js › PR 감시 마커: 끝 블록 밖의 어긋난 마커는 본문으로 남긴다",
+        "test/github-watch.test.js › PR 감시 마커: 중복 참조는 하나로 합친다",
+        "test/github-watch.test.js › PR 감시 마커: 마커만 있는 출력은 본문이 없어 참조를 인정하지 않는다",
+        "test/github-watch.test.js › 성공한 작업 출력에서만 마커를 떼낸다",
+        "test/github-watch.test.js › 스냅샷: 검사 묶음을 none·pending·failed·success로 요약한다",
+        "test/github-watch.test.js › 스냅샷: 검사 하나라도 실패하면 failed",
+        "test/github-watch.test.js › 스냅샷: 상태를 대문자로 정규화하고 최신 활동 id를 남긴다",
+        "test/github-watch.test.js › 스냅샷: 비교 문자열은 결정적이다 (같은 내용은 같은 문자열)",
+        "test/github-watch.test.js › 행동 키: 실패한 검사의 식별자 요약으로 구분한다",
+        "test/github-watch.test.js › 행동 키: 같은 head라도 다른 실패 신호면 다른 키",
+        "test/github-watch.test.js › 행동 키: 변경 요청은 신뢰 변경 요청 신호로, 새 활동은 최신 신뢰 id로 구분한다",
+        "test/github-watch.test.js › 깨움 판단: 병합·닫힘은 감시 종료",
+        "test/github-watch.test.js › 깨움 판단: 변화가 없으면 그냥 관찰",
+        "test/github-watch.test.js › 깨움 판단: 신뢰 변경 요청이 생기면 작업 세션을 깨운다",
+        "test/github-watch.test.js › 깨움 판단: 새 신뢰 댓글·리뷰가 있으면 깨운다",
+        "test/github-watch.test.js › 깨움 판단: 검사 실패는 깨움, 검사 진행 중은 관찰",
+        "test/github-watch.test.js › 깨움 판단: 검사 통과와 병합 준비 확인이 맞물리면 깨움",
+        "test/github-watch.test.js › 깨움 판단: 검사는 통과했지만 병합 관문이 남았으면 관찰",
+        "test/github-watch.test.js › 깨움 판단: 검사 없이 병합 준비면 깨움",
+        "test/github-watch.test.js › 깨움 판단: head 갱신은 관찰로만 남긴다",
+        "test/github-watch.test.js › 깨움 판단: 신호가 없는 단순 변화는 할 일 없음",
+        "test/github-watch.test.js › 깨움 프롬프트: 대상·head·신호를 싣고 외부 데이터 경고를 담는다",
+        "test/github-watch.test.js › origin 주소에서 owner/repo를 꺼낸다",
+        "test/github-watch.test.js › 등록 사전 확인: 열린 PR과 head가 맞으면 통과",
+        "test/github-watch.test.js › 등록 허가: 저장소·열림·주소·작성자가 맞아야 허가",
+        "test/github-watch.test.js › 사전 확인 실행: 조회 명령을 주입해 판정한다",
+        "test/github-watch.test.js › 사전 확인 실행: 정보가 없으면 확인 없이 통과, 섞이면 오류",
+        "test/github-watch.test.js › 허가 실행: origin·인증 계정·PR을 실제로 확인한다",
+        "test/github-watch.test.js › 허가 실행: origin이 GitHub가 아니면 허가하지 않는다"
+      ]
+    },
+    {
+      "task": "ejclaw-port-5",
+      "tests": [
+        "test/cards.test.js › 슬래시 경로 배선: 답장 자리(firstThen)와 전달 중복 방지가 함께 쓸린다",
+        "test/cards.test.js › 메시지 경로 배선: reply 호출마다 다른 작업 ID를 쓰고, 같은 메시지를 다시 처리하면 중복 조각이 없다"
+      ]
     }
   ],
   "reasons": {

@@ -209,6 +209,29 @@ test("진행 상황 메시지는 하나만 올리고 고친다", async () => {
   assert.equal(ev2.length, 0);
 });
 
+test("진행 카드의 첫 표시는 firstAfterMs만큼 기다린다", async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const ev = [];
+  const ui = { status: async (t) => (ev.push(String(t)), { edit: async (x) => ev.push(String(x)), remove: async () => {} }) };
+  const p = bot.makeProgress(ui, { interval: 10, reportEvery: 0, firstAfterMs: 80 });
+  p.step("읽기: a.js");
+  await wait(30);
+  assert.equal(ev.length, 0, "지연 시간이 지나기 전에는 카드가 없음");
+  await wait(90);
+  assert.equal(ev.length, 1, "지연이 지난 뒤에야 첫 표시");
+  p.step("실행: b");
+  await wait(30);
+  assert.equal(ev.length, 2, "첫 표시 뒤에는 간격대로 고침");
+  await p.done();
+  // 짧게 끝나는 작업은 지연이 지나기 전에 끝나므로 카드가 아예 안 뜸
+  const ev2 = [];
+  const q = bot.makeProgress({ status: async (t) => ev2.push(t) }, { interval: 10, reportEvery: 0, firstAfterMs: 500 });
+  q.step("읽기: c.js");
+  await wait(30);
+  await q.done();
+  assert.equal(ev2.length, 0, "짧은 작업에는 카드가 안 뜸");
+});
+
 test("재검토의 진전 여부 읽기", () => {
   assert.equal(bot.progressOf("1. 해결됨\nPROGRESS: YES\nVERDICT: CHANGES_REQUESTED"), "YES");
   assert.equal(bot.progressOf("PROGRESS: YES 또는 NO 중에서...\n남음\nPROGRESS: NO\nVERDICT: CHANGES_REQUESTED"), "NO", "마지막 것을 읽음");
