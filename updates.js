@@ -242,7 +242,7 @@ export async function fetchUpdateDetails({ cwd = process.cwd(), commits = [], ru
   return out;
 }
 
-/** 봇 업데이트 상세 카드: 커밋 설명·변경 통계(줄 수)와 작업 결과 보고 항목(10개 + A/B/C)을 보여 준다. 파일 이름·파일 개수는 보고하지 않는다. */
+/** 봇 업데이트 상세 카드: 커밋 설명·변경 통계(줄 수)와 커밋에 적힌 작업 결과 보고 항목만 보여 준다. 파일 이름·파일 개수는 보고하지 않고, 내용이 없는 항목은 표시하지 않는다. */
 export function updateDetailCards(details, { fetchedAt = new Date().toISOString(), maxBody = 3600 } = {}) {
   const commits = Array.isArray(details) ? details : [];
   if (!commits.length) return [];
@@ -255,11 +255,12 @@ export function updateDetailCards(details, { fetchedAt = new Date().toISOString(
     const lines = [
       `**${idx + 1}. ${hash} · ${dateText}**`,
       `제목: ${cut(cleanPlain(c.subject) || "(제목 없음)", 180)}`,
-      `1. 최종 결과 요약: ${section("summary") || "확인하지 못함 (커밋 메시지에 보고 없음)"}`,
-      "2. 실제 변경 내역:",
     ];
-    if (section("changes")) lines.push(section("changes"));
-    if (!report) {
+    if (report) {
+      if (section("summary")) lines.push(`1. 최종 결과 요약: ${section("summary")}`);
+      const changes = section("changes");
+      if (changes) lines.push(`2. 실제 변경 내역:\n${changes}`);
+    } else {
       lines.push(body ? `설명:\n${cut(body, 1200)}` : "설명: 커밋 메시지에 별도 설명이 없어 커밋 기록으로 정리했어요.");
     }
     if (c.detailError) {
@@ -270,22 +271,22 @@ export function updateDetailCards(details, { fetchedAt = new Date().toISOString(
       lines.push("변경 통계: 변경 없음");
     }
     const fixed = [
-      ["tests", "3. 테스트 및 검증", "확인하지 못함"],
-      ["impact", "4. 기존 기능 영향", "확인하지 못함"],
-      ["security", "5. 보안 영향", "확인하지 못함"],
-      ["deploy", "6. 운영 및 배포 상태", `로컬 커밋 ${hash} · GitHub 푸시/PR/main 반영/봇 적용·재시작 확인하지 못함`],
-      ["risks", "7. 미해결 문제 및 위험", "확인하지 못함"],
-      ["limits", "8. 실행 제한 및 중단 상태", "확인하지 못함"],
-      ["evidence", "9. 증거 자료", `커밋 ${hash} · 변경 통계`],
-      ["next", "10. 다음 작업 및 사용자 승인", "확인하지 못함"],
+      ["tests", "3. 테스트 및 검증"],
+      ["impact", "4. 기존 기능 영향"],
+      ["security", "5. 보안 영향"],
+      ["deploy", "6. 운영 및 배포 상태"],
+      ["risks", "7. 미해결 문제 및 위험"],
+      ["limits", "8. 실행 제한 및 중단 상태"],
+      ["evidence", "9. 증거 자료"],
+      ["next", "10. 다음 작업 및 사용자 승인"],
     ];
-    for (const [key, label, fallback] of fixed) {
-      lines.push(`${label}: ${section(key) || fallback}`);
+    for (const [key, label] of fixed) {
+      const value = section(key);
+      if (value) lines.push(`${label}: ${value}`);
     }
-    const factFallback = `로컬 커밋 ${hash} · 제목 · 변경 (+${c.added || 0}/-${c.deleted || 0})${c.detailError ? ` · 상세 읽기 실패: ${cut(cleanPlain(c.detailError), 120)}` : ""}`;
-    lines.push(`A. 확인된 사실: ${section("facts") || factFallback}`);
-    lines.push(`B. 미확인 사항: ${section("unknown") || (report ? "확인하지 못함" : "테스트·영향·보안·배포·위험·다음 작업은 커밋 메시지에 기록 없음")}`);
-    lines.push(`C. 사용자 결정 사항: ${section("decisions") || (report ? "확인하지 못함" : "확인하지 못함 (커밋 메시지에 기록 없음)")}`);
+    if (section("facts")) lines.push(`A. 확인된 사실: ${section("facts")}`);
+    if (section("unknown")) lines.push(`B. 미확인 사항: ${section("unknown")}`);
+    if (section("decisions")) lines.push(`C. 사용자 결정 사항: ${section("decisions")}`);
     return lines.join("\n");
   });
   const maxLen = Math.max(1200, Math.min(3900, Math.floor(Number(maxBody) || 3600)));
@@ -303,13 +304,15 @@ export function updateDetailCards(details, { fetchedAt = new Date().toISOString(
     cur.push(b);
   }
   if (cur.length) pages.push(cur);
+  const withReport = commits.some((c) => c.report && typeof c.report === "object");
+  const footer = `출처: ${UPDATE_SOURCE} · 확인 시각 ${updateKstClock(new Date(fetchedAt))} KST · 커밋 설명과 변경 통계${withReport ? " · 작업 결과 보고 항목 포함" : ""}`;
   return pages.map(
     (page, idx) =>
       new Card({
         title: `📋 업데이트 상세 ${idx + 1}/${pages.length} · ${commits.length}건`,
         tone: "info",
         body: page.join("\n\n"),
-        footer: `출처: ${UPDATE_SOURCE} · 확인 시각 ${updateKstClock(new Date(fetchedAt))} KST · 커밋 설명과 변경 통계 · 작업 결과 보고 항목 포함`,
+        footer,
       }),
   );
 }

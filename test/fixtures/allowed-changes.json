@@ -6,7 +6,84 @@
     "tools: { \"file\": 도구 파일, \"reason\": 이유 } — 고정 시험이 기대는 도구 파일(tools/check-fixtures.mjs의 WATCHED_TOOLS)이 달라졌을 때. 신고일 뿐 승인이 아니며, 바뀐 내용 전체는 독립 검토가 본다.",
     "실제로 달라지지 않은 항목이 남아 있으면 실패한다. 변경이 main에 합쳐진 뒤의 다음 변경에서는 지난 항목을 비운다."
   ],
-  "cases": [],
-  "lines": [],
+  "cases": [
+    {
+      "file": "test/fixtures/argv-golden.json",
+      "case": "글/보고 지침 3",
+      "reason": "작업 결과 보고 지침을 '내용 있는 항목만' 간소화 형식으로 고쳐서 (채우기 규칙 문단 교체) 지침 전문이 든 고정 인자 3건이 함께 달라짐"
+    },
+    {
+      "file": "test/fixtures/argv-golden.json",
+      "case": "글/보고 지침 4",
+      "reason": "작업 결과 보고 지침을 '내용 있는 항목만' 간소화 형식으로 고쳐서 (채우기 규칙 문단 교체) 지침 전문이 든 고정 인자 3건이 함께 달라짐"
+    },
+    {
+      "file": "test/fixtures/argv-golden.json",
+      "case": "글/보고 지침 5",
+      "reason": "작업 결과 보고 지침을 '내용 있는 항목만' 간소화 형식으로 고쳐서 (채우기 규칙 문단 교체) 지침 전문이 든 고정 인자 3건이 함께 달라짐"
+    }
+  ],
+  "lines": [
+    {
+      "file": "test/report-guide.test.js",
+      "line": "// 작업 결과 보고 지침: 필수 보고 항목·검증 수준·A/B/C 마무리와 기존 안전·존댓말 원칙이 함께 들어가는지 확인한다.",
+      "reason": "같은 변경 — 보고 지침 시험을 새 원칙에 맞게 고침 (시험 이름·머리글과 '해당 없음' 어설션 교체)"
+    },
+    {
+      "file": "test/report-guide.test.js",
+      "line": "test(\"보고 지침: 작업 결과 보고에 필수 항목·검증 수준·A/B/C 마무리를 포함한다\", () => {",
+      "reason": "같은 변경 — 보고 지침 시험을 새 원칙에 맞게 고침 (시험 이름·머리글과 '해당 없음' 어설션 교체)"
+    },
+    {
+      "file": "test/report-guide.test.js",
+      "line": "  assert.match(guide, /해당 없음/);",
+      "reason": "같은 변경 — 보고 지침 시험을 새 원칙에 맞게 고침 (시험 이름·머리글과 '해당 없음' 어설션 교체)"
+    },
+    {
+      "file": "test/report-structure.test.js",
+      "line": "test(\"업데이트 상세 카드: 구조화된 보고가 있으면 10개 항목과 A/B/C를 그대로 보여 주고, 없으면 확인하지 못함으로 채운다\", () => {",
+      "reason": "업데이트 상세 카드의 '확인하지 못함' 폴백 채우기를 제거해서 카드 동작을 새 규칙에 맞게 시험을 고침"
+    },
+    {
+      "file": "test/report-structure.test.js",
+      "line": "  for (const label of REPORT_LABELS) assert.ok(text.includes(`${label}:`), `누락: ${label}`);",
+      "reason": "업데이트 상세 카드의 '확인하지 못함' 폴백 채우기를 제거해서 카드 동작을 새 규칙에 맞게 시험을 고침"
+    },
+    {
+      "file": "test/report-structure.test.js",
+      "line": "  assert.match(text, /4\\. 기존 기능 영향: 확인하지 못함/);",
+      "reason": "업데이트 상세 카드의 '확인하지 못함' 폴백 채우기를 제거해서 카드 동작을 새 규칙에 맞게 시험을 고침"
+    },
+    {
+      "file": "test/report-structure.test.js",
+      "line": "  assert.match(text, /B\\. 미확인 사항: 확인하지 못함/);",
+      "reason": "업데이트 상세 카드의 '확인하지 못함' 폴백 채우기를 제거해서 카드 동작을 새 규칙에 맞게 시험을 고침"
+    },
+    {
+      "file": "test/report-structure.test.js",
+      "line": "  for (const label of REPORT_LABELS) assert.ok(plainText.includes(label), `누락: ${label}`);",
+      "reason": "업데이트 상세 카드의 '확인하지 못함' 폴백 채우기를 제거해서 카드 동작을 새 규칙에 맞게 시험을 고침"
+    },
+    {
+      "file": "test/report-structure.test.js",
+      "line": "  assert.match(plainText, /1\\. 최종 결과 요약: 확인하지 못함/);",
+      "reason": "업데이트 상세 카드의 '확인하지 못함' 폴백 채우기를 제거해서 카드 동작을 새 규칙에 맞게 시험을 고침"
+    },
+    {
+      "file": "test/report-structure.test.js",
+      "line": "  assert.match(plainText, /A\\. 확인된 사실: 로컬 커밋 def5678/);",
+      "reason": "업데이트 상세 카드의 '확인하지 못함' 폴백 채우기를 제거해서 카드 동작을 새 규칙에 맞게 시험을 고침"
+    },
+    {
+      "file": "test/report-structure.test.js",
+      "line": "  assert.match(plainText, /B\\. 미확인 사항: 테스트·영향·보안·배포·위험·다음 작업은 커밋 메시지에 기록 없음/);",
+      "reason": "업데이트 상세 카드의 '확인하지 못함' 폴백 채우기를 제거해서 카드 동작을 새 규칙에 맞게 시험을 고침"
+    },
+    {
+      "file": "test/report-structure.test.js",
+      "line": "  assert.match(plainText, /C\\. 사용자 결정 사항: 확인하지 못함/);",
+      "reason": "업데이트 상세 카드의 '확인하지 못함' 폴백 채우기를 제거해서 카드 동작을 새 규칙에 맞게 시험을 고침"
+    }
+  ],
   "tools": []
 }

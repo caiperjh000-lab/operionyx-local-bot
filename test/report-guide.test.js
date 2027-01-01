@@ -1,4 +1,4 @@
-// 작업 결과 보고 지침: 필수 보고 항목·검증 수준·A/B/C 마무리와 기존 안전·존댓말 원칙이 함께 들어가는지 확인한다.
+// 작업 결과 보고 지침: 보고 항목 목록·'내용 있는 항목만' 원칙·검증 수준·A/B/C 마무리와 기존 안전·존댓말 원칙이 함께 들어가는지 확인한다.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -21,7 +21,7 @@ testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백
 const bot = await import("../bot.js");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }));
 
-test("보고 지침: 작업 결과 보고에 필수 항목·검증 수준·A/B/C 마무리를 포함한다", () => {
+test("보고 지침: 작업 결과 보고에 항목 목록·검증 수준·A/B/C 마무리와 '내용 있는 항목만' 원칙을 포함한다", () => {
   const guide = bot.REPORT_GUIDE_TEXT;
   for (const section of [
     "최종 결과 요약",
@@ -51,7 +51,9 @@ test("보고 지침: 작업 결과 보고에 필수 항목·검증 수준·A/B/C
   assert.match(guide, /사용자의 질문을 작업 승인이나 설계 변경 지시로 해석하지 마라/);
   assert.match(guide, /"A\. 확인된 사실", "B\. 미확인 사항", "C\. 사용자 결정 사항"을 반드시 적어라/);
   assert.match(guide, /"추가 결정 사항 없음"/);
-  assert.match(guide, /해당 없음/);
+  assert.match(guide, /아래 항목 중 내용 있는 것만 골라 순서대로 적어라/);
+  assert.match(guide, /작업과 무관한 항목은 "해당 없음"으로 채우지 말고 아예 생략해라/);
+  assert.ok(!guide.includes('"해당 없음"으로 한 줄만 적고'), "무관 항목을 '해당 없음'으로 채우는 옛 지침이 남아 있다");
 });
 
 test("보고 지침: 기존 존댓말·안전·단순 질문 원칙을 유지한다", () => {

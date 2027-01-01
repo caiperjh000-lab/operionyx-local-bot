@@ -58,7 +58,7 @@ test("업데이트 보고 파싱: 커밋 본문의 10개 항목과 A/B/C를 구�
   assert.equal(plain.report, null);
 });
 
-test("업데이트 상세 카드: 구조화된 보고가 있으면 10개 항목과 A/B/C를 그대로 보여 주고, 없으면 확인하지 못함으로 채운다", () => {
+test("업데이트 상세 카드: 구조화된 보고가 있으면 적은 항목만 보여 주고, 보고가 없으면 제목·설명·변경 통계만 보여 준다", () => {
   const report = parseUpdateReport([
     "1. 최종 결과 요약: 검색 기능 수정",
     "2. 실제 변경 내역: 네이버 우선 검색",
@@ -75,25 +75,27 @@ test("업데이트 상세 카드: 구조화된 보고가 있으면 10개 항목�
     },
   ]);
   const text = String(structured[0]);
-  for (const label of REPORT_LABELS) assert.ok(text.includes(`${label}:`), `누락: ${label}`);
+  assert.match(text, /1\. 최종 결과 요약: 검색 기능 수정/);
+  assert.match(text, /2\. 실제 변경 내역:\n네이버 우선 검색/);
   assert.match(text, /3\. 테스트 및 검증: 자동 테스트에서 검증 완료/);
-  assert.match(text, /4\. 기존 기능 영향: 확인하지 못함/);
   assert.match(text, /6\. 운영 및 배포 상태: GitHub 푸시 완료 · 실제 봇 적용 완료/);
   assert.match(text, /A\. 확인된 사실: 네이버 검색 추가/);
-  assert.match(text, /B\. 미확인 사항: 확인하지 못함/);
   assert.match(text, /C\. 사용자 결정 사항: 추가 결정 사항 없음/);
+  assert.ok(!text.includes("확인하지 못함"), "적지 않은 항목은 확인하지 못함으로 채우지 않는다");
+  assert.ok(!text.includes("4. 기존 기능 영향"), "내용 없는 항목은 표시하지 않는다");
+  assert.ok(!text.includes("B. 미확인 사항"), "내용 없는 항목은 표시하지 않는다");
   assert.match(text, /작업 결과 보고 항목 포함/);
 
   const plain = updateDetailCards([
     { hash: "def5678", date: "2026-12-26T03:45:00.000Z", subject: "일반 커밋", body: "본문 설명", files: [], filesChanged: 0, added: 0, deleted: 0, detailError: "" },
   ]);
   const plainText = String(plain[0]);
-  for (const label of REPORT_LABELS) assert.ok(plainText.includes(label), `누락: ${label}`);
-  assert.match(plainText, /1\. 최종 결과 요약: 확인하지 못함/);
-  assert.match(plainText, /A\. 확인된 사실: 로컬 커밋 def5678/);
-  assert.match(plainText, /B\. 미확인 사항: 테스트·영향·보안·배포·위험·다음 작업은 커밋 메시지에 기록 없음/);
-  assert.match(plainText, /C\. 사용자 결정 사항: 확인하지 못함/);
+  for (const label of REPORT_LABELS) assert.ok(!plainText.includes(label), `보고가 없는데 항목을 보여 준다: ${label}`);
+  assert.ok(!plainText.includes("확인하지 못함"), "보고가 없으면 확인하지 못함으로 채우지 않는다");
+  assert.match(plainText, /제목: 일반 커밋/);
   assert.match(plainText, /설명:\n본문 설명/);
+  assert.match(plainText, /변경 통계: 변경 없음/);
+  assert.ok(!plainText.includes("작업 결과 보고 항목 포함"), "보고가 없으면 꼬리말에도 적지 않는다");
 });
 
 test("학습 보고 카드: 10개 보고 항목과 A/B/C를 표시하고 자율 학습 상태를 포함하며 카드 필드가 잘리지 않는다", () => {
