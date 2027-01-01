@@ -1,4 +1,4 @@
-// 봇 업데이트 상세 시험: 커밋 설명(본문)과 바뀐 파일·줄 수를 읽어 자세한 카드로 보여 준다.
+// 봇 업데이트 상세 시험: 커밋 설명(본문)과 바뀐 파일·줄 수를 읽되, 카드는 파일 이름·개수 없이 줄 수 통계만 보여 준다.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fetchUpdateDetails, parseUpdateDetail, updateDetailCards } from "../updates.js";
@@ -57,7 +57,7 @@ test("업데이트 상세 읽기: 커밋 본문·바뀐 파일·줄 수를 파�
   assert.deepEqual(await fetchUpdateDetails({ commits: [] }), []);
 });
 
-test("업데이트 상세 카드: 커밋 설명·변경 통계·바뀐 파일을 보여 주고 길면 나눠 보낸다", () => {
+test("업데이트 상세 카드: 커밋 설명·변경 통계를 보여 주고 파일 이름·개수는 보고하지 않으며 길면 나눠 보낸다", () => {
   const details = [
     {
       hash: "abc1234", date: "2026-12-26T04:45:00.000Z", subject: "학습 보고 상세 추가",
@@ -81,13 +81,15 @@ test("업데이트 상세 카드: 커밋 설명·변경 통계·바뀐 파일을
   assert.match(text, /1\. abc1234 · 2026-12-26 13:45 KST/);
   assert.match(text, /제목: 학습 보고 상세 추가/);
   assert.match(text, /설명:\n학습 보고 카드 뒤에 상세 카드를 보내/);
-  assert.match(text, /변경 통계: 파일 2개 · \+12줄 · -3줄 \(바이너리 포함\)/);
-  assert.match(text, /• src\/a\.js \(\+12\/-3\)/);
-  assert.match(text, /• image\.png \(바이너리\)/);
-  assert.match(text, /설명: 커밋 메시지에 별도 설명이 없어 바뀐 파일과 통계로 정리했어요\./);
-  assert.match(text, /변경 통계: 바뀐 파일 없음/);
+  assert.match(text, /변경 통계: \+12줄 · -3줄/);
+  assert.ok(!text.includes("src/a.js"), "파일 이름을 보고하지 않는다");
+  assert.ok(!text.includes("image.png"), "파일 이름을 보고하지 않는다");
+  assert.ok(!text.includes("바뀐 파일"), "파일 이름·개수 표기를 남기지 않는다");
+  assert.ok(!text.includes("파일 2개"), "파일 개수를 보고하지 않는다");
+  assert.match(text, /설명: 커밋 메시지에 별도 설명이 없어 커밋 기록으로 정리했어요\./);
+  assert.match(text, /변경 통계: 변경 없음/);
   assert.match(text, /변경 내용을 읽지 못했어요: fatal: bad object/);
-  assert.match(text, /출처: 로컬 git 저장소 · 확인 시각 2026-12-26 13:45:00 KST · 커밋 설명과 바뀐 파일 통계/);
+  assert.match(text, /출처: 로컬 git 저장소 · 확인 시각 2026-12-26 13:45:00 KST · 커밋 설명과 변경 통계/);
 
   const many = Array.from({ length: 4 }, (_, i) => ({
     hash: `hash00${i + 1}`, date: `2026-12-26T0${i + 1}:00:00.000Z`, subject: `긴 업데이트 ${i + 1}`,

@@ -242,7 +242,7 @@ export async function fetchUpdateDetails({ cwd = process.cwd(), commits = [], ru
   return out;
 }
 
-/** 봇 업데이트 상세 카드: 커밋 설명·바뀐 파일 통계와 작업 결과 보고 항목(10개 + A/B/C)을 보여 준다. */
+/** 봇 업데이트 상세 카드: 커밋 설명·변경 통계(줄 수)와 작업 결과 보고 항목(10개 + A/B/C)을 보여 준다. 파일 이름·파일 개수는 보고하지 않는다. */
 export function updateDetailCards(details, { fetchedAt = new Date().toISOString(), maxBody = 3600 } = {}) {
   const commits = Array.isArray(details) ? details : [];
   if (!commits.length) return [];
@@ -252,7 +252,6 @@ export function updateDetailCards(details, { fetchedAt = new Date().toISOString(
     const report = c.report && typeof c.report === "object" ? c.report : null;
     const section = (key) => cut(cleanPlain(report?.[key] || ""), 700);
     const hash = cleanPlain(c.hash);
-    const files = Array.isArray(c.files) ? c.files : [];
     const lines = [
       `**${idx + 1}. ${hash} · ${dateText}**`,
       `제목: ${cut(cleanPlain(c.subject) || "(제목 없음)", 180)}`,
@@ -261,21 +260,14 @@ export function updateDetailCards(details, { fetchedAt = new Date().toISOString(
     ];
     if (section("changes")) lines.push(section("changes"));
     if (!report) {
-      lines.push(body ? `설명:\n${cut(body, 1200)}` : "설명: 커밋 메시지에 별도 설명이 없어 바뀐 파일과 통계로 정리했어요.");
+      lines.push(body ? `설명:\n${cut(body, 1200)}` : "설명: 커밋 메시지에 별도 설명이 없어 커밋 기록으로 정리했어요.");
     }
     if (c.detailError) {
       lines.push(`변경 내용을 읽지 못했어요: ${cut(cleanPlain(c.detailError), 160)}`);
-    } else if (c.filesChanged || files.length) {
-      const hasBinary = files.some((f) => f.binary);
-      lines.push(`변경 통계: 파일 ${c.filesChanged ?? files.length}개 · +${c.added || 0}줄 · -${c.deleted || 0}줄${hasBinary ? " (바이너리 포함)" : ""}`);
-      const shown = files.slice(0, 14);
-      if (shown.length) {
-        const fileLines = shown.map((f) => `• ${cleanPlain(f.path)}${f.binary ? " (바이너리)" : ` (+${f.added || 0}/-${f.deleted || 0})`}`);
-        if (files.length > shown.length) fileLines.push(`… 외 ${files.length - shown.length}개 파일`);
-        lines.push(`바뀐 파일:\n${fileLines.join("\n")}`);
-      }
+    } else if ((c.added || 0) || (c.deleted || 0) || c.filesChanged) {
+      lines.push(`변경 통계: +${c.added || 0}줄 · -${c.deleted || 0}줄`);
     } else {
-      lines.push("변경 통계: 바뀐 파일 없음");
+      lines.push("변경 통계: 변경 없음");
     }
     const fixed = [
       ["tests", "3. 테스트 및 검증", "확인하지 못함"],
@@ -284,13 +276,13 @@ export function updateDetailCards(details, { fetchedAt = new Date().toISOString(
       ["deploy", "6. 운영 및 배포 상태", `로컬 커밋 ${hash} · GitHub 푸시/PR/main 반영/봇 적용·재시작 확인하지 못함`],
       ["risks", "7. 미해결 문제 및 위험", "확인하지 못함"],
       ["limits", "8. 실행 제한 및 중단 상태", "확인하지 못함"],
-      ["evidence", "9. 증거 자료", `커밋 ${hash} · 변경 통계·바뀐 파일`],
+      ["evidence", "9. 증거 자료", `커밋 ${hash} · 변경 통계`],
       ["next", "10. 다음 작업 및 사용자 승인", "확인하지 못함"],
     ];
     for (const [key, label, fallback] of fixed) {
       lines.push(`${label}: ${section(key) || fallback}`);
     }
-    const factFallback = `로컬 커밋 ${hash} · 제목 · 바뀐 파일 ${c.filesChanged ?? files.length}개 (+${c.added || 0}/-${c.deleted || 0})${c.detailError ? ` · 상세 읽기 실패: ${cut(cleanPlain(c.detailError), 120)}` : ""}`;
+    const factFallback = `로컬 커밋 ${hash} · 제목 · 변경 (+${c.added || 0}/-${c.deleted || 0})${c.detailError ? ` · 상세 읽기 실패: ${cut(cleanPlain(c.detailError), 120)}` : ""}`;
     lines.push(`A. 확인된 사실: ${section("facts") || factFallback}`);
     lines.push(`B. 미확인 사항: ${section("unknown") || (report ? "확인하지 못함" : "테스트·영향·보안·배포·위험·다음 작업은 커밋 메시지에 기록 없음")}`);
     lines.push(`C. 사용자 결정 사항: ${section("decisions") || (report ? "확인하지 못함" : "확인하지 못함 (커밋 메시지에 기록 없음)")}`);
@@ -317,7 +309,7 @@ export function updateDetailCards(details, { fetchedAt = new Date().toISOString(
         title: `📋 업데이트 상세 ${idx + 1}/${pages.length} · ${commits.length}건`,
         tone: "info",
         body: page.join("\n\n"),
-        footer: `출처: ${UPDATE_SOURCE} · 확인 시각 ${updateKstClock(new Date(fetchedAt))} KST · 커밋 설명과 바뀐 파일 통계 · 작업 결과 보고 항목 포함`,
+        footer: `출처: ${UPDATE_SOURCE} · 확인 시각 ${updateKstClock(new Date(fetchedAt))} KST · 커밋 설명과 변경 통계 · 작업 결과 보고 항목 포함`,
       }),
   );
 }
