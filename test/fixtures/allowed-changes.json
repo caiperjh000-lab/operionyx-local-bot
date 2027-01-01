@@ -10,19 +10,40 @@
     {
       "file": "test/fixtures/argv-golden.json",
       "case": "글/보고 지침 3",
-      "reason": "작업 결과 보고 지침을 '내용 있는 항목만' 간소화하고 MEDIA: 출력 첨부 지침을 더해서 지침 전문이 든 고정 인자 3건이 함께 달라짐"
+      "reason": "감시 마커(PR_WATCH·MR_WATCH) 안내를 보고서 지침에 더해서 지침 전문이 든 고정 인자 3건이 함께 달라짐"
     },
     {
       "file": "test/fixtures/argv-golden.json",
       "case": "글/보고 지침 4",
-      "reason": "작업 결과 보고 지침을 '내용 있는 항목만' 간소화하고 MEDIA: 출력 첨부 지침을 더해서 지침 전문이 든 고정 인자 3건이 함께 달라짐"
+      "reason": "감시 마커(PR_WATCH·MR_WATCH) 안내를 보고서 지침에 더해서 지침 전문이 든 고정 인자 3건이 함께 달라짐"
     },
     {
       "file": "test/fixtures/argv-golden.json",
       "case": "글/보고 지침 5",
-      "reason": "작업 결과 보고 지침을 '내용 있는 항목만' 간소화하고 MEDIA: 출력 첨부 지침을 더해서 지침 전문이 든 고정 인자 3건이 함께 달라짐"
+      "reason": "감시 마커(PR_WATCH·MR_WATCH) 안내를 보고서 지침에 더해서 지침 전문이 든 고정 인자 3건이 함께 달라짐"
     }
   ],
-  "lines": [],
+  "lines": [
+    {
+      "file": "test/startup.test.js",
+      "line": "for (const f of [\"bot.js\", \"ml.js\", \"security.js\", \"autoguard.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
+      "reason": "새 감시 모듈(github-watch.js·gitlab-watch.js)을 봇 임시 폴더 복사 목록에 더해서 기존 줄이 함께 달라짐"
+    },
+    {
+      "file": "test/discord-glue.test.js",
+      "line": "  for (const f of [\"bot.js\", \"ml.js\", \"security.js\", \"autoguard.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
+      "reason": "새 감시 모듈(github-watch.js·gitlab-watch.js)을 봇 임시 폴더 복사 목록에 더해서 기존 줄이 함께 달라짐"
+    },
+    {
+      "file": "test/crossplatform.test.js",
+      "line": "    for (const f of [\"bot.js\", \"ml.js\", \"security.js\", \"autoguard.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(dir, f));",
+      "reason": "새 감시 모듈(github-watch.js·gitlab-watch.js)을 봇 임시 폴더 복사 목록에 더해서 기존 줄이 함께 달라짐"
+    },
+    {
+      "file": "test/local-agent.test.js",
+      "line": "for (const f of [\"bot.js\", \"ml.js\", \"security.js\", \"autoguard.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) {",
+      "reason": "새 감시 모듈(github-watch.js·gitlab-watch.js)을 봇 임시 폴더 복사 목록에 더해서 기존 줄이 함께 달라짐"
+    }
+  ],
   "tools": []
 }

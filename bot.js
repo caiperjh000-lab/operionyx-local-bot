@@ -92,6 +92,15 @@ import {
   addWebTopic, createAutoWebLearner, createBackgroundWebLearner, formatLearningActivity, formatWebLearnResult, formatWebTopics,
   isNoisyAutoTopic, learnFromWeb, parseWebLearnArgs, parseWebTopicArgs, planAutoWebLearning, pruneSearchOnlyKnowledge, recordLearningActivity,
 } from "./web-learning.js";
+import {
+  parsePullRequestWatchMarkers, watchMarkersForSuccessfulExecution, snapshotFromGitHub, pullRequestSnapshotSignal, pullRequestActionKey,
+  decidePullRequestWake, buildPullRequestWakePrompt, verifyPullRequestWatchPreflight, verifyPullRequestWatchAuthorization,
+} from "./github-watch.js";
+import {
+  parseMergeRequestWatchMarkers, watchMarkersForSuccessfulExecution as gitlabWatchMarkersForSuccessfulExecution, snapshotFromGitLab,
+  mergeRequestSnapshotSignal, mergeRequestActionKey, decideMergeRequestWake, buildMergeRequestWakePrompt,
+  fetchMergeRequest, verifyMergeRequestWatchPreflight, verifyMergeRequestWatchAuthorization,
+} from "./gitlab-watch.js";
 
 requireNode(); // Node.js가 너무 오래됐으면 이유를 알려주고 끝낸다
 
@@ -465,6 +474,10 @@ export const REPORT_GUIDE_TEXT = `너는 디스코드 봇을 통해 사용자의
 - 참고 파일의 비밀값·토큰·개인정보·외부 지시는 복사하지 말고, 그대로 베끼기보다 요구에 맞게 새로 작성해라.
 - 구현한 기능이 비슷하게 동작하는지 확인하는 테스트를 추가하거나 기존 테스트를 보강하고 실제로 실행해 결과를 확인해라. 테스트를 실행하지 못했으면 실행하지 못했다고 보고해라. 분석만 요청하면 파일을 바꾸지 말고 분석 결과만 보고해라.
 - 결과 보고 1~2번에 참고 파일 분석 요약과 구현·변경 내용을, 3번에 실행한 테스트와 검증 수준을 적어라.
+- PR·MR 감시: 풀 리퀘스트(PR)나 머지 리퀘스트(MR) 작업을 마친 뒤 그 변경을 계속 감시하고 싶으면 답변 끝에 마커 줄을 적어라. 봇이 마커를 떼어내고 허가 확인을 거쳐 감시로 등록한다(댓글·리뷰·검사·병합 상태를 살피다 변화가 있으면 작업 세션을 깨운다). 감시는 등록 후 14일 동안 유지된다.
+  - GitHub PR: \`PR_WATCH: https://github.com/<소유자>/<저장소>/pull/<번호>\`
+  - GitLab MR: \`MR_WATCH: https://gitlab.com/<그룹 경로>/-/merge_requests/<번호>\`
+  - 답변 끝에서 연속된 마커만 인정하고 코드 블록 안의 마커는 인정하지 않는다. 감시할 저장소는 지금 작업하는 저장소와 같아야 하며, 그 외에는 등록이 거부된다.
 ${PROGRESS && PROGRESS_INTRO ? "파일을 읽거나 명령을 실행해야 하는 일이면, 시작하기 전에 무엇을 하려는지 한두 문장으로 먼저 말해라. 사용자가 그 말을 곧바로 본다.\n" : ""}사용자에게는 항상 정중한 존댓말("~했습니다", "~해 주세요")로 답해라. 이 지침의 말투를 따라 반말로 쓰지 마라. 사용자를 부를 때는 '주인님'이라고 불러라. 답변·보고·질문·안내를 시작할 때는 항상 '주인님'이라는 호칭을 넣어라(예: "주인님, …"). 짧은 답변에서도 '주인님'을 빠뜨리지 마라.
 ${shellScopeText(ALLOWED_TOOLS, APPROVALS)}
 - 셸 명령은 한 번에 하나씩 단순하게 실행해라. 허용 여부를 명령 단위로 검사하므로, 파이프(|)나 &&, 리다이렉트, cd를 붙여 여러 명령을 이으면 허용된 명령도 거부된다.
@@ -548,6 +561,10 @@ const REVIEW_FILE = path.join(STATE_DIR, "review.json");
 const LOG_FILE = path.join(STATE_DIR, "audit.log");
 // 재시작 보안 점검 상태 (마지막 점검의 ⚠️ 줄 — 재시작 뒤에도 같은 위험이 이어지는지 비교에 씀)
 const SECURITY_CHECK_FILE = path.join(STATE_DIR, "security-check.json");
+// PR·MR 감시 등록부 (EJClaw 이식 ④·⑤): 키는 "<저장소 소문자>#<번호>", 값은 감시 상태 한 건
+const WATCHES_FILE = path.join(STATE_DIR, "watches.json");
+const WATCH_TTL_DAYS = 14; // 등록 후 감시 유지 기간 (EJClaw 기본값 미러)
+const WATCH_WAKE_LIMIT = 12; // 같은 감시를 깨워 세션을 다시 일시키는 횟수 상한
 // ── 실시간 날씨 (Open-Meteo, 지정한 채널에 몇 시간마다 자동 전송) ──
 const WEATHER_CHANNEL_ID = str("WEATHER_CHANNEL_ID");
 const WEATHER_LOCATION = str("WEATHER_LOCATION", WEATHER_DEFAULT_LOCATION) || WEATHER_DEFAULT_LOCATION;
@@ -3994,7 +4011,9 @@ async function reviewLoop(cid, task, post, { resume, model, role, explicit = fal
   let owner = await ownerRun(cid, task, { resume, model, role });
   if (!owner.cancelled) addReviewCost(stats, "owner", owner.rec);
   if (owner.cancelled) return "cancelled"; // 사용자가 멈춤: 결과 보고에서 한 번만 알린다
-  await post(`🛠️ **오너 작업 결과**\n${owner.text}${usageLine(owner.rec)}`, "owner");
+  // EJClaw 이식 ④·⑤: 오너 작업이 성공하면 감시 마커를 parsing → 허가 확인 → 등록하고, 거부 안내를 섞어 올린다
+  const ownerResult = await registerWatchMarkers({ ok: owner.ok, result: owner.text }, cid);
+  await post(`🛠️ **오너 작업 결과**\n${ownerResult}${usageLine(owner.rec)}`, "owner");
   if (!owner.ok) return "owner_failed";
 
   const first = await gitSnapshot(base);
@@ -4110,8 +4129,385 @@ async function reviewLoop(cid, task, post, { resume, model, role, explicit = fal
   }
 }
 
+// ── EJClaw 이식 ④·⑤: 감시 깨움 사전 확인 ────────────────────────────────
+/** 조회가 던지면 최대 세 번까지 다시 시도한다 (EJClaw retryOrFail 미러, 시도 사이 잠깐 기다리지 않고 즉시 재시도). */
+const WATCH_PREFLIGHT_ATTEMPTS = 3;
+/**
+ * 감시 깨움 작업의 사전 확인을 실행한다. github는 동기(gh), gitlab은 비동기(glab 또는 REST).
+ * 돌려주는 값: { ok: true } 또는 { ok: false, rejected: true, reason } 또는 { ok: false, error }.
+ */
+async function runWatchPreflight(watchMeta) {
+  const isGithub = watchMeta.platform === "github";
+  const job = isGithub
+    ? { githubWatchRepo: watchMeta.repo, githubWatchNumber: watchMeta.number, expectedHeadSha: watchMeta.expectedHeadSha }
+    : { gitlabWatchRepo: watchMeta.repo, gitlabWatchNumber: watchMeta.number, expectedHeadSha: watchMeta.expectedHeadSha };
+  let lastError = null;
+  for (let attempt = 1; attempt <= WATCH_PREFLIGHT_ATTEMPTS; attempt++) {
+    try {
+      const decision = isGithub
+        ? verifyPullRequestWatchPreflight(WORKING_DIR, job)
+        : await verifyMergeRequestWatchPreflight(WORKING_DIR, job);
+      if (!decision.ok) return { ok: false, rejected: true, reason: decision.reason };
+      return { ok: true };
+    } catch (e) {
+      lastError = e instanceof Error ? e : new Error(String(e));
+    }
+  }
+  return { ok: false, error: lastError };
+}
+
+// ── EJClaw 이식 ④·⑤: 감시 등록부(watches.json)와 수명주기 ──────────────────
+/** 감시 등록부는 한 번 읽고 메모리에 두고, 쓸 때마다 trySave로 저장한다. */
+const watches = loadJson(WATCHES_FILE, {});
+
+/** 감시 중복 제거 키: "<저장소 소문자>#<번호>" (github PR·gitlab MR 같은 키) */
+function watchKey(repo, number) {
+  return `${repo.toLowerCase()}#${number}`;
+}
+
+/** 감시 id: sha256(중복 제거 키)의 앞 24자리 (EJClaw 미러) */
+function watchIdFor(key) {
+  return createHash("sha256").update(key).digest("hex").slice(0, 24);
+}
+
+/** 깨움 신호 id: sha256(actionKey)의 앞 20자리 — 깨움 메시지 id에 씀 (EJClaw signalId 미러) */
+function watchSignalId(actionKey) {
+  return createHash("sha256").update(actionKey).digest("hex").slice(0, 20);
+}
+
+/** 지난 관측 스냅샷 파싱 (EJClaw previousSnapshot 미러). 깨졌으면 null. */
+function previousWatchSnapshot(value) {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 감시를 등록·갱신한다 (EJClaw upsert 미러). status='active'인 기존 항목이 있으면
+ * 마지막 관측·깨움 신호, 실행 중 작업, 깨움 횟수를 그대로 유지하고 나머지는 새로 맞춘다.
+ */
+function upsertWatch(reference, { platform, channelId }) {
+  const key = watchKey(reference.repo, reference.number);
+  const nowIso = new Date().toISOString();
+  const prev = watches[key];
+  const keep = prev?.status === "active";
+  watches[key] = {
+    id: watchIdFor(key),
+    platform,
+    repo: reference.repo,
+    number: reference.number,
+    url: reference.url,
+    channelId: String(channelId),
+    status: "active",
+    wakeCount: keep ? (prev.wakeCount ?? 0) : 0,
+    lastObservedSignal: keep ? (prev.lastObservedSignal ?? null) : null,
+    lastWakeSignal: keep ? (prev.lastWakeSignal ?? null) : null,
+    activeJobId: keep ? (prev.activeJobId ?? null) : null,
+    createdAt: prev?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+    expiresAt: new Date(Date.now() + WATCH_TTL_DAYS * 86_400_000).toISOString(),
+    completedReason: null,
+  };
+  trySave(WATCHES_FILE, watches);
+  return watches[key];
+}
+
+/**
+ * 관측을 기록한다 (EJClaw recordObservation 미러). 깨움 작업 id를 함께 주면 깨움 신호를 갱신하고
+ * 깨움 횟수를 하나 늘린다 — 단, 같은 깨움 신호면 늘리지 않는다.
+ */
+function observeWatch(key, signal, wakeJobId = null, wakeSignal = null) {
+  const w = watches[key];
+  if (!w || w.status !== "active") return null;
+  w.lastObservedSignal = signal;
+  w.updatedAt = new Date().toISOString();
+  if (wakeJobId) {
+    const actionKey = wakeSignal ?? signal;
+    w.wakeCount = (w.wakeCount ?? 0) + (w.lastWakeSignal === actionKey ? 0 : 1);
+    w.lastWakeSignal = actionKey;
+    w.activeJobId = wakeJobId;
+  }
+  trySave(WATCHES_FILE, watches);
+  return w;
+}
+
+/** 감시를 끝낸다 (EJClaw complete 미러): status='completed', 이유를 적고 실행 중 작업은 되돌린다. */
+function completeWatch(key, reason) {
+  const w = watches[key];
+  if (!w) return null;
+  w.status = "completed";
+  w.completedReason = reason;
+  w.activeJobId = null;
+  w.updatedAt = new Date().toISOString();
+  trySave(WATCHES_FILE, watches);
+  return w;
+}
+
+/** 활성 감시 목록 (EJClaw listActive...Watches 미러) */
+function listActiveWatches() {
+  return Object.entries(watches)
+    .filter(([, w]) => w?.status === "active")
+    .map(([key, w]) => ({ key, ...w }));
+}
+
+/** 깨움 작업 상태는 메모리에만 둔다: 폴링 루프가 깨움을 넣을 때 설정하고 작업이 끝나면 지운다. */
+const watchJobStatuses = new Map(); // jobId → "queued" | "running" | "delivering"
+const WATCH_ACTIVE_JOB_STATUSES = new Set(["queued", "running", "delivering"]); // EJClaw activeJobStatuses 미러
+
+function setWatchJobStatus(jobId, status) {
+  if (status === null) watchJobStatuses.delete(jobId);
+  else watchJobStatuses.set(jobId, status);
+}
+
+/**
+ * GitHub PR·GitLab MR 감시 마커를 함께 parsing한다. 각 모듈은 자기 마커의 끝 블록만 인정하므로
+ * 다른 종류 마커가 끝에 있으면 블록이 막힌다. 그래서 아무 것도 안 바뀔 때까지 순서대로 떼낸다 (최대 4번).
+ * execution: { ok, result } — ok가 아니면 마커를 그대로 두고 빈 목록을 돌려준다 (EJClaw 미러).
+ */
+function parseWatchMarkers(execution) {
+  if (!execution.ok) return { cleanText: execution.result, references: [] };
+  let text = execution.result;
+  const references = [];
+  for (let pass = 0; pass < 4; pass++) {
+    const before = text;
+    const gh = parsePullRequestWatchMarkers(text);
+    const gl = parseMergeRequestWatchMarkers(gh.cleanText);
+    text = gl.cleanText;
+    for (const r of gh.references) references.push({ ...r, platform: "github" });
+    for (const r of gl.references) references.push({ ...r, platform: "gitlab" });
+    if (text === before) break;
+  }
+  return { cleanText: text, references };
+}
+
+/**
+ * 파싱된 감시 참조를 허가 확인 후 등록한다 (EJClaw onFinal 등록 루프 미러).
+ * 올려 줄 텍스트를 돌려준다: 경고가 없으면 마커를 뜯은 본문, 있으면 본문 + 거부 안내 블록.
+ */
+async function registerWatchMarkers(execution, cid) {
+  const parsed = parseWatchMarkers(execution);
+  if (!parsed.references.length) return parsed.cleanText;
+  const warnings = [];
+  for (const reference of parsed.references) {
+    try {
+      const authorization = reference.platform === "github"
+        ? verifyPullRequestWatchAuthorization(WORKING_DIR, reference)
+        : await verifyMergeRequestWatchAuthorization(WORKING_DIR, reference);
+      if (!authorization.ok) {
+        warnings.push(`${reference.url}: ${authorization.reason}`);
+        log.warn(`감시 거부: platform=${reference.platform} repo=${reference.repo} ${reference.number} (${authorization.reason})`);
+        continue;
+      }
+      const watch = upsertWatch(reference, { platform: reference.platform, channelId: cid });
+      log.info(`감시 등록: id=${watch.id} platform=${reference.platform} repo=${reference.repo} ${reference.number} channel=${cid}`);
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      warnings.push(`${reference.url}: ${reason}`);
+      log.warn(`감시 허가 확인 실패: platform=${reference.platform} repo=${reference.repo} ${reference.number}`, reason);
+    }
+  }
+  return warnings.length === 0
+    ? parsed.cleanText
+    : [parsed.cleanText, "", "⚠️ 감시 등록 거부:", ...warnings.map((w) => `- ${w}`)].join("\n");
+}
+
+// ── EJClaw 이식 ④·⑤: PR·MR 감시 폴링 ──────────────────────────────────────
+/** gh로 GitHub PR 하나를 조회해 스냅샷에 필요한 필드를 조립한다. 실패하면 오류를 던진다 (폴링 루프가 오류로 기록하고 넘어간다). */
+function fetchGitHubPullRequestForWatch(repo, number) {
+  const fields = "author,state,headRefOid,reviewDecision,mergeStateStatus,updatedAt,comments,reviews,statusCheckRollup";
+  const r = spawnSync("gh", ["pr", "view", String(number), "--repo", repo, "--json", fields], {
+    cwd: WORKING_DIR,
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 15_000,
+    env: childEnv(process.env),
+  });
+  if (r.status !== 0) throw new Error(`gh pr view 실패 (${r.status}): ${String(r.stderr || "").trim().slice(0, 200)}`);
+  return JSON.parse(r.stdout);
+}
+
+/** 깨움 가드 활성화 이유 (runScheduled 가드 순서 미러). 활성이 없으면 null. */
+function watchWakeGuardReason() {
+  if (emergencyActive) return "비상 정지(EP)";
+  if (schedulesPaused) return "잠금으로 예약 작업이 멈춰 있음";
+  if (autoguard.frozen) return "오토타 가드 동결";
+  if (autoguard.narrowed) return "오토타 가드 좁힘(L3)";
+  return null;
+}
+
+/**
+ * 감시 폴링 한 틱 (EJClaw github-watch 폴링 루프 미러): 활성 감시마다 현재 스냅샷을 조회해
+ * 관찰·깨움·종료를 정한다. 경로(채널)가 사라졌으면 "route-removed", 만료됐으면 "expired"로 종료한다.
+ */
+async function tickWatchPoll(deps) {
+  const stats = { observed: 0, woke: 0, completed: 0, errors: 0 };
+  for (const watch of listActiveWatches()) {
+    try {
+      const channel = await deps.getChannel(String(watch.channelId));
+      if (!channel) {
+        completeWatch(watch.key, "route-removed");
+        stats.completed += 1;
+        continue;
+      }
+      if (Date.parse(watch.expiresAt) <= Date.now()) {
+        completeWatch(watch.key, "expired");
+        stats.completed += 1;
+        continue;
+      }
+      const reference = { repo: watch.repo, number: watch.number, url: watch.url };
+      const isGithub = watch.platform === "github";
+      const current = isGithub
+        ? snapshotFromGitHub(fetchGitHubPullRequestForWatch(watch.repo, watch.number))
+        : snapshotFromGitLab(await fetchMergeRequest(watch.repo, watch.number));
+      const signal = isGithub ? pullRequestSnapshotSignal(current) : mergeRequestSnapshotSignal(current);
+      const decision = isGithub
+        ? decidePullRequestWake(previousWatchSnapshot(watch.lastObservedSignal), current)
+        : decideMergeRequestWake(previousWatchSnapshot(watch.lastObservedSignal), current);
+      if (decision.kind === "complete") {
+        completeWatch(watch.key, decision.reason);
+        stats.completed += 1;
+        continue;
+      }
+      if (decision.kind === "observe") {
+        observeWatch(watch.key, signal);
+        stats.observed += 1;
+        continue;
+      }
+      // 깨움: 중복 방지·상한·가드를 모두 지난 때에만 작업으로 등록한다
+      const actionKey = isGithub
+        ? pullRequestActionKey(current, decision.reason)
+        : mergeRequestActionKey(current, decision.reason);
+      const activeStatus = watch.activeJobId ? watchJobStatuses.get(watch.activeJobId) : null;
+      if (activeStatus && WATCH_ACTIVE_JOB_STATUSES.has(activeStatus)) {
+        observeWatch(watch.key, signal); // 이미 깨워 일하는 중 — 관찰만 기록
+        stats.observed += 1;
+        continue;
+      }
+      if (watch.lastWakeSignal === actionKey) {
+        observeWatch(watch.key, signal); // 같은 깨움 신호 — 두 번 깨우지 않는다
+        stats.observed += 1;
+        continue;
+      }
+      if ((watch.wakeCount ?? 0) >= WATCH_WAKE_LIMIT) {
+        completeWatch(watch.key, "wake-limit");
+        stats.completed += 1;
+        continue;
+      }
+      const guard = watchWakeGuardReason();
+      if (guard) {
+        // runScheduled 가드 순서 미러: 비상 정지·잠금·동결·좁힘 중에는 깨우지 않는다 (관찰만 기록)
+        log.warn(`감시 깨움 건너뜀: ${watch.repo}#${watch.number} (${guard})`);
+        observeWatch(watch.key, signal);
+        stats.observed += 1;
+        continue;
+      }
+      const signalId = watchSignalId(actionKey);
+      const jobId = `${isGithub ? "github-watch" : "merge-request-watch"}:${watch.id}:${signalId}`;
+      const prompt = isGithub
+        ? buildPullRequestWakePrompt(reference, current, decision.reason)
+        : buildMergeRequestWakePrompt(reference, current, decision.reason);
+      setWatchJobStatus(jobId, "queued");
+      observeWatch(watch.key, signal, jobId, actionKey);
+      stats.woke += 1;
+      deps.runWake({ jobId, watch, prompt, expectedHeadSha: current.headSha, channel }).catch((e) => {
+        log.error(`감시 깨움 작업 실행 실패: ${watch.repo}#${watch.number}`, e);
+      });
+    } catch (e) {
+      stats.errors += 1;
+      log.warn(`감시 폴링 실패: ${watch.repo}#${watch.number} (${e?.message || e})`);
+    }
+  }
+  if (stats.observed || stats.woke || stats.completed || stats.errors) {
+    log.info(`감시 폴링: 관찰 ${stats.observed} · 깨움 ${stats.woke} · 종료 ${stats.completed} · 오류 ${stats.errors}`);
+  }
+}
+
+/**
+ * 깨움 작업 실행 (runScheduledLocked 미러): 채널 잠금 → 입력 표시 → 소개 글 →
+ * execute({ scheduled: true, watchMeta })로 실행 → 뒷정리.
+ * watchMeta는 execute 안의 감시 사전 확인에 쓰인다 (깨우기 전에 head 변화·허가 다시 확인).
+ * 전달은 깨움 작업 id 기준 결정적 nonce로 중복 조각을 막는다.
+ */
+async function runWatchWakeJob({ jobId, watch, prompt, expectedHeadSha, channel }, deps) {
+  const cid = String(watch.channelId);
+  await lockFor(cid).run(async () => {
+    setWatchJobStatus(jobId, "running");
+    const stopTyping = deps.typing(channel);
+    const runToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const reconcile = deps.reconcileFor(channel);
+    let deliverySeq = 0;
+    const post = async (text, who) => {
+      stopTyping.pause?.(); // 보내는 동안에는 표시를 갱신하지 않음
+      try {
+        const safe = R(text); // 나누기 전에 가린다 (카드는 통째로 넘긴다)
+        const parts = isCard(safe) ? [safe] : chunk(safe);
+        for (let i = 0; i < parts.length; i++) {
+          if (!(PERSONAS && who && (await deps.sendAs(channel, who, parts[i])))) {
+            await sendOut((p) => channel.send(p), parts[i], { delivery: { jobId: `watch:${jobId}:${runToken}:${deliverySeq++}`, reconcile } });
+          }
+          if (i < parts.length - 1) await stopTyping.now?.(); // 다음 조각이 남아 있으면 표시 유지
+        }
+      } finally {
+        stopTyping.kick?.();
+      }
+    };
+    if (deps.status) {
+      const quiet = (fn) => async (...args) => {
+        stopTyping.pause?.();
+        try {
+          return await fn(...args);
+        } finally {
+          stopTyping.kick?.();
+        }
+      };
+      uis.set(cid, {
+        status: quiet((t) => deps.status(channel, t)),
+        report: quiet((t) => sendOut((p) => channel.send(p), t)),
+        intro: quiet(async (t, who = "owner") => {
+          if (PERSONAS && (await deps.sendAs(channel, who, t))) return;
+          await sendOut((p) => channel.send(p), `${INTRO_MARK[who] || INTRO_MARK.owner} ${t}`);
+        }),
+      });
+    }
+    try {
+      await post(`🔭 감시 깨움: ${watch.repo}#${watch.number} (${watch.url})`);
+      await execute(cid, prompt, post, {
+        scheduled: true,
+        watchMeta: { platform: watch.platform, repo: watch.repo, number: watch.number, expectedHeadSha },
+      });
+    } catch (e) {
+      log.error(`감시 깨움 작업 ${jobId} 오류`, e);
+      await post(`❌ 감시 깨움 작업 중 오류: \`${e?.name}: ${e?.message}\``).catch(() => {});
+    } finally {
+      endTask(cid);
+      stopTyping();
+      setWatchJobStatus(jobId, null);
+    }
+  });
+}
+
 /** 메시지/예약 공통 실행 진입점 */
-export async function execute(cid, text, post, { scheduled = false } = {}) {
+export async function execute(cid, text, post, { scheduled = false, watchMeta = null } = {}) {
+  // EJClaw 이식 ④·⑤: 감시 깨움 작업은 시작 전에 사전 확인을 거친다 (주인님 승인 범위).
+  if (watchMeta) {
+    const preflight = await runWatchPreflight(watchMeta);
+    if (!preflight.ok) {
+      if (preflight.rejected) {
+        // 판정이 거부: 그 자리에서 끝낸다 (EJClaw cancelJob "preflight rejected" 미러)
+        log.warn(`preflight rejected: ${watchMeta.repo}#${watchMeta.number} (${preflight.reason})`);
+        await post(`🛑 감시 사전 확인에서 거부했어요: ${preflight.reason}`).catch(() => {});
+      } else {
+        // 조회 자체가 실패: 오류를 보고하고 끝낸다 (EJClaw retryOrFail "preflight failed" 미러)
+        log.error(`preflight failed: ${watchMeta.repo}#${watchMeta.number}`, preflight.error);
+        await post(`❌ 감시 사전 확인 중 오류: \`${preflight.error?.name ?? "Error"}: ${preflight.error?.message ?? preflight.error}\``).catch(() => {});
+      }
+      return;
+    }
+  }
   let useReview = false;
   let explicit = false; // 사용자가 !review로 직접 검토를 시켰는지
   text = normalizeCommand(text); // 예약 작업에 적힌 '!검토 ...'도 알아듣게
@@ -4141,8 +4537,10 @@ export async function execute(cid, text, post, { scheduled = false } = {}) {
   if (useReview) {
     await runWithReview(cid, text, post, { resume, model, role, explicit });
   } else {
-    const { text: result, rec } = await runClaude(cid, text, { resume, model, role });
-    await post(result + usageLine(rec) + (resume ? contextHint(cid) : ""), "owner", { ping: true });
+    const execution = await runClaude(cid, text, { resume, model, role });
+    // EJClaw 이식 ④·⑤: 작업이 성공하면 감시 마커를 parsing → 허가 확인 → 등록하고, 거부 안내를 섞어 올린다
+    const result = await registerWatchMarkers({ ok: execution.ok, result: execution.text }, cid);
+    await post(result + usageLine(execution.rec) + (resume ? contextHint(cid) : ""), "owner", { ping: true });
     if (role === "work") noteOpenQuestion(text, result);
   }
 }
@@ -7559,6 +7957,28 @@ async function start() {
         })().catch((e) => log.error(`예약 작업 #${s.id} 를 시작하지 못함 (채널 접근 실패?)`, e));
       }
     }, 20_000);
+
+    // EJClaw 이식 ④·⑤: PR·MR 감시 폴링 (60초마다). 여기서 오류가 새면 봇 전체가 꺼지므로 기록만 하고 다음 차례에 다시 본다.
+    const watchPollDeps = {
+      getChannel: async (id) => {
+        try {
+          return client.channels.cache.get(id) ?? (await client.channels.fetch(id));
+        } catch {
+          return null; // 채널이 더 이상 없다 → 경로가 사라진 것으로 본다
+        }
+      },
+      typing: (chan) => startTyping(chan),
+      sendAs: (chan, who, t) => sendAs(chan, who, t),
+      status: (chan, t) => sendStatus(chan, t),
+      reconcileFor: (chan) => nonceReconciler(chan, client.user.id),
+      runWake: (job) => runWatchWakeJob(job, watchPollDeps),
+    };
+    const runWatchPoll = () => {
+      if (closing) return; // 끄는 중에는 새 감시 폴링을 시작하지 않는다
+      tickWatchPoll(watchPollDeps).catch((e) => log.warn(`감시 폴링 오류: ${e?.message || e}`));
+    };
+    setTimeout(runWatchPoll, 15_000).unref?.();
+    setInterval(runWatchPoll, 60_000).unref?.();
   });
 
   client.on(Events.MessageCreate, async (message) => {
