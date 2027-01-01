@@ -25,7 +25,7 @@ function load(more) {
 }
 
 test("켬·끔 설정에 오타가 있으면 말없이 끄지 않고, 켜지 않고 알려준다", () => {
-  for (const [k, v] of [["SANDBOX", "ture"], ["REDACT_SECRETS", "켬"], ["APPROVAL_TOTP", "예"], ["VERIFY_FINAL_FIX", "yess"]]) {
+  for (const [k, v] of [["SANDBOX", "ture"], ["REDACT_SECRETS", "켬"], ["VERIFY_FINAL_FIX", "yess"]]) {
     const r = load({ [k]: v });
     assert.equal(r.status, 1, `${k}=${v}\n${r.out}`);
     assert.ok(r.out.includes(k) && r.out.includes(v), r.out);
@@ -61,7 +61,7 @@ test("검토·중재 방식: 대소문자는 가리지 않고, 모르는 값이�
 });
 
 test("모든 셸 명령을 뜻하는 Bash(*)는 Bash와 똑같이 다룬다", () => {
-  const remote = { REMOTE: "on", APPROVALS: "on", TOTP_SECRET: "JBSWY3DPEHPK3PXP" };
+  const remote = { REMOTE: "on", APPROVALS: "on" }; // REMOTE=on은 이제 TOTP_SECRET 없이도 시작된다
   assert.equal(load({ ...remote, ALLOWED_TOOLS: "Read,Bash(npm test *)" }).status, 0);
   for (const t of ["Bash(*)", "Bash( * )", "Bash(:*)", "Bash(sudo ssh *)", "Bash(ssh.exe *)"]) {
     const r = load({ ...remote, ALLOWED_TOOLS: `Read,${t}` });

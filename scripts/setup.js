@@ -11,7 +11,7 @@ import readline from "node:readline";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import util from "node:util";
-import { generateSecret, otpauthUri, tightenFiles, verifyTotp, workingDirProblems } from "../security.js";
+import { tightenFiles, workingDirProblems } from "../security.js";
 import { requireNode } from "../version.js";
 
 const BOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -260,11 +260,10 @@ export const ITEMS = [
   ["알림", "PROGRESS_REPORT_SEC", "작업이 길어지면 이 시간(초)마다 작업 진행 상황을 새 메시지로 알림. 0이면 끔"],
   ["알림", "PERSONAS", "오너·리뷰어·중재자를 각자의 이름으로 표시 (봇에 '웹후크 관리' 권한 필요)"],
   ["검토", "REVIEW_MODE", "command: !review를 붙였을 때만 검토 / always: 항상 검토 / off: 검토 안 함"],
-  ["보안", "TOTP_SECRET", "인증 앱 코드 잠금의 비밀값. 있으면 !잠금(응급 정지)을 !잠금해제 코드로만 풀 수 있음", { secret: true }],
   ["보안", "SECURITY_CHANNEL_ID", "재시작 보안 점검 결과를 올릴 디스코드 채널 ID (봇을 켤 때마다 !보안 점검을 자동 실행. 비우면 로그만)"],
-  ["보안", "AUTOGUARD", "오토타 가드: 보안 신호가 쌓이면 L1 기록 → L2 경고 → L3 좁힘 → L4 자동 잠금으로 좁힘 (꺼면 기록만)"],
+  ["보안", "AUTOGUARD", "오토타 가드: 보안 신호가 쌓이면 L1 기록 → L2 경고 → L3 좁힘 → L4 동결 (꺼면 기록만)"],
   ["보안", "APPROVALS", "허용 목록에 없는 명령을 디스코드 버튼으로 허용·거부 (켜면 '허용' 한 번에 작업 폴더 밖 명령도 실행됨)"],
-  ["보안", "REMOTE", "등록한 다른 기기(우분투 데스크탑 등)에 ssh로 접속해 작업. 코드 잠금과 채팅 승인이 함께 필요"],
+  ["보안", "REMOTE", "등록한 다른 기기(우분투 데스크탑 등)에 ssh로 접속해 작업. 채팅 승인이 필요"],
   ["보안", "SANDBOX", "셸 명령을 가둬서 ssh 키·브라우저 프로필을 못 읽게 함 (macOS·Linux·WSL2)"],
 ];
 
@@ -323,7 +322,7 @@ class Aborted extends Error {}
 /**
  * 물음에 답을 받아 바꿀 항목들을 돌려준다. 저장하지 않기로 했거나 입력이 끊기면 null.
  * io = { say, ask }, current = 지금 .env의 값, defaults = .env.example의 값
- *   quick    꼭 필요한 것(토큰, 쓸 사람, 작업 폴더, 코드 잠금)만 묻고 나머지는 그대로 둔다
+ *   quick    꼭 필요한 것(토큰, 쓸 사람, 작업 폴더)만 묻고 나머지는 그대로 둔다
  *   discord  토큰을 디스코드에 확인하는 함수 (checkDiscord). 없으면 확인하지 않는다
  *   info     여기에 알아낸 것을 담아 준다 (info.bot = 디스코드가 알려준 봇 정보)
  */
@@ -331,10 +330,10 @@ export async function runWizard(
   io,
   current,
   defaults,
-  { botDir = BOT_DIR, home = os.homedir(), platform = process.platform, now = () => Date.now(), quick = false, discord = null, info = {} } = {},
+  { botDir = BOT_DIR, home = os.homedir(), platform = process.platform, quick = false, discord = null, info = {} } = {},
 ) {
   const { say } = io;
-  const total = quick ? 4 : 6;
+  const total = quick ? 3 : 5;
   let stepNo = 0;
   const step = (name) => say(`\n[${++stepNo}/${total}] ${name}`);
   const get = (k) => current[k] ?? "";
@@ -367,7 +366,7 @@ export async function runWizard(
     say("Claude Code 디스코드 에이전트 설정");
     say("─────────────────────────────────────");
     say("물음에 답하면 .env 파일을 만들어 드려요.");
-    if (quick) say("· 꼭 필요한 네 가지만 물어볼게요. 나머지는 기본값으로 두고, 나중에 다시 실행해서 바꿀 수 있어요.");
+    if (quick) say("· 꼭 필요한 세 가지만 물어볼게요. 나머지는 기본값으로 두고, 나중에 다시 실행해서 바꿀 수 있어요.");
     say("· 엔터만 누르면 [ ] 안의 값을 그대로 씁니다.");
     say("· 언제든 Ctrl+C로 그만둘 수 있고, 마지막에 '저장'하기 전에는 아무것도 바뀌지 않아요.");
     say("· 여기서 넣은 값은 이 PC의 .env 파일에만 저장됩니다.");
@@ -456,54 +455,15 @@ export async function runWizard(
       updates.PERSONAS = String(await askYesNo("  역할별 이름을 켤까요?", onOff("PERSONAS", false)));
     }
 
-    // 4. 코드 잠금
-    step("인증 앱 코드 잠금 (강력 권장)");
-    say("  켜 두면 평시엔 명령어가 그대로 실행되고, 계정이 도용됐을 때 !잠금 한 번으로 명령어·작업·예약을 즉흥 정지시킬 수 있어요.");
-    say("  !잠금으로 건 잠금은 디스코드에서 !잠금해제 123456 처럼 휴대폰 인증 앱의 코드로만 풀립니다. (재시작해도 잠긴 채로 유지)");
-    if (get("TOTP_SECRET")) {
-      const keep = await askYesNo(`  이미 켜져 있어요 (${mask(get("TOTP_SECRET"))}). 그대로 둘까요?`, true);
-      if (!keep) {
-        const off = await askYesNo("  코드 잠금을 끌까요? (n을 고르면 새 비밀값으로 다시 만들어요)", false);
-        if (off) updates.TOTP_SECRET = "";
-        else await setupTotp();
-      }
-    } else if (await askYesNo("  지금 켤까요?", true)) {
-      await setupTotp();
-    } else {
-      say("  나중에 켜려면 npm run setup 을 다시 실행하세요.");
-    }
-
-    async function setupTotp() {
-      const secret = generateSecret();
-      say("\n  1) 휴대폰 인증 앱(Google Authenticator, Microsoft Authenticator 등)을 열고 '설정 키 입력'(수동 입력)을 고르세요.");
-      say("  2) 아래 값을 넣으세요. 이 키는 비밀번호와 같으니 사진을 찍거나 어디에 올리지 마세요.");
-      say("       계정 이름: claude-discord-bot");
-      say(`       키: ${secret}`);
-      say("       종류: 시간 기준");
-      say(`     (QR 코드로 등록하려면 이 주소를 '오프라인' QR 생성기에 넣으세요: ${otpauthUri(secret)})`);
-      for (let i = 0; i < 3; i++) {
-        const code = await ask("  3) 인증 앱에 보이는 6자리 코드를 넣어 등록을 확인하세요: ");
-        if (verifyTotp(secret, code.replace(/\s/g, ""), now()) >= 0) { // 틀리면 -1
-          say("  ✓ 확인됐어요. 코드 잠금을 켭니다.");
-          updates.TOTP_SECRET = secret;
-          return;
-        }
-        say("  ⚠ 코드가 맞지 않아요. 휴대폰 시간이 자동으로 맞춰져 있는지 보고, 새로 바뀐 코드를 넣어 보세요.");
-      }
-      say("  확인하지 못해서 코드 잠금은 켜지 않았어요 (잠겨서 못 쓰게 되는 일을 막기 위해서예요). 나중에 다시 시도하세요.");
-    }
-
-    // 5. 명령 승인과 다른 기기
-    const totpOn = !!val("TOTP_SECRET");
+    // 4. 명령 승인과 다른 기기
     if (!quick) {
       step("명령 승인과 다른 기기");
       say("  채팅 승인: 허용 목록에 없는 명령이 필요할 때 디스코드에 [허용] [거부] 버튼으로 물어봐요.");
       say("  ⚠ 켜면 '허용' 한 번에 작업 폴더 밖을 건드리는 명령도 이 PC에서 실행돼요. 꺼 두면 그런 명령은 그냥 거부돼요.");
-      if (!totpOn) say("  ⚠ 코드 잠금이 꺼져 있어서, 디스코드 계정이 도용되면 그 사람이 직접 '허용'을 누를 수 있어요.");
       updates.APPROVALS = String(await askYesNo("  채팅 승인을 켤까요?", onOff("APPROVALS", false)));
 
       say("\n  다른 기기 관리: 등록해 둔 다른 기기(우분투 데스크탑 등)에 봇이 ssh로 접속해 일해요. 명령마다 승인을 받아요.");
-      if (totpOn && yes(updates.APPROVALS)) {
+      if (yes(updates.APPROVALS)) {
         if (yes(val("SANDBOX"))) {
           say("  샌드박스(SANDBOX=true)가 켜져 있어서 함께 쓸 수 없어요. 건너뜁니다.");
           updates.REMOTE = "false";
@@ -511,12 +471,12 @@ export async function runWizard(
           updates.REMOTE = String(await askYesNo("  다른 기기 관리를 켤까요?", onOff("REMOTE", false)));
         }
       } else {
-        say("  이 기능은 코드 잠금과 채팅 승인이 둘 다 켜져 있어야 쓸 수 있어서, 지금은 꺼 둡니다.");
+        say("  이 기능은 채팅 승인이 켜져 있어야 쓸 수 있어서, 지금은 꺼 둡니다.");
         updates.REMOTE = "false";
       }
-    } else if (yes(val("REMOTE")) && !totpOn) {
-      // 간단 설정에서 코드 잠금을 껐는데 다른 기기 관리가 켜져 있으면 봇이 켜지지 않는다
-      say("\n  다른 기기 관리는 코드 잠금이 켜져 있어야 쓸 수 있어서 함께 끕니다.");
+    } else if (yes(val("REMOTE")) && !yes(val("APPROVALS"))) {
+      // 간단 설정에서 채팅 승인이 꺼져 있는데 다른 기기 관리가 켜져 있으면 봇이 켜지지 않는다
+      say("\n  다른 기기 관리는 채팅 승인이 켜져 있어야 쓸 수 있어서 함께 끕니다.");
       updates.REMOTE = "false";
     }
 
@@ -533,7 +493,6 @@ export async function runWizard(
       row("검토", val("REVIEW_MODE"));
       row("역할별 이름", yes(val("PERSONAS")) ? "켬" : "끔");
     }
-    row("인증 앱 코드 잠금", totpOn ? "켬" : "끔  ← 켜길 권해요");
     if (!quick) {
       row("채팅 승인", yes(val("APPROVALS")) ? "켬" : "끔");
       row("다른 기기 관리", yes(val("REMOTE")) ? "켬" : "끔");
@@ -611,7 +570,6 @@ async function main() {
     }
     if (fromHelper) return;
 
-    const totp = "TOTP_SECRET" in updates ? updates.TOTP_SECRET : current.TOTP_SECRET;
     io.say("\n다음 순서");
     io.say(
       process.platform === "win32"
@@ -620,8 +578,7 @@ async function main() {
     );
     io.say("     로그에 '로그인: 봇이름'이 보이면 성공이에요.");
     io.say("  2) 디스코드에서 봇에게 DM으로 !도움말");
-    if (totp) io.say("  3) !잠금해제 123456    인증 앱 코드로 잠금 풀기");
-    if (yes(updates.REMOTE)) io.say("  4) !기기 추가 이름 사용자@주소    관리할 기기 등록 (먼저 docs/remote-access.md의 ssh 키 등록을 하세요)");
+    if (yes(updates.REMOTE)) io.say("  3) !기기 추가 이름 사용자@주소    관리할 기기 등록 (먼저 docs/remote-access.md의 ssh 키 등록을 하세요)");
     io.say("\n지금 설정 보기: npm run setup -- --show    다시 바꾸기: npm run setup");
   } finally {
     io.close();

@@ -4,10 +4,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { base32Encode, countAlerts, totpAt, totpCounter } from "../security.js";
+import { countAlerts } from "../security.js";
 import { fakeClaudeBin } from "../tools/fake-bin.mjs";
 
-const SECRET = base32Encode(Buffer.from("hardening-test-secret"));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bot-hardening-test-"));
 const WS = path.join(tmp, "ws");
 const OUTSIDE = path.join(tmp, "outside"); // 작업 폴더 밖 (지키려는 곳)
@@ -31,7 +30,7 @@ Object.assign(process.env, {
   FAKE_CLAUDE_DIR: tmp,
   STATE_DIR: path.join(tmp, "state"),
   WORKING_DIR: WS,
-  TOTP_SECRET: SECRET,
+  TOTP_SECRET: "", // 코드 잠금은 전부 제거됨 — 남은 값이 있어도 시험에 영향 없게 빈 값으로 고정
   ATTACH_KEEP_HOURS: "1",
   DENY_RULES: "Read(./secrets/**)",
 });
@@ -39,9 +38,6 @@ const { testEnv } = await import("../tools/testenv.mjs");
 testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
-let step = 0;
-const base = totpCounter();
-const code = () => totpAt(SECRET, base - 1 + step++); // 쓸 수 있는 코드는 앞뒤 30초까지 세 개. 한 번 쓴 것과 그 이전 것은 다시 못 쓴다
 
 async function say(text, { attachments = [], cid = "c1" } = {}) {
   const out = [];
@@ -57,11 +53,10 @@ const old = (file) => fs.utimesSync(file, new Date(Date.now() - 5 * 3600_000), n
 // 가짜 Claude가 없으면(윈도우에서 실행 파일로 묶지 않았을 때) 그것을 실행하는 시험은 건너뛴다.
 const needsFake = { skip: hasFake ? false : "가짜 Claude 실행 파일을 만들 수 없음 (윈도우는 Node 25.5 이상 필요)" };
 test("Claude에게 봇의 비밀값을 환경변수로 넘기지 않는다", needsFake, async () => {
-  await say("!unlock " + code());
   assert.match(await say("안녕"), /^ok/);
   const env = JSON.parse(fs.readFileSync(path.join(tmp, "child-env.json"), "utf8"));
   assert.equal("DISCORD_BOT_TOKEN" in env, false, "봇 토큰");
-  assert.equal("TOTP_SECRET" in env, false, "잠금 비밀값 (넘기면 Claude가 실행한 명령이 읽어서 잠금을 풀 수 있음)");
+  assert.equal("TOTP_SECRET" in env, false, "예전 코드 잠금 비밀값 (스크럽 목록에 남겨 둠 — 자식 프로세스에 넘기지 않음)");
   assert.equal("ANTHROPIC_API_KEY" in env, false, "API 키 (구독 대신 과금됨)");
   assert.ok(env.PATH || env.Path, "다른 환경변수는 그대로");
 });
@@ -144,7 +139,7 @@ test("사용자가 보낸 글로는 '수상한 시도' 숫자를 부풀릴 수 �
 });
 
 test("기본 금지 규칙은 설정과 상관없이 항상 적용된다", needsFake, async () => {
-  await say("!unlock " + code());
+  await say("!unlock"); // 앞의 !lock 시험이 잠긴 채로 남길 수 있으므로 항상 풀어 둔다 (안 잠겼으면 그냥 '아니에요' 답만 온다)
   await say("안녕");
   const args = JSON.parse(fs.readFileSync(path.join(tmp, "child-args.json"), "utf8"));
   const deny = args[args.indexOf("--disallowedTools") + 1];
@@ -155,8 +150,6 @@ test("기본 금지 규칙은 설정과 상관없이 항상 적용된다", needs
 });
 
 test("!lock으로 잠그면 예약 작업도 멈추고, 풀면 다시 돈다 (껐다 켜도 유지되게 파일에 남김)", async () => {
-  // 앞의 시험(잠금 풀기 포함)을 건너뛰었으면 여기서 푼다
-  if (!hasFake) await say("!unlock " + code());
   assert.match(await say("!schedule 매일 09:00 테스트 돌려줘"), /예약했어요/);
   const sent = [];
   const sched = { id: 99, channel_id: "c9", prompt: "예약 작업" };
@@ -169,7 +162,7 @@ test("!lock으로 잠그면 예약 작업도 멈추고, 풀면 다시 돈다 (�
   const n = sent.length;
   assert.equal(await bot.runScheduled(sched, async (t) => sent.push(t)), false, "잠근 뒤에는 실행하지 않음");
   assert.equal(sent.length, n, "채널에 아무것도 올리지 않음");
-  const r = await say("!unlock " + code());
+  const r = await say("!unlock");
   assert.match(r, /풀었어요/);
   assert.match(r, /멈춰 있던 예약 작업 1개가 다시 실행돼요.*!예약 목록/s);
   assert.equal(bot.areSchedulesPaused(), false);

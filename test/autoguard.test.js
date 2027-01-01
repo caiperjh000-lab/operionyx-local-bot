@@ -1,4 +1,4 @@
-// 오토타 가드: 보안 신호 → 기준표 ②대로 L1 기록 / L2 경고 / L3 좁힘 / L4 자동 잠금.
+// 오토타 가드: 보안 신호 → 기준표 ②대로 L1 기록 / L2 경고 / L3 좁힘 / L4 동결.
 // 모듈 부분(autoguard.js)은 디스코드 없이, 연결 부분(bot.js)은 .env 없는 사본에서 봇을 새로 불러 시험한다.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -15,7 +15,6 @@ function makeGuard(opts = {}) {
   const notes = [];
   const guard = new AutoGuard({
     enabled: opts.enabled ?? true,
-    totpEnabled: opts.totpEnabled ?? true,
     now: () => clock,
     actions: {
       notify: async (text) => {
@@ -27,7 +26,7 @@ function makeGuard(opts = {}) {
         if (opts.narrowFails) throw new Error("좁힘 실패");
       },
       lock: async (by) => {
-        notes.push(["lock", by]);
+        notes.push(["lock", by]); // L4는 더 이상 잠금을 호출하지 않는다 — 이 목은 '잠금을 호출하지 않음'을 확인하는 데 쓴다
         if (opts.lockFails) throw new Error("잠금 실패");
       },
       freeze: async (reason) => notes.push(["freeze", reason]),
@@ -53,14 +52,14 @@ test("L2 신호 반복: 낯선 사람이 반복되면 알림 한 번, 낯선 사
   assert.equal(r2.level, LEVEL.L2, "2회 = 신호 반복 → L2");
   for (let i = 0; i < 3; i++) await guard.observe("stranger"); // 더 나와도 L2 천장
   assert.equal(guard.narrowed, false, "낯선 사람은 좁힘까지 못 감 (알림만)");
-  assert.equal(guard.locked, false, "낯선 사람만으로는 잠그지 않음");
+  assert.equal(guard.frozen, false, "낯선 사람만으로는 동결하지 않음");
   assert.equal(names(notes).filter((n) => n === "notify").length, 1, "알림은 한 번만 (같은 키 중복 없음)");
   assert.match(notes.find((n) => n[0] === "notify")[1], /오토타 가드/, "알림 글에 가드 표시");
   assert.match(notes.find((n) => n[0] === "notify")[1], /!잠금/, "L2 알림은 !lock 권장 안내를 담는다");
 });
 
-test("L3 코드 실패 연쇄: 3회 → 좁힘, 5회 → 자동 잠금 (TOTP 켜짐)", async () => {
-  const { guard, notes } = makeGuard({ totpEnabled: true });
+test("L3 코드 실패 연쇄: 3회 → 좁힘, 5회 → 동결 (자동 잠금 아님)", async () => {
+  const { guard, notes } = makeGuard();
   const r2 = await guard.observe("unlockFail");
   const r3 = await guard.observe("unlockFail");
   assert.equal(r3.level, LEVEL.L2, "2회 = L2");
@@ -71,30 +70,33 @@ test("L3 코드 실패 연쇄: 3회 → 좁힘, 5회 → 자동 잠금 (TOTP 켜
   const r5 = await guard.observe("unlockFail");
   const r6 = await guard.observe("unlockFail");
   assert.equal(r6.level, LEVEL.L4, "5회 = 연쇄 완료 → L4");
-  assert.equal(guard.locked, true, "L4 적용: 자동 잠금");
-  assert.ok(names(notes).includes("lock"), "잠금 조치 호출");
+  assert.equal(guard.frozen, true, "L4 적용: 동결");
+  assert.ok(names(notes).includes("freeze"), "동결 조치 호출");
+  assert.ok(!names(notes).includes("lock"), "자동 잠금은 호출하지 않음 (동결로 대체)");
   assert.equal(names(notes).filter((n) => n === "narrow").length, 1, "좁힘은 한 번만");
-  assert.equal(names(notes).filter((n) => n === "lock").length, 1, "잠금은 한 번만");
+  assert.equal(names(notes).filter((n) => n === "freeze").length, 1, "동결은 한 번만");
 });
 
-test("L4 + TOTP 꺼짐: 자동 잠금 대신 동결 + 알림 (잠그면 오너도 못 풀기 때문)", async () => {
-  const { guard, notes } = makeGuard({ totpEnabled: false });
+test("L4 동결: 동결 + 알림 (자동 잠금 없음 — 잠그면 코드 없는 !unlock으로 바로 풀려 계정 탈취를 막지 못함)", async () => {
+  const { guard, notes } = makeGuard();
   for (let i = 0; i < 5; i++) await guard.observe("unlockFail");
   assert.equal(guard.frozen, true, "동결 플래그");
-  assert.equal(guard.locked, false, "잠금(lock.json)은 쓰지 않음");
+  assert.ok(!names(notes).includes("lock"), "잠금(lock.json)은 쓰지 않음");
   assert.ok(names(notes).includes("freeze"), "동결 조치 호출");
   assert.ok(names(notes).includes("notify"), "오너 알림");
   const freezeNote = notes.filter((n) => n[0] === "notify").at(-1); // L4 알림은 마지막 것
   assert.match(freezeNote[1], /동결/, "알림에 동결 안내");
   assert.match(freezeNote[1], /재시작/, "재시작하면 풀린다는 안내");
+  assert.ok(!/!잠금/.test(freezeNote[1]), "L4 알림은 !잠금 권고를 담지 않음 (L2·L3와 다름)");
 });
 
-test("감사 변조는 L4 직행: TOTP 켜짐 → 자동 잠금", async () => {
-  const { guard, notes } = makeGuard({ totpEnabled: true });
+test("감사 변조는 L4 직행: 동결 + 오너 알림 (자동 잠금 아님)", async () => {
+  const { guard, notes } = makeGuard();
   const r = await guard.observe("auditTampered");
   assert.equal(r.level, LEVEL.L4, "단독이어도 L4 직행 (고신뢰 사건)");
-  assert.equal(guard.locked, true, "자동 잠금");
-  assert.ok(names(notes).includes("lock") && names(notes).includes("notify"), "잠금 + 오너 알림");
+  assert.equal(guard.frozen, true, "동결");
+  assert.ok(!names(notes).includes("lock"), "자동 잠금은 호출하지 않음 (동결로 대체)");
+  assert.ok(names(notes).includes("freeze") && names(notes).includes("notify"), "동결 + 오너 알림");
 });
 
 test("lock.json 깨짐: L2 알림 (잠긴 것으로 간주는 fail-safe가 함)", async () => {
@@ -106,15 +108,15 @@ test("lock.json 깨짐: L2 알림 (잠긴 것으로 간주는 fail-safe가 함)"
 });
 
 test("재시작 위험 지속 승격: 같은 ⚠️ 연속 2회 → L2, 3회 → L3, 4회 → L4", async () => {
-  const { guard, notes } = makeGuard({ totpEnabled: true });
-  const r2 = await guard.observe("restartPersist", { streak: 2, warn: "⚠️ 코드 잠금 꺼짐" });
+  const { guard, notes } = makeGuard();
+  const r2 = await guard.observe("restartPersist", { streak: 2, warn: "⚠️ 백업 암호화 꺼짐" });
   assert.equal(r2.level, LEVEL.L2, "2회 연속 = L2");
-  const r3 = await guard.observe("restartPersist", { streak: 3, warn: "⚠️ 코드 잠금 꺼짐" });
+  const r3 = await guard.observe("restartPersist", { streak: 3, warn: "⚠️ 백업 암호화 꺼짐" });
   assert.equal(r3.level, LEVEL.L3, "3회 연속 = L3");
   assert.equal(guard.narrowed, true, "L3 좁힘");
-  const r4 = await guard.observe("restartPersist", { streak: 4, warn: "⚠️ 코드 잠금 꺼짐" });
+  const r4 = await guard.observe("restartPersist", { streak: 4, warn: "⚠️ 백업 암호화 꺼짐" });
   assert.equal(r4.level, LEVEL.L4, "4회 연속 = L4");
-  assert.equal(guard.locked, true, "L4 자동 잠금");
+  assert.equal(guard.frozen, true, "L4 동결");
   assert.ok(names(notes).filter((n) => n === "notify").length >= 2, "단계마다 알림 (중복 키는 한 번씩)");
 });
 
@@ -140,8 +142,7 @@ test("AUTOGUARD 꺼짐: 자동 조치 없이 기록만 (L1)", async () => {
   const r = await guard.observe("auditTampered"); // 켰으면 L4 직행인 신호
   assert.equal(r.level, LEVEL.L1, "꺼짐 = L1 기록만");
   assert.equal(r.applied, false, "조치 없음");
-  assert.deepEqual(notes, [], "알림·좁힘·잠금·동결 없음");
-  assert.equal(guard.locked, false);
+  assert.deepEqual(notes, [], "알림·좁힘·동결 없음");
   assert.equal(guard.frozen, false);
   assert.ok(guard.log.some((x) => x.kind === "auditTampered"), "신호는 기록에 남는다 (포렌식)");
 });
@@ -157,7 +158,7 @@ test("실패 대응 ⑥: 알림이 3번 다 실패하면 승격 기록, 던지�
 });
 
 test("하향은 사람만: 좁힘/동결/잠금은 가드가 스스로 풀지 않음", async () => {
-  const { guard } = makeGuard({ totpEnabled: false });
+  const { guard } = makeGuard();
   for (let i = 0; i < 5; i++) await guard.observe("unlockFail"); // L4 → 동결
   assert.equal(guard.frozen, true);
   const before = { applied: guard.applied, frozen: guard.frozen, narrowed: guard.narrowed };
@@ -191,7 +192,7 @@ test("levelOf 문턱값과 요약", async () => {
   await assert.rejects(() => guard.observe("알 수 없는 신호"), /알 수 없는 오토타 가드 신호/, "모르는 신호는 던짐");
 });
 
-// ── 연결 부분 (봇을 새로 불러서: 동결 게이트 · L4 자동 잠금 · L3 예약 제한 · 재시작 승격) ──
+// ── 연결 부분 (봇을 새로 불러서: 동결 게이트 · L4 동결 · L3 예약 제한 · 재시작 승격) ──
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bot-autoguard-"));
 const ws = path.join(tmp, "ws");
 fs.mkdirSync(ws);
@@ -214,36 +215,34 @@ function load(more, code) {
   return { status: r.status, out: `${r.stdout}${r.stderr}`, state };
 }
 
-test("연결: 동결 상태에서는 명령을 거부하고 안내한다 (치명 신호 + TOTP 꺼짐)", () => {
+test("연결: 동결 상태에서는 명령을 거부하고 안내한다 (치명 신호)", () => {
   const code = `
 const b = await import(${JSON.stringify(botUrl)});
-await b.autoguard.observe("auditTampered"); // TOTP 꺼짐이면 동결
-assert.equal(b.autoguard.frozen, true, "TOTP 꺼짐 + 치명 신호 = 동결");
+await b.autoguard.observe("auditTampered"); // 치명 신호 = L4 동결 (코드가 없는 잠금은 쓰지 않는다)
+assert.equal(b.autoguard.frozen, true, "치명 신호 = 동결");
 const replies = [];
 await b.handleMessage({ text: "!security", channelId: "5", authorId: "1", reply: async (t) => { replies.push(t); return t; } });
 assert.equal(replies.length, 1, "동결 안내 한 번");
 assert.match(replies[0], /동결/, "동결 안내 문구");
 console.log("RESULT " + JSON.stringify({ frozen: b.autoguard.frozen, replied: replies[0].slice(0, 20) }));
 `;
-  const r = load({ TOTP_SECRET: "" }, code);
+  const r = load({}, code);
   assert.equal(r.status, 0, r.out);
   assert.ok(r.out.includes("동결 상태에서 요청 거부"), r.out);
 });
 
-test("연결: 감사 변조 + TOTP 켜짐 → L4 자동 잠금 (lock.json + 게이트)", () => {
+test("연결: 감사 변조 → L4 동결 (메모리 — lock.json은 쓰지 않고 재시작하면 풀림)", () => {
   const code = `
 const b = await import(${JSON.stringify(botUrl)});
 const fs = await import("node:fs");
 const path = await import("node:path");
 await b.autoguard.observe("auditTampered");
-assert.equal(b.autoguard.locked, true, "L4 자동 잠금");
-assert.equal(b.unlockGate.lockedManually, true, "게이트가 잠김을 봄");
-const lock = JSON.parse(fs.readFileSync(path.join(process.env.STATE_DIR, "lock.json"), "utf8"));
-assert.equal(lock.locked_manually, true, "lock.json에 잠금 기록 (재시작 유지)");
-assert.equal(lock.schedules_paused, true, "예약도 멈춤");
+assert.equal(b.autoguard.frozen, true, "L4 동결");
+assert.equal(b.unlockGate.lockedManually, false, "게이트는 잠기지 않음 (동결은 메모리뿐)");
+assert.equal(fs.existsSync(path.join(process.env.STATE_DIR, "lock.json")), false, "lock.json을 쓰지 않음 (재시작하면 풀림)");
 console.log("RESULT ok");
 `;
-  const r = load({ TOTP_SECRET: "JBSWY3DPEHPK3PXP" }, code);
+  const r = load({}, code);
   assert.equal(r.status, 0, r.out);
   assert.ok(r.out.includes("RESULT ok"), r.out);
 });
@@ -271,7 +270,7 @@ await b.runRestartSecurityCheck(client); // 1회: 스트릭 1
 await b.runRestartSecurityCheck(client); // 2회: 같은 ⚠️ 연속 → 승격
 console.log("RESULT " + JSON.stringify({ frozen: b.autoguard.frozen, applied: b.autoguard.applied }));
 `;
-  const r = load({ TOTP_SECRET: "" }, code); // 코드 잠금이 꺼져 있으면 ⚠️가 나온다
+  const r = load({}, code); // 백업 암호화 꺼짐 ⚠️가 나온다 (격리 환경 기본값)
   assert.equal(r.status, 0, r.out);
   assert.ok(r.out.includes("같은 위험이 2회 연속"), r.out);
   assert.ok(r.out.includes("오토타 가드"), r.out);

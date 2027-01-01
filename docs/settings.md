@@ -24,21 +24,19 @@
 
 ## 설정 도우미가 묻는 것
 
-처음 설치할 때는 **꼭 필요한 네 가지만** 묻습니다. 나머지는 기본값으로 둡니다.
+처음 설치할 때는 **꼭 필요한 세 가지만** 묻습니다. 나머지는 기본값으로 둡니다.
 
 ```
-[1/4] 봇 토큰
+[1/3] 봇 토큰
   디스코드 개발자 포털 → 내 앱 → Bot → Reset Token에서 복사한 값이에요.
   토큰:
   ✓ 토큰을 받았어요 (72자).
   디스코드에 토큰을 확인하고 있어요...
   ✓ 토큰이 맞아요. 봇 이름: my-bot
-[2/4] 봇을 쓸 사람
+[2/3] 봇을 쓸 사람
   사용자 ID: 123456789012345678
-[3/4] 작업 폴더
+[3/3] 작업 폴더
   작업 폴더 [C:\Users\me\claude-workspace]:
-[4/4] 인증 앱 코드 잠금 (강력 권장)
-  지금 켤까요? [Y/n]
 ...
 저장할까요? [Y/n]
 ```
@@ -48,9 +46,8 @@
 | 봇 토큰 | 디스코드가 내 봇에게 준 비밀번호. 넣으면 디스코드에 물어봐서 **맞는 토큰인지, Message Content Intent가 켜져 있는지** 바로 알려줍니다 |
 | 봇을 쓸 사람 | 내 디스코드 사용자 ID. 여기 적힌 사람만 봇에게 일을 시킬 수 있습니다 |
 | 작업 폴더 | Claude가 파일을 읽고 고치는 폴더. 엔터만 누르면 홈 폴더의 `claude-workspace`를 쓰고, 없으면 만들어 줍니다 |
-| 인증 앱 코드 잠금 | 휴대폰 인증 앱의 6자리 코드가 있어야 봇을 쓸 수 있게 하는 잠금 ([권한과 보안](security.md)) |
 
-이미 설정이 있는 상태에서 다시 실행하면 **모든 항목**을 지금 값과 함께 묻습니다. 위 네 가지에 더해 멘션 없이 답할 채널, 작업 진행 상황 알림 간격, 검토 방식, 역할별 이름, 채팅 승인, 다른 기기 관리를 묻습니다. 바꾸고 싶은 항목만 고치고 나머지는 엔터만 누르면 됩니다.
+이미 설정이 있는 상태에서 다시 실행하면 **모든 항목**을 지금 값과 함께 묻습니다. 위 세 가지에 더해 멘션 없이 답할 채널, 작업 진행 상황 알림 간격, 검토 방식, 역할별 이름, 채팅 승인, 다른 기기 관리를 묻습니다. 바꾸고 싶은 항목만 고치고 나머지는 엔터만 누르면 됩니다.
 
 - **토큰을 붙여넣을 때**
   - 붙여넣어도 화면에 아무것도 안 보이는 게 정상입니다. 대신 "토큰을 받았어요 (72자)"처럼 길이를 알려줍니다.
@@ -156,8 +153,8 @@ LOCAL_MEMORY_DIR=
 | 알림 | `PROGRESS`, `PROGRESS_INTRO`, `PROGRESS_REPORT_SEC`, `REPORT_GUIDE`, `SHOW_USAGE` | 상태 메시지, 첫 마디, 작업 진행 상황 간격, 구조화된 결과 보고 지침(요약·변경·검증 수준·영향·보안·배포 상태·위험·중단·증거·다음 작업과 A/B/C, 참고 파일 분석 후 유사 기능·코드·테스트 개발 절차, 안전 지침도 들어 있어 켜 두는 것을 권장), 사용량 표시 |
 | 역할 이름 | `PERSONAS`, `OWNER_NAME`, `REVIEWER_NAME`, `ARBITER_NAME`, `OWNER_AVATAR`, `REVIEWER_AVATAR`, `ARBITER_AVATAR` | 오너·리뷰어·중재자를 각자의 이름과 그림으로 표시 |
 | 채팅 승인 | `APPROVALS`, `APPROVAL_TIMEOUT_SEC` | 허용 목록에 없는 명령을 버튼으로 허용·거부 |
-| 다른 기기 | `REMOTE` | 등록한 기기에 ssh로 접속해 작업 (코드 잠금과 채팅 승인이 필요) |
-| 보안 | `TOTP_SECRET`, `AUTOGUARD`, `SECURITY_CHANNEL_ID`, `APPROVAL_TOTP`, `REDACT_SECRETS`, `SANDBOX`, `SANDBOX_ALLOWED_DOMAINS`, `SANDBOX_DENY_READ`, `ALLOW_RISKY_WORKING_DIR` | 인증 앱 코드 잠금(평시 무마찰·`!잠금` 응급 정지, 잠긴 상태와 재사용 방지·실패 기록을 `lock.json`에 저장해 재시작해도 유지, 잠금 파일 깨짐은 잠긴 것으로 간주), 오토타 가드(보안 신호가 쌓이면 L1 기록 → L2 경고 → L3 좁힘 → L4 자동 잠금, 코드 잠금이 꺼지면 L4는 동결로 대체 — `docs/security.md`), 비상 정지(EP — `!긴급` 동결·밀폐·보존·알림, 해제는 `!긴급 해제` 코드만, `!긴급 종료`는 프로세스 종료 — `docs/security.md`), 재시작 보안 점검(봇을 켤 때마다 `!보안` 점검을 자동 실행해 결과를 이 채널에 게시 — 비우면 로그만, 점검 실패가 시작을 막지는 않음), 비밀값 가리기(베어러·Stripe·백업 자격 증명 포함), 샌드박스, 작업 폴더 위치 검사, `audit.log` HMAC-SHA256 체인 무결성(`audit.key`·`audit-integrity.json`) |
+| 다른 기기 | `REMOTE` | 등록한 기기에 ssh로 접속해 작업 (채팅 승인이 필요) |
+| 보안 | `AUTOGUARD`, `SECURITY_CHANNEL_ID`, `REDACT_SECRETS`, `SANDBOX`, `SANDBOX_ALLOWED_DOMAINS`, `SANDBOX_DENY_READ`, `ALLOW_RISKY_WORKING_DIR` | 응급 잠금(평시에는 명령이 코드 없이 동작·`!잠금`으로 응급 정지, `!잠금해제`·`!unlock`으로 코드 없이 바로 해제, 잠긴 상태는 `lock.json`에 저장해 재시작해도 유지), 오토타 가드(보안 신호가 쌓이면 L1 기록 → L2 경고 → L3 좁힘 → L4 동결 — 정지 상태, 재시작하면 풀림 — `docs/security.md`), 비상 정지(EP — `!긴급` 동결·밀폐·보존·알림, 해제는 `!긴급 해제`, `!긴급 종료`는 프로세스 종료 — `docs/security.md`), 재시작 보안 점검(봇을 켤 때마다 `!보안` 점검을 자동 실행해 결과를 이 채널에 게시 — 비우면 로그만, 점검 실패가 시작을 막지는 않음), 비밀값 가리기(베어러·Stripe·백업 자격 증명 포함), 샌드박스, 작업 폴더 위치 검사, `audit.log` HMAC-SHA256 체인 무결성(`audit.key`·`audit-integrity.json`) |
 | 검토 | `REVIEW_MODE`, `REVIEW_ROUNDS`, `REVIEW_TOOLS`, `REVIEW_MODEL`, `REVIEW_MAX_TURNS`, `REVIEW_SKIP_IF_NO_CHANGES`, `REVIEW_DIFF_MAX_CHARS`, `REPORT_MAX_CHARS` | 검토를 언제 붙일지, 안전 상한, 리뷰어의 도구·모델·턴 수, 넘겨줄 내용의 길이 |
 | 중재 | `ARBITER_MODE`, `ARBITER_WHEN`, `ARBITER_MODEL`, `ARBITER_TOOLS`, `ARBITER_MAX_TURNS`, `VERIFY_FINAL_FIX`, `FINAL_FIX_ROUNDS`, `NOTE_TTL_HOURS` | 중재자 사용 여부와 조건, 최종 수정 확인과 상한, 오너에게 전할 메모의 보관 시간 |
 | 예약 | `SCHEDULE_NEW_SESSION`, `SCHEDULE_MODEL`, `SCHEDULE_OVERLAP` | 예약 작업의 세션, 모델, 겹칠 때의 처리 |

@@ -227,7 +227,7 @@ test("비교: 기준선대로 돌았으면 문제가 없다", () => {
   assert.deepEqual(p.envSkipped, []);
 });
 
-test("비교: 등록된 시험이 사라지면 걸린다 (기준선 200개와 그 뒤 더한 시험 모두)", () => {
+test("비교: 등록된 시험이 사라지면 걸린다 (기준선 185개와 그 뒤 더한 시험 모두)", () => {
   const { [A + "둘"]: gone, ...rest } = WIN;
   assert.deepEqual(problemsOf(rest).missing, [A + "둘"]);
   const { [NEW]: gone2, ...rest2 } = WIN;
@@ -640,18 +640,19 @@ test("결과표: 어떤 종류의 문제든 한 줄씩 나온다 (세기만 하�
 });
 
 // ── 이 저장소의 기준선 파일 ───────────────────────────
-test("기준선 파일: 6576fda의 200개와 그날의 숫자(통과 176 · 실패 0 · 건너뜀 24)가 건너뛴 사유와 함께 그대로 적혀 있다", () => {
+test("기준선 파일: 6576fda의 185개와 그날의 숫자(통과 176 · 실패 0 · 건너뜀 24)가 건너뛴 사유와 함께 그대로 적혀 있다", () => {
   const b = JSON.parse(fs.readFileSync(path.join(repo, "test", "baseline.json"), "utf8"));
   assert.deepEqual(validateBaseline(b), []);
   assert.equal(b.base, "6576fda");
   const { skipped, ...numbers } = b.recorded;
   assert.deepEqual(numbers, { date: "2026-12-04", platform: "win32", node: "v26.14.0", tests: 200, pass: 176, fail: 0, skip: 24 });
-  assert.equal(b.tests.length, 200);
-  assert.equal(new Set(b.tests).size, 200, "같은 이름이 두 번 적혀 있지 않다");
-  // 200개의 이름 목록 자체를 지문(SHA-256)으로 못 박는다: 개수는 그대로 두고 이름만 바꿔 넣어도 드러난다.
+  // 2027-01-02: TOTP 인증 코드 제거로 이름이 죽은 시험 15개를 기준선에서 빼 200개에서 185개로 갱신하고 지문도 다시 못 박았다.
+  assert.equal(b.tests.length, 185);
+  assert.equal(new Set(b.tests).size, 185, "같은 이름이 두 번 적혀 있지 않다");
+  // 185개의 이름 목록 자체를 지문(SHA-256)으로 못 박는다: 개수는 그대로 두고 이름만 바꿔 넣어도 드러난다.
   // 이전 기준선 파일과 비교하지 못하는 실행(받아 둔 origin/main이 없는 폴더 등)에서도 이 시험이 잡는다.
   const fingerprint = crypto.createHash("sha256").update(JSON.stringify(b.tests)).digest("hex");
-  assert.equal(fingerprint, "a940af3bff7ba76331e443113cb9db635a29be2fa8e92838741a6598520cbe11", "기준선 시험 200개의 이름 목록이 바뀌었다 (이 목록은 고정이다)");
+  assert.equal(fingerprint, "a2d044b5232a4c5647ac30e96b18294c36ace65fc32a03c7a146ece77739add1", "기준선 시험 185개의 이름 목록이 바뀌었다 (이 목록은 고정이다)");
 
   // 그날 건너뛴 24개가 사유별로 적혀 있다 (지난 일의 기록이라 고치지 않는다)
   assert.deepEqual(Object.fromEntries(Object.entries(skipped).map(([reason, ids]) => [reason, ids.length])), {

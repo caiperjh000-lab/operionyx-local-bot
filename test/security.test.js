@@ -6,103 +6,22 @@ import os from "node:os";
 import path from "node:path";
 import {
   UnlockGate,
-  base32Decode,
-  base32Encode,
-  generateSecret,
   isInside,
   redactSecrets,
   sandboxSettings,
-  totpAt,
-  totpCounter,
-  verifyTotp,
   workingDirProblems,
 } from "../security.js";
 
-// RFC 6238 부록 B의 시험 값 (SHA1, 비밀값 "12345678901234567890")
-const RFC_SECRET = base32Encode(Buffer.from("12345678901234567890"));
-
-test("TOTP: RFC 6238 시험 값과 일치", () => {
-  // 8자리 기준 시험 값의 끝 6자리
-  assert.equal(totpAt(RFC_SECRET, totpCounter(59 * 1000)), "287082");
-  assert.equal(totpAt(RFC_SECRET, totpCounter(1111111109 * 1000)), "081804");
-  assert.equal(totpAt(RFC_SECRET, totpCounter(1234567890 * 1000)), "005924");
-  assert.equal(totpAt(RFC_SECRET, totpCounter(2000000000 * 1000)), "279037");
-});
-
-test("base32 왕복", () => {
-  const s = generateSecret();
-  assert.equal(base32Encode(base32Decode(s)), s);
-  assert.equal(base32Decode(s).length, 20);
-  assert.throws(() => base32Decode("ABC1"));
-});
-
-test("TOTP: 앞뒤 30초까지 받고 그 밖은 거부", () => {
-  const now = 1_700_000_000_000;
-  const c = totpCounter(now);
-  assert.equal(verifyTotp(RFC_SECRET, totpAt(RFC_SECRET, c), now), c);
-  assert.equal(verifyTotp(RFC_SECRET, totpAt(RFC_SECRET, c - 1), now), c - 1);
-  assert.equal(verifyTotp(RFC_SECRET, totpAt(RFC_SECRET, c + 1), now), c + 1);
-  assert.equal(verifyTotp(RFC_SECRET, totpAt(RFC_SECRET, c - 3), now), -1);
-  assert.equal(verifyTotp(RFC_SECRET, "12345", now), -1);
-  assert.equal(verifyTotp(RFC_SECRET, "abcdef", now), -1);
-});
-
-test("잠금: 코드로 풀리고, 시간이 지나면 다시 잠김", () => {
-  let t = 1_700_000_000_000;
-  const g = new UnlockGate({ secret: RFC_SECRET, unlockMs: 3600_000, now: () => t });
-  assert.equal(g.isUnlocked("u1"), false);
-  assert.equal(g.unlock("u1", totpAt(RFC_SECRET, totpCounter(t))).ok, true);
-  assert.equal(g.isUnlocked("u1"), true);
-  assert.equal(g.isUnlocked("u2"), false, "다른 사용자는 따로");
-  t += 3600_001;
-  assert.equal(g.isUnlocked("u1"), false);
-});
-
-test("잠금: 같은 코드는 두 번 못 씀", () => {
-  const t = 1_700_000_000_000;
-  const g = new UnlockGate({ secret: RFC_SECRET, now: () => t });
-  const code = totpAt(RFC_SECRET, totpCounter(t));
-  assert.equal(g.unlock("u1", code).ok, true);
-  assert.equal(g.check("u1", code).reason, "reused");
-});
-
-test("잠금: 5번 틀리면 15분 동안 막힘", () => {
-  let t = 1_700_000_000_000;
-  const g = new UnlockGate({ secret: RFC_SECRET, now: () => t });
-  for (let n = 0; n < 5; n++) assert.equal(g.unlock("u1", "000000").ok, false);
-  const good = totpAt(RFC_SECRET, totpCounter(t));
-  const r = g.unlock("u1", good);
-  assert.equal(r.reason, "blocked", "맞는 코드여도 막힌 동안은 거부");
-  t += 15 * 60_000 + 1;
-  // 다시 5번 틀리면 이번엔 30분
-  for (let n = 0; n < 5; n++) g.unlock("u1", "000000");
-  const r2 = g.unlock("u1", totpAt(RFC_SECRET, totpCounter(t)));
-  assert.equal(r2.reason, "blocked");
-  assert.ok(r2.retryMs > 29 * 60_000 && r2.retryMs <= 30 * 60_000, `retry ${r2.retryMs}`);
-  t += 30 * 60_000 + 1;
-  assert.equal(g.unlock("u1", totpAt(RFC_SECRET, totpCounter(t))).ok, true);
-});
-
-test("잠금: !lock 하면 바로 잠김, 비밀값이 없으면 항상 열림", () => {
-  const t = 1_700_000_000_000;
-  // 평시에는 잠기지 않는다: !lock은 응급 브레이크로, 걸었을 때만 명령·작업·예약을 막는다
-  const g = new UnlockGate({ secret: RFC_SECRET, now: () => t });
-  assert.equal(g.lockedManually, false, "평시에는 잠기지 않음");
-  g.unlock("u1", totpAt(RFC_SECRET, totpCounter(t)));
-  g.lock("u1");
-  assert.equal(g.isUnlocked("u1"), false);
-  g.lockAll(); // !lock: 코드로 풀 때까지 막는다
+test("잠금: 평시에는 열려 있고, !lock으로 잠그면 !unlock으로만 풀린다", () => {
+  const g = new UnlockGate();
+  assert.equal(g.enabled, true, "게이트는 항상 켜져 있다 (코드 잠금은 제거됨)");
+  assert.equal(g.lockedManually, false, "평시에는 잠기지 않음 — 명령은 코드 없이 바로 실행된다");
+  g.lockAll(); // !lock: 응급 브레이크를 건다
   assert.equal(g.lockedManually, true);
-  assert.equal(g.isUnlocked("u1"), false, "잠그면 풀린 세션도 다 버린다");
-  // 맞는 코드를 쓰면 응급 잠금이 풀린다
-  const g2 = new UnlockGate({ secret: RFC_SECRET, now: () => t });
-  g2.lockAll();
-  assert.equal(g2.unlock("u1", totpAt(RFC_SECRET, totpCounter(t))).ok, true);
-  assert.equal(g2.lockedManually, false);
-  assert.equal(g2.isUnlocked("u1"), true);
-  // 비밀값이 없으면 브레이크가 아예 없어서 항상 열림
-  assert.equal(new UnlockGate({ secret: "" }).isUnlocked("anyone"), true);
-  assert.equal(new UnlockGate({ secret: "" }).lockedManually, false);
+  g.unlock(); // !unlock: 코드는 쓰지 않고 바로 푼다
+  assert.equal(g.lockedManually, false);
+  g.unlock(); // 이미 열린 상태에서도 해를 끼치지 않는다
+  assert.equal(g.lockedManually, false);
 });
 
 test("비밀값 가리기", () => {

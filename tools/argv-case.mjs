@@ -712,8 +712,7 @@ const PROGRAMS = {
     return { [name]: { calls: calls(dir).map((r) => ({ role: FAKE_ROLE[r.role] ?? `모르는 역할(${r.role})`, argv: r.argv, stdin: r.stdin })) } };
   },
 
-  async "role-env-names"({ useFake, calls, say, schedule }, _options, security) {
-    await say(`!잠금해제 ${security.totpAt(process.env.TOTP_SECRET, security.totpCounter())}`, "300"); // 봇이 잠겨 있으므로 먼저 푼다
+  async "role-env-names"({ useFake, calls, say, schedule }) {
     const one = async (script, run, role) => {
       const dir = useFake(script);
       await run();
@@ -742,28 +741,26 @@ const PROGRAMS = {
       ["도움말", {}], ["작업", { 내용: " 할 일 " }], ["검토", { 내용: "할 일" }], ["상태", {}], ["중단", {}], ["사용량", {}], ["맥락", {}],
       ["요약", {}], ["요약", { 남길내용: "결정만" }], ["초기화", {}], ["초기화", { 범위: "all" }],
       ["예약", { 언제: "평일 09:00", 작업: "할 일" }, "추가"], ["예약", {}, "목록"], ["예약", { 번호: 3 }, "삭제"],
-      ["시스템", {}], ["보안", {}], ["잠금해제", { 코드: " 123456 " }], ["잠금", {}], ["기기", {}], ["없는명령", {}],
+      ["시스템", {}], ["보안", {}], ["잠금해제", {}], ["잠금", {}], ["기기", {}], ["없는명령", {}],
     ];
     const korean = [
       "!도움말", "!검토 할 일", "!예약 평일 09:00 할 일", "!예약 목록", "!예약 삭제 3", "!맥락", "!컨텍스트", "!요약 남길 내용", "!사용량", "!상태",
       "!시스템", "!보안", "!중단", "!취소", "!초기화", "!초기화 전체", "!초기화 모두", "!기기", "!기기 추가 서버 user@host", "!기기 삭제 서버",
-      "!잠금", "!잠금해제 123456", "!해제 123456", "!help", "!없는명령 그대로", "느낌표 없는 글",
+      "!잠금", "!잠금해제", "!해제", "!help", "!없는명령 그대로", "느낌표 없는 글",
     ];
     return {
-      [COMMAND_CASES[0]]: bot.slashCommands({ totp: false, remote: false }),
-      [COMMAND_CASES[1]]: bot.slashCommands({ totp: true, remote: true }),
+      [COMMAND_CASES[0]]: bot.slashCommands({ remote: false }),
+      [COMMAND_CASES[1]]: bot.slashCommands({ remote: true }),
       [COMMAND_CASES[2]]: slash.map(([name, input, sub = null]) => ({ 명령: name, 하위: sub, 입력: input, 글: bot.slashToText(name, (key) => input[key], sub) })),
       [COMMAND_CASES[3]]: Object.fromEntries(korean.map((text) => [text, bot.normalizeCommand(text)])),
     };
   },
 
-  async "env-names"({ useFake, calls, say }, _options, security) {
-    // 잠금 비밀값을 주었으므로 봇이 잠겨 있다. 지금 시각의 코드로 먼저 푼다.
-    const unlocked = await say(`!잠금해제 ${security.totpAt(process.env.TOTP_SECRET, security.totpCounter())}`, "300");
+  async "env-names"({ useFake, calls, say }) {
     const dir = useFake({ owner: [{ text: "작업을 마쳤습니다." }] });
     await say(TASKS.work, "300");
     const got = calls(dir);
-    if (got.length !== 1) throw new Error(`가짜 Claude가 한 번 불려야 하는데 ${got.length}번 불렸다 (잠금 해제의 답: ${JSON.stringify(unlocked)})`);
+    if (got.length !== 1) throw new Error(`가짜 Claude가 한 번 불려야 하는데 ${got.length}번 불렸다`);
     return { env: got[0].env };
   },
 

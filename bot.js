@@ -10,7 +10,7 @@
  * - 진행 상황 표시: 오너가 지금 무엇을 하는지 상태 메시지 하나를 고쳐 가며 보여주고,
  *                   작업이 길어지면 봇이 먼저 작업 진행 상황을 새 메시지로 올림
  * - 채팅 승인(선택): 허용 목록에 없는 명령을 디스코드 버튼으로 허용·거부
- * - 보안: !lock 응급 잠금(명령·작업·예약 멈추고 인증 앱 코드로만 해제), 비밀값 가리기, 작업 폴더 위치 검사, 샌드박스(선택)
+ * - 보안: !lock 응급 잠금(명령·작업·예약 멈추고 !unlock으로 코드 없이 해제), 비밀값 가리기, 작업 폴더 위치 검사, 샌드박스(선택)
  * - 역할별 권한: 오너(쓰기 가능) · 리뷰어(읽기 전용) · 중재자(읽기 전용)
  * - 검토: 오너가 작업하면 리뷰어가 확인하고, 지적이 있으면 오너가 고침.
  *         오너가 반박하면 리뷰어가 그 반박에 답함.
@@ -56,7 +56,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  isInside, UnlockGate, base32Decode, childEnv, countAlerts, forbiddenExtraArgs, gitLineEndingConfig, gitSafety, isLooseFile, redactSecrets, sandboxSettings,
+  isInside, UnlockGate, childEnv, countAlerts, forbiddenExtraArgs, gitLineEndingConfig, gitSafety, isLooseFile, redactSecrets, sandboxSettings,
   tightenFiles, unsafeGitConfig, workingDirProblems,
   AUDIT_CHAIN_GENESIS, auditChainOf, auditChainStep, auditLinesOf,
 } from "./security.js";
@@ -498,15 +498,12 @@ const ATTACH_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
 const BESZEL_URL = str("BESZEL_URL");
 
 // ── 보안 ──
-// 인증 앱 코드 잠금: 평시에는 명령어·작업이 코드 없이 바로 실행된다. !lock(응급 브레이크)만 잠가 두고,
-// !unlock 6자리코드로 풀 때까지 하던 작업·예약·명령을 멈춘다. 이 잠긴 상태는 lock.json에 남아 재시작해도 유지된다.
-// 디스코드 계정이 털렸을 때 !lock 한 번으로 봇을 즉흥 정지시킬 수 있다. (npm run setup 으로 만들기)
-const TOTP_SECRET = str("TOTP_SECRET").toUpperCase().replace(/\s/g, "");
-// 오토타 가드: 보안 신호를 받아 기준표대로 좁힌다 (L1 기록 → L2 경고 → L3 좁힘 → L4 자동 잠금).
+// 응급 브레이크: 평시에는 명령어·작업이 코드 없이 바로 실행된다. !lock(응급 브레이크)만 잠가 두고,
+// !unlock 으로 풀 때까지 하던 작업·예약·명령을 멈춘다. 이 잠긴 상태는 lock.json에 남아 재시작해도 유지된다.
+// 디스코드 계정이 털렸을 때 !lock 한 번으로 봇을 즉흥 정지시킬 수 있다.
+// 오토타 가드: 보안 신호를 받아 기준표대로 좁힌다 (L1 기록 → L2 경고 → L3 좁힘 → L4 동결).
 // 끄면(L1 기록만) 신호는 계속 audit.log에 남기지만 자동 조치는 하지 않는다.
 const AUTOGUARD = bool("AUTOGUARD", true);
-// 채팅 승인에서 '허용'을 누를 때도 코드를 물어봄 (TOTP_SECRET이 있을 때만)
-const APPROVAL_TOTP = bool("APPROVAL_TOTP", true);
 // 디스코드에 올리는 글에서 토큰·키 모양의 문자열을 가림
 const REDACT_SECRETS = bool("REDACT_SECRETS", true);
 // 셸 명령을 샌드박스 안에서 실행 (macOS, Linux, WSL2만. 윈도우에서는 안 됨)
@@ -518,15 +515,14 @@ const ALLOW_RISKY_WORKING_DIR = bool("ALLOW_RISKY_WORKING_DIR", false);
 // 재시작 보안 점검 결과를 보낼 채널 (비우면 로그만 — 콘솔 + audit.log)
 const SECURITY_CHANNEL_ID = str("SECURITY_CHANNEL_ID");
 // 원격 기기 관리: 등록한 다른 기기(우분투 데스크탑 등)에 ssh로 접속해 작업 (on | off, 기본 off)
-// 켜면 디스코드 계정 하나로 등록한 모든 기기를 조작할 수 있게 되므로,
-// 인증 앱 코드 잠금과 채팅 승인이 함께 켜져 있어야만 켤 수 있다.
+// 켜면 디스코드 계정 하나로 등록한 모든 기기를 조작할 수 있게 되므로, 채팅 승인이 켜져 있어야만 켤 수 있다.
 const REMOTE = bool("REMOTE", false);
 const REMOTE_MAX_HOSTS = 20;
 
-// lock.json을 읽은 뒤(아래)에서 만든다. 재사용 방지 카운터·실패 기록을 파일에 남겨 재시작해도 이어진다.
+// lock.json을 읽은 뒤(아래)에서 만든다. !lock으로 잠긴 상태는 파일에 남아 재시작해도 이어진다.
 export let unlockGate;
-// 봇 자신의 토큰과 TOTP 비밀값은 모양과 상관없이 그대로 찾아 가린다
-const OWN_SECRETS = [TOKEN, TOTP_SECRET].filter((v) => v && v.length >= 12);
+// 봇 자신의 토큰은 모양과 상관없이 그대로 찾아 가린다
+const OWN_SECRETS = [TOKEN].filter((v) => v && v.length >= 12);
 const redactText = (t) => {
   let out = redactSecrets(t);
   for (const v of OWN_SECRETS) out = out.split(v).join("[가림: 봇 비밀값]");
@@ -644,9 +640,6 @@ if (!["skip", "queue"].includes(SCHEDULE_OVERLAP)) {
   fail(`SCHEDULE_OVERLAP '${SCHEDULE_OVERLAP}'는 쓸 수 없습니다. skip 또는 queue를 쓰세요.`);
 }
 if (REMOTE) {
-  if (!TOTP_SECRET) {
-    fail("REMOTE=on은 인증 앱 코드 잠금(TOTP_SECRET)이 있어야 켤 수 있습니다. 디스코드 계정이 도용됐을 때 등록한 기기 전부가 위험해지기 때문입니다. npm run setup 으로 먼저 만드세요.");
-  }
   if (!APPROVALS) fail("REMOTE=on은 채팅 승인(APPROVALS=on)이 있어야 켤 수 있습니다. 다른 기기에서 실행하는 명령은 하나하나 승인을 받습니다.");
   if (SANDBOX) fail("REMOTE=on과 SANDBOX=true는 함께 쓸 수 없습니다. 샌드박스가 ssh 키와 네트워크를 막기 때문입니다.");
   const open = splitTools(ALLOWED_TOOLS).filter((t) => isAnyBash(t) || mentionsRemote((t.match(/^Bash\((.*)\)$/) || [])[1]?.replace(/:\*$/, " *")));
@@ -672,18 +665,6 @@ try {
 }
 
 // ── 보안 설정 검사 ──
-if (TOTP_SECRET) {
-  try {
-    if (base32Decode(TOTP_SECRET).length < 10) throw new Error("너무 짧습니다");
-  } catch (e) {
-    fail(`TOTP_SECRET이 올바르지 않습니다 (${e.message}). npm run setup 으로 새로 만드세요.`);
-  }
-} else {
-  console.warn(
-    "[권장] TOTP_SECRET이 없습니다. 디스코드 계정이 털리면 그 사람이 이 봇으로 PC에 작업을 시킬 수 있어요. " +
-      "npm run setup 으로 인증 앱 잠금을 켜세요.",
-  );
-}
 
 {
   const envFile = path.join(CONFIG_DIR, ".env");
@@ -845,7 +826,7 @@ function writeLog(level, msg) {
     /* 로그 기록 실패는 무시 */
   }
 }
-const log = {
+export const log = {
   info: (m) => writeLog("INFO", m),
   warn: (m) => writeLog("WARNING", m),
   error: (m, e) => writeLog("ERROR", e ? `${m}\n${e.stack || e}` : m),
@@ -925,17 +906,23 @@ function saveAuditSeal() {
   auditHead = active.head;
   auditCount = active.count;
   auditRotated = rotated && rotated.count > 0 ? { count: rotated.count, head: rotated.head } : null;
-  auditTampered = broken.length > 0 || Boolean(seal?.tamperedAt);
-  auditTamperedAt = broken.length > 0 ? new Date().toISOString() : String(seal?.tamperedAt || "");
+  // tamperedAt은 "지금 체인이 끊긴 상태"만 뜻한다: 체인이 깨끗이 확인되면 예전 경고를 해소한 것으로 본다 (오탐 자동 해제)
+  auditTampered = broken.length > 0;
+  auditTamperedAt = broken.length > 0 ? (seal?.tamperedAt ? String(seal.tamperedAt) : new Date().toISOString()) : "";
   auditChainReady = true;
   saveAuditSeal();
   if (broken.length > 0) console.error(`[보안] 감사 로그 무결성 경고: ${broken.join(", ")}의 체인이 저장된 봉인과 다릅니다. 봇 밖에서 바뀌었을 수 있습니다.`);
+  else if (seal?.tamperedAt) console.warn(`[보안] 감사 로그 무결성: 예전 변조 경고(${seal.tamperedAt})는 해소됨 — 체인이 봉인과 맞아 기록을 정리했어요.`);
 }
 
 function extendAuditChain(line) {
   if (!auditChainReady) return;
-  auditHead = auditChainStep(auditHead, line, auditKey);
-  auditCount += 1;
+  // 다중줄 메시지는 파일에 물리 줄로 기록되므로 체인도 줄 단위로 진행시킨다
+  // (재시작 때 auditLinesOf로 다시 쪼개 계산하는 값과 항상 같아야 변조 오탐이 안 난다)
+  for (const l of auditLinesOf(line)) {
+    auditHead = auditChainStep(auditHead, l, auditKey);
+    auditCount += 1;
+  }
   saveAuditSeal();
 }
 
@@ -1315,7 +1302,7 @@ export const schedules = loadJson(SCHEDULES_FILE, []);
 const LOCK_FILE = path.join(STATE_DIR, "lock.json");
 // 파일이 깨져 알 수 없으면 멈춘 것으로 본다 (잠근 줄 아는데 예약이 도는 것보다 낫다).
 // 깨진 파일은 브레이크 기록이 지워졌다는 뜻일 수도 있으니 잠긴 것으로 본다 (보안 안전 기준: 응급 브레이크는 fail-safe).
-// 코드로 !unlock 하면 새 기록이 생겨 복구된다. 파일이 처음부터 없으면(새 설치) 잠기지 않는다.
+// !unlock 하면 새 기록이 생겨 복구된다. 파일이 처음부터 없으면(새 설치) 잠기지 않는다.
 // 깨진 흔적은 오토타 가드에도 남긴다 (L2 알림: 잠긴 것으로 간주 중 + 원인 확인 권유).
 let lockFileBroken = false;
 try {
@@ -1326,47 +1313,38 @@ try {
 let lockFileData = loadJson(LOCK_FILE, {}, { schedules_paused: true, locked_manually: true });
 let schedulesPaused = lockFileData?.schedules_paused === true;
 export const areSchedulesPaused = () => schedulesPaused;
-// 인증 앱 코드 잠금: 재사용 방지 카운터와 실패·잠금 기록을 lock.json에 남겨 재시작해도 이어진다.
-// (풀린 세션은 메모리에만 둔다. 평시에는 잠그지 않으므로 재시작 뒤에도 명령은 항상 잠기지 않고 실행된다 — !lock으로 잠갔을 때만 lock.json의 locked_manually가 재시작 뒤에도 잠김을 이어 간다.)
-unlockGate = new UnlockGate({
-  secret: TOTP_SECRET,
-  state: lockFileData?.auth,
-  onChange: () => writeLockFile({}),
-});
+// 응급 브레이크 잠금 상태: !lock으로 잠기면 lock.json에 남아 재시작해도 이어진다.
+// (평시에는 잠그지 않으므로 재시작 뒤에도 명령은 항상 잠기지 않고 실행된다 — !lock으로 잠갔을 때만 lock.json의 locked_manually가 재시작 뒤에도 잠김을 이어 간다.)
+unlockGate = new UnlockGate();
 // !lock으로 잠긴 채 껐다면 켜진 뒤에도 잠긴다 (응급 브레이크는 재시작으로 녹지 않는다).
 if (lockFileData?.locked_manually === true) unlockGate.lockAll();
 
 // ── 비상 정지(EP): 동결 → 밀폐 → 보존 → 알림 (!긴급 / !emergency) ──
-// 동결은 메모리 플래그(명령·작업·예약 정지). 밀폐는 lock.json의 emergency 기록 — 코드 잠금(TOTP)이 켜진 경우에만
-// 재시작해도 이어지고, 해제·종료는 인증 앱 코드만 쓴다. TOTP가 꺼져 있으면 동결만 하고 재시작하면 풀린다
-// (잠그면 오너도 코드로 못 푸므로 — 오토타 가드 L4의 동결 조건과 같은 이유).
+// 동결은 메모리 플래그(명령·작업·예약 정지). 밀폐는 lock.json의 emergency 기록으로 재시작해도 이어진다.
+// 해제·종료는 !긴급 해제로 한다 (코드는 쓰지 않는다).
 let emergencyActive = false; // 동결 중인지 (재시작하면 거짓 — 단, lock.json의 emergency 기록이 있으면 복원된다)
 let emergencyInfo = null; // { at, by, reason, stopped, snapshot } — 발생 기록 (해제할 때 사건 리포트에 씀)
-// 비상 정지로 껐다면 켜진 뒤에도 비상 정지다 (lock.json의 emergency 기록 — 코드 잠금이 켜진 경우에만 씀).
+// 비상 정지로 껐다면 켜진 뒤에도 비상 정지다 (lock.json의 emergency 기록).
 if (lockFileData?.emergency && typeof lockFileData.emergency === "object") {
   emergencyActive = true;
   emergencyInfo = lockFileData.emergency;
-  log.warn(`비상 정지(EP) 복원: ${emergencyInfo?.at || "?"} 발생(계기: ${emergencyInfo?.reason || "?"}) — 명령·작업·예약 정지 상태 유지 (!긴급 해제 인증앱코드로 풀 수 있음)`);
+  log.warn(`비상 정지(EP) 복원: ${emergencyInfo?.at || "?"} 발생(계기: ${emergencyInfo?.reason || "?"}) — 명령·작업·예약 정지 상태 유지 (!긴급 해제로 풀 수 있음)`);
 }
 
-// ── 오토타 가드: 보안 신호 → L1 기록 / L2 경고 / L3 좁힘 / L4 자동 잠금 ──
+// ── 오토타 가드: 보안 신호 → L1 기록 / L2 경고 / L3 좁힘 / L4 동결 ──
 //AUTOGUARD=false면 신호 기록만 하고 자동 조치는 하지 않는다 (autoguard.js 참고).
 let discordClient = null; // ClientReady에서 채움 — SECURITY_CHANNEL_ID 알림 전송에 씀
 export const autoguard = new AutoGuard({
   enabled: AUTOGUARD,
-  totpEnabled: Boolean(TOTP_SECRET),
   actions: {
     notify: (text) => postSecurityNotice(text),
     narrow: () => {
-      log.warn("오토타 가드: L3 좁힘 적용 — 위험 승인에 코드 강제, 예약 작업 제한 (재시작하면 풀림)");
-    },
-    lock: (by) => {
-      engageLock(by || "autoguard");
+      log.warn("오토타 가드: L3 좁힘 적용 — 예약 작업 제한 (재시작하면 풀림)");
     },
     freeze: (reason) => {
       log.error(`오토타 가드: 동결 — ${reason} (명령·작업·예약 정지, 재시작하면 풀림)`);
     },
-    // ⑥ 한계 도달: 자동 잠금·동결 조치가 세 번 다 실패하면 비상 정지(EP)로 넘어간다 (동결+보존+알림)
+    // ⑥ 한계 도달: 동결 조치가 세 번 다 실패하면 비상 정지(EP)로 넘어간다 (동결+보존+알림)
     onLimit: async (name, message) => {
       log.warn(`오토타 가드: 조치(${name})가 세 번 다 실패 — 비상 정지(EP)를 발동합니다: ${message}`);
       await engageEmergency("autoguard", `오토타 가드 조치 실패 한계(${name})`);
@@ -1409,12 +1387,12 @@ export const setShutdownRequest = (fn) => {
   requestShutdown = typeof fn === "function" ? fn : null;
 };
 function writeLockFile(extra) {
-  const next = { ...(lockFileData && typeof lockFileData === "object" ? lockFileData : {}), ...extra, auth: unlockGate.exportState() };
+  const next = { ...(lockFileData && typeof lockFileData === "object" ? lockFileData : {}), ...extra };
   lockFileData = next;
   try {
     saveJson(LOCK_FILE, next);
   } catch (e) {
-    log.warn(`인증 상태를 저장하지 못했어요: ${e?.message || e}`);
+    log.warn(`잠금 상태를 저장하지 못했어요: ${e?.message || e}`);
   }
 }
 function setSchedulesPaused(v, by = "") {
@@ -4240,7 +4218,7 @@ export function dueSchedules(date = new Date()) {
 }
 
 const REMOTE_OFF_TEXT =
-  "원격 기기 관리가 꺼져 있어요. 켜려면 `.env`에 `REMOTE=on`을 넣으세요. 인증 앱 코드 잠금(`TOTP_SECRET`)과 채팅 승인(`APPROVALS=on`)이 함께 켜져 있어야 해요. 자세한 내용은 docs/remote-access.md의 \"봇으로 다른 기기 관리하기\"를 보세요.";
+  "원격 기기 관리가 꺼져 있어요. 켜려면 `.env`에 `REMOTE=on`을 넣으세요. 채팅 승인(`APPROVALS=on`)이 함께 켜져 있어야 해요. 자세한 내용은 docs/remote-access.md의 \"봇으로 다른 기기 관리하기\"를 보세요.";
 
 /** !host add|del 처리. 답장할 문자열을 돌려준다. */
 export function handleHostCmd(authorId, arg) {
@@ -4713,7 +4691,7 @@ const KO_COMMANDS = {
   // 대구 교통 (BIS) · 날씨
   버스: "!bus", 지하철: "!subway", 지하철역: "!subway", 교통: "!transit", 날씨: "!weather",
   집: "!home", 정류장: "!stops", 지정정류장: "!stops",
-  // 비상 정지(EP) — !emergency(발동) · !emergency release 코드(해제) · !emergency stop 코드(종료)
+  // 비상 정지(EP) — !emergency(발동) · !emergency release(해제) · !emergency stop(종료)
   긴급: "!emergency",
 };
 const KO_SUBCOMMANDS = {
@@ -4771,7 +4749,7 @@ const userOpt = (name, description, required = true) => ({ type: OPT_USER, name,
 const roleOpt = (name, description, required = true) => ({ type: OPT_ROLE, name, description, required });
 const noteOpt = { type: OPT_INTEGER, name: "번호", description: "기억 목록의 번호", required: true, min_value: 1 };
 
-export function slashCommands({ totp = !!TOTP_SECRET, remote = REMOTE } = {}) {
+export function slashCommands({ remote = REMOTE } = {}) {
   const list = [
     { name: "도움말", description: "명령어 목록과 쓰는 법을 보여줘요" },
     { name: "작업", description: AGENT_BACKEND === "local" ? "로컬 모델에게 일을 맡겨요 (그냥 메시지를 보내는 것과 같아요)" : "Claude에게 일을 맡겨요 (그냥 메시지를 보내는 것과 같아요)", options: [textOpt("내용", "시킬 일")] },
@@ -4989,12 +4967,10 @@ export function slashCommands({ totp = !!TOTP_SECRET, remote = REMOTE } = {}) {
       ],
     },
   ];
-  if (totp) {
-    list.push(
-      { name: "잠금해제", description: "인증 앱 코드로 봇 잠금을 풀어요 (코드와 답은 나만 보여요)", options: [textOpt("코드", "인증 앱의 6자리 코드")] },
-      { name: "잠금", description: "봇을 바로 잠가요 (디스코드 계정이 털린 것 같을 때)" },
-    );
-  }
+  list.push(
+    { name: "잠금해제", description: "봇 잠금을 코드 없이 바로 풀어요" },
+    { name: "잠금", description: "봇을 바로 잠가요 (디스코드 계정이 털린 것 같을 때)" },
+  );
   if (remote) list.push({ name: "기기", description: "등록한 다른 기기의 목록과 상태를 보여줘요" });
   return list;
 }
@@ -5109,7 +5085,7 @@ export function slashToText(name, opt, sub = null) {
     }
     case "시스템": return "!system";
     case "보안": return "!security";
-    case "잠금해제": return `!unlock ${String(opt("코드")).trim()}`;
+    case "잠금해제": return "!unlock";
     case "잠금": return "!lock";
     case "기기": return "!hosts";
     case "서버관리": {
@@ -5229,16 +5205,12 @@ const HELP_CARD = new Card({
       value: "`!맥락` 대화 길이 · `!요약 [남길 내용]` 요약하고 새로 이어가기\n`!초기화` 대화 처음부터 · `!초기화 전체` 중재 내용까지 지우기\n`!기억` 대화가 바뀌어도 기억하는 것 보기 · `!기억 수정 번호 내용` · `!기억 삭제 번호`",
     },
     { name: "📋 확인", value: `\`!상태\` 설정과 작업 상태 · \`!모델\` 지금 쓰는 모델\n\`!사용량\` ${USAGE_LABEL} · \`!시스템\` PC 상태 · \`!보안\` 보안 점검 · \`!도움말\` 이 목록` },
-    ...(TOTP_SECRET
-      ? [
-          {
-            name: "🔒 잠금",
-            value:
-              `\`!잠금\` 명령어·작업·예약 멈추기(응급) · \`!잠금해제 인증앱코드\` 풀기(\`!unlock\`도 됨) · 평시엔 명령어가 코드 없이 실행돼요\n` +
-              "비상: `!긴급` 비상 정지(EP) · `!긴급 해제 코드` 풀기 · `!긴급 종료 코드` 봇 끄기",
-          },
-        ]
-      : []),
+    {
+      name: "🔒 잠금",
+      value:
+        "`!잠금` 명령어·작업·예약 멈추기(응급) · `!잠금해제` 코드를 없이 바로 풀기(`!unlock`도 됨) · 평시엔 명령어가 코드 없이 실행돼요\n" +
+        "비상: `!긴급` 비상 정지(EP) · `!긴급 해제` 풀기 · `!긴급 종료` 봇 끄기",
+    },
     ...(REMOTE
       ? [{ name: "🖥️ 다른 기기", value: "`!기기` 목록과 상태 · `!기기 추가 이름 사용자@주소` 등록 · `!기기 삭제 이름` 삭제\n일은 말로 시키면 돼요 (명령마다 승인)" }]
       : []),
@@ -5364,7 +5336,7 @@ export function statusReport(cid) {
       },
       {
         name: "보안",
-        value: `코드 잠금 ${TOTP_SECRET ? `켬${APPROVAL_TOTP && APPROVALS ? " (승인에도 코드)" : ""}` : "끔"} · 비밀값 가리기 ${onOff(REDACT_SECRETS)} · 샌드박스 ${onOff(SANDBOX)}`,
+        value: `비밀값 가리기 ${onOff(REDACT_SECRETS)} · 샌드박스 ${onOff(SANDBOX)}`,
       },
       ...(GUEST_CHAT ? [{ name: "다른 사용자", value: `기본 대화 켬 (도구·파일·기억 없음, 하루 ${GUEST_DAILY_LIMIT || "무제한"}회)` }] : []),
     ],
@@ -5456,8 +5428,7 @@ export function settingsSummary() {
     `  업데이트         ${UPDATE_CHANNEL_ID ? `켬 (${UPDATE_INTERVAL_HOURS}시간마다)` : "끔"}`,
     `  알림             상태 표시 ${onOff(PROGRESS)} · 작업 진행 상황 ${PROGRESS && PROGRESS_REPORT_SEC ? `${PROGRESS_REPORT_SEC}초마다` : "끔"} · 역할별 이름 ${onOff(PERSONAS)}`,
     `  검토             ${REVIEW_MODE} (중재자 ${ARBITER_MODE})`,
-    `  보안             코드 잠금 ${onOff(!!TOTP_SECRET)} · 채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)} · 재시작 점검 ${SECURITY_CHANNEL_ID ? "채널 보고" : "로그만"} · 오토타 가드 ${onOff(AUTOGUARD)}`,
-    ...(TOTP_SECRET ? [] : ["  ⚠ 코드 잠금이 꺼져 있어요. 디스코드 계정이 도용되면 그 사람이 봇을 쓸 수 있습니다."]),
+    `  보안             채팅 승인 ${onOff(APPROVALS)} · 다른 기기 관리 ${onOff(REMOTE)} · 샌드박스 ${onOff(SANDBOX)} · 재시작 점검 ${SECURITY_CHANNEL_ID ? "채널 보고" : "로그만"} · 오토타 가드 ${onOff(AUTOGUARD)}`,
     "  설정 바꾸기: npm run setup    설명과 함께 보기: npm run setup -- --show",
     "  끄려면 Ctrl+C",
     "──────────────────────────────────────",
@@ -5473,15 +5444,13 @@ export function securityReport(now = Date.now()) {
   const loose = isLooseFile(ENV_FILE);
   const checks = [
     ok(
-      unlockGate.enabled,
-      unlockGate.lockedManually
-        ? "인증 앱 코드 잠금: 켜짐 · 지금 !잠금 걸린 상태 (명령어·작업·예약이 멈춰 있어요 — !잠금해제 코드로 풀기)"
-        : "인증 앱 코드 잠금: 켜짐 (평시엔 명령어·작업이 코드 없이 실행돼요 · !잠금으로 응급 정지)",
-      "인증 앱 코드 잠금: 꺼짐. 디스코드 계정이 도용되면 그 사람이 봇을 쓸 수 있어요. `npm run setup`으로 켜세요.",
+      !unlockGate.lockedManually,
+      "응급 브레이크: 평시 열림 (평시엔 명령어·작업이 코드 없이 실행돼요 · !잠금으로 응급 정지)",
+      "응급 브레이크: 지금 !잠금 걸린 상태 (명령어·작업·예약이 멈춰 있어요 — !잠금해제로 풀기)",
     ),
     ok(REDACT_SECRETS, "비밀값 가리기: 켜짐", "비밀값 가리기: 꺼짐. 토큰이나 키가 답변에 그대로 올라올 수 있어요."),
     APPROVALS
-      ? ok(unlockGate.enabled && APPROVAL_TOTP, "채팅 승인: 켜짐, 허용할 때 코드도 확인", "채팅 승인: 켜짐, 코드 확인 없음. '허용' 한 번이면 작업 폴더 밖의 명령도 실행돼요.")
+      ? "✅ 채팅 승인: 켜짐 (허용 목록에 없는 명령은 [허용] [거부] 버튼으로 물어봐요)"
       : "✅ 채팅 승인: 꺼짐 (허용 목록에 없는 명령은 거부)",
     ok(!anyBash, `셸 명령: ${tools.some((t) => t.startsWith("Bash(")) ? "정해 둔 명령만 허용" : "쓸 수 없음"}`, "셸 명령: 모든 명령 허용. 꼭 필요한 명령만 `Bash(명령 *)` 꼴로 허용하세요."),
     SANDBOX
@@ -5513,12 +5482,11 @@ export function securityReport(now = Date.now()) {
       : "✅ 감사 로그 무결성: 확인됨 (HMAC-SHA256 체인 · 재시작해도 검증)",
     ...(emergencyActive
       ? [
-          `🚨 비상 정지(EP) 진행 중 — ${emergencyInfo?.at || "?"} 발생(계기: ${emergencyInfo?.reason || "?"}) — 명령·작업·예약 정지 상태` +
-            (unlockGate.enabled ? " — `!긴급 해제 인증앱코드`로 풀 수 있어요" : " — 코드 잠금이 꺼져 있어 재시작하면 풀려요"),
+          `🚨 비상 정지(EP) 진행 중 — ${emergencyInfo?.at || "?"} 발생(계기: ${emergencyInfo?.reason || "?"}) — 명령·작업·예약 정지 상태 — \`!긴급 해제\`로 풀 수 있어요`,
         ]
       : []),
-    ...(autoguard.frozen ? ["🧊 오토타 가드: 동결 중 — 명령·작업·예약 정지 (치명 신호가 떴는데 코드 잠금이 꺼져 있어요. 재시작하면 풀림)"] : []),
-    ...(autoguard.narrowed ? ["⚠️ 오토타 가드: 좁힘 적용 중 — 위험 승인에 코드 강제·예약 작업 제한 (재시작하면 풀림)"] : []),
+    ...(autoguard.frozen ? ["🧊 오토타 가드: 동결 중 — 명령·작업·예약 정지 (치명 신호가 떴어요. 재시작하면 풀림)"] : []),
+    ...(autoguard.narrowed ? ["⚠️ 오토타 가드: 좁힘 적용 중 — 예약 작업 제한 (재시작하면 풀림)"] : []),
     ...(GUEST_CHAT ? ["➖ 게스트 대화: 켬 (도구·파일·기억·서버 관리 없음)"] : []),
     ...(AUTOMOD ? [`✅ 자동 모더레이션: 켬 (초대 링크 ${AUTOMOD_BLOCK_INVITES ? "차단" : "허용"} · 도배 ${AUTOMOD_SPAM_COUNT || "끔"} · 타임아웃 ${AUTOMOD_TIMEOUT_MIN}분)`] : []),
   ];
@@ -5537,7 +5505,7 @@ export function securityReport(now = Date.now()) {
       [alerts.stranger, "허용되지 않은 사람이 봇에 말을 건 횟수"],
       [alerts.unlockFail, "잠금 해제 실패"],
       [alerts.lockedRequest, "잠긴 상태에서 온 요청"],
-      [alerts.approvalFail, "승인 버튼·코드 거부"],
+      [alerts.approvalFail, "승인 버튼 거부"],
     ];
     const hit = items.filter(([n]) => n > 0);
     suspicious = hit.length > 0;
@@ -5545,7 +5513,7 @@ export function securityReport(now = Date.now()) {
       name: "최근 24시간",
       value: suspicious
         ? `${hit.map(([n, label]) => `${label} ${n}회`).join(" · ")}\n` +
-          `본인이 한 일이 아니라면 ${unlockGate.enabled ? "`!잠금`으로 잠그고 " : ""}디스코드 비밀번호를 바꾸세요. 자세한 기록은 \`audit.log\`에 있어요.`
+          `본인이 한 일이 아니라면 \`!잠금\`으로 잠그고 디스코드 비밀번호를 바꾸세요. 자세한 기록은 \`audit.log\`에 있어요.`
         : "수상한 시도 없음",
     });
   }
@@ -5581,9 +5549,10 @@ export function isPlatformLimitWarn(w) {
 }
 
 /**
- * 일부러 고른 설정 ⚠️: 오너가 일부러 끈 것 때문에 나오는 안내 (예: 채팅 승인에서 코드 확인 끔 — APPROVAL_TOTP=false).
+ * 일부러 고른 설정 ⚠️: 오너가 일부러 끈 것 때문에 나오는 안내.
  * 표시는 계속 ⚠️이지만 '위험 지속' 연속 횟수에는 넣지 않는다 — 고친 게 아니라 일부러 둔 것이라,
  * 넣으면 재시작할 때마다 승격해서(2회 알림·3회 좁힘·4회 자동 잠금) 오너가 원한 '계속 열림'을 가드가 잠근다.
+ * (코드 잠금 시절의 '채팅 승인에서 코드 확인 끔' 안내가 마지막 예시 — 지금은 나오는 안내가 없어도 호환을 위해 남긴다.)
  */
 export function isChosenSettingWarn(w) {
   return /채팅 승인: 켜짐, 코드 확인 없음/.test(String(w ?? ""));
@@ -5787,12 +5756,12 @@ export async function handleGuestMessage(msg, text, attachments = []) {
   return msg.reply(R(answer) + suffix);
 }
 
-// 잠긴 상태에서 온 메시지를 보관해 두고, 코드를 치는 그 자리에서 풀고 바로 실행한다 (사용자별 최신 메시지, 10분 보관)
+// 잠긴 상태에서 온 메시지를 보관해 두고, !unlock을 치는 그 자리에서 풀고 바로 실행한다 (사용자별 최신 메시지, 10분 보관)
 const pendingUnlock = new Map(); // authorId → { msg, at }
 const PENDING_UNLOCK_MS = 10 * 60_000;
 
 /**
- * 응급 브레이크(!lock)를 건다. !lock 명령과 오토타 가드 L4가 함께 쓴다.
+ * 응급 브레이크(!lock)를 건다. !lock 명령이 쓴다 (오토타 가드 L4는 더 이상 쓰지 않고 동결로 대응한다).
  * 명령·작업·예산을 한꺼번에 막고 lock.json에 남겨 재시작해도 잠긴 채로 시작한다.
  * by: 잠근 사람/주체 (사용자 ID 또는 "autoguard"). 돌려주는 값: 중단시킨 하던 작업 수.
  */
@@ -5800,7 +5769,7 @@ function engageLock(by) {
   unlockGate.lockAll(); // 지금부터 명령·작업·예산을 모두 막는다
   writeLockFile({ locked_manually: true }); // 재시작해도 잠긴 채로 시작한다 (응급 브레이크는 재시작으로 녹지 않는다)
   lockEpoch++; // 차례를 기다리던 작업도 시작되지 않게 한다 (시작할 때 이 번호가 달라졌는지 본다)
-  pendingUnlock.clear(); // 코드를 기다리던 보관 메시지도 버린다 (다시 잠갔으므로 실행하지 않는다)
+  pendingUnlock.clear(); // !unlock을 기다리던 보관 메시지도 버린다 (다시 잠갔으므로 실행하지 않는다)
   // 하던 작업도 모두 멈춘다 (도용한 사람이 시켜 둔 작업이 잠근 뒤에도 계속 돌지 않게)
   const stopped = running.size;
   for (const [c, child] of running) {
@@ -5862,9 +5831,9 @@ function takeEmergencySnapshot(reason, by) {
 /**
  * 비상 정지(EP) 발동: 동결 → 밀폐 → 보존 → 알림. 수동(!긴급)과 자동(오토타 가드 ⑥ 한계)이 함께 쓴다.
  * - 동결: 명령·작업·예약 정지 (메모리 플래그 — 게이트가 막는다). 하던 작업은 중단한다.
- * - 밀폐: lock.json에 emergency 기록 — 코드 잠금(TOTP)이 켜진 경우에만 (꺼져 있으면 동결만, 재시작하면 풀림).
+ * - 밀폐: lock.json에 emergency 기록 — 재시작해도 이어진다.
  * - 보존: 포렌식 스냅샷(takeEmergencySnapshot). 알림: SECURITY_CHANNEL_ID 채널, 채널이 죽으면 콘솔 + audit.log.
- * 해제는 TOTP 코드만(!긴급 해제 코드). 프로세스는 끄지 않는다 — !긴급 종료(별개 명령)가 최종 스위치다.
+ * 해제는 !긴급 해제(코드 없음). 프로세스는 끄지 않는다 — !긴급 종료(별개 명령)가 최종 스위치다.
  * by: 누른 사람/주체. reason: 계기. 돌려주는 값: { stopped, snapshot, again }.
  */
 async function engageEmergency(by, reason) {
@@ -5872,7 +5841,7 @@ async function engageEmergency(by, reason) {
   emergencyActive = true;
   emergencyInfo = { at: new Date().toISOString(), by: String(by), reason: String(reason), stopped: 0, snapshot: "" };
   lockEpoch++; // 차례를 기다리던 작업도 시작되지 않게 한다
-  pendingUnlock.clear(); // 코드를 기다리던 보관 메시지도 버린다 (비상 정지 뒤에는 실행하지 않는다)
+  pendingUnlock.clear(); // 보관했던 메시지도 버린다 (비상 정지 뒤에는 실행하지 않는다)
   // 하던 작업도 모두 멈춘다 (동결: 작업 정지)
   const stopped = running.size;
   for (const [c, child] of running) {
@@ -5881,19 +5850,17 @@ async function engageEmergency(by, reason) {
   }
   for (const [c, m] of locks) if (m.locked) cancelled.add(c);
   emergencyInfo.stopped = stopped;
-  if (unlockGate.enabled) setSchedulesPaused(true, `emergency:${by}`); // 예약 정지 (코드 잠금이 켜진 경우에만 영속)
-  log.warn(`비상 정지(EP): ${by} — 계기: ${reason} (하던 작업 ${stopped}개 중단, 명령·예약 정지${unlockGate.enabled ? ", lock.json에 emergency 기록" : ", 코드 잠금 꺼짐 — 재시작하면 풀림"})`);
+  setSchedulesPaused(true, `emergency:${by}`); // 예약 정지 (lock.json에 남아 재시작해도 이어짐)
+  log.warn(`비상 정지(EP): ${by} — 계기: ${reason} (하던 작업 ${stopped}개 중단, 명령·예약 정지, lock.json에 emergency 기록)`);
   emergencyInfo.snapshot = takeEmergencySnapshot(reason, by) || ""; // 보존 (audit.log에 위 줄이 포함된 상태로 복사)
-  if (unlockGate.enabled) writeLockFile({ emergency: { ...emergencyInfo } }); // 밀폐 (재시작해도 이어짐 — 코드 잠금이 켜진 경우만)
+  writeLockFile({ emergency: { ...emergencyInfo } }); // 밀폐 (재시작해도 이어짐)
   // 알림 (채널이 죽으면 postSecurityNotice가 로그로 받침 — 그래도 실패하면 여기서 한 번 더 받침)
   const notice = [
     "🚨 [비상 정지(EP)] — 명령·작업·예약을 멈췄어요.",
     `-# 계기: ${reason} · 누른 사람: ${by}`,
     stopped ? `-# 하던 작업 ${stopped}개도 멈췄어요.` : "",
     emergencyInfo.snapshot ? `-# 포렌식 스냅샷: ${emergencyInfo.snapshot}` : "",
-    unlockGate.enabled
-      ? "-# 해제: `!긴급 해제 인증앱코드` — 풀 때 사건 리포트를 자동으로 올려요."
-      : "-# 코드 잠금이 꺼져 있어 동결만 했어요 — 봇을 재시작하면 풀려요.",
+    "-# 해제: `!긴급 해제` — 풀 때 사건 리포트를 자동으로 올려요.",
     "-# 본인이 한 일이 아니라면 계정 도용 의심: 비밀번호 변경·2단계 인증·토큰 리셋 (런북: docs/security.md).",
   ]
     .filter(Boolean)
@@ -5907,43 +5874,26 @@ async function engageEmergency(by, reason) {
 }
 
 /**
- * 비상 정지(EP) 해제: 인증 앱 코드만 쓴다. 코드가 맞으면 동결을 풀고 emergency 기록을 지운다.
+ * 비상 정지(EP) 해제: 코드는 쓰지 않는다. 동결을 풀고 emergency 기록을 지운다.
  * 예약 작업은 !잠금이 아직 풀리지 않은 게 아니면 다시 켜지 않는다(잠금은 별개 브레이크).
  * 해제하면 사건 리포트(발생 시각·계기·멈춘 작업·스냅샷 위치·해제 시각)를 보안 채널에 자동으로 올린다.
  */
-async function releaseEmergency(msg, cid, code) {
+async function releaseEmergency(msg, cid) {
   if (!emergencyActive) return msg.reply("🔓 지금 비상 정지 상태가 아니예요. 명령은 평소처럼 동작해요.");
-  if (!unlockGate.enabled) {
-    return msg.reply("🚨 코드 잠금이 꺼져 있어 비상 정지(EP)를 코드로 풀 수 없어요 — 봇을 재시작하면 풀려요.");
-  }
-  if (!/^\d{6}$/.test(code)) {
-    return msg.reply("사용법: `!긴급 해제 123456` — 인증 앱의 6자리 코드. 코드가 맞으면 비상 정지를 풀고 사건 리포트를 올려요.");
-  }
-  await msg.deleteSource?.().catch(() => {}); // 코드가 채팅에 남지 않게 (서버 채널에서만 가능, DM은 디스코드가 허용하지 않음)
-  const r = unlockGate.check(msg.authorId, code);
-  if (!r.ok) {
-    log.warn(`비상 정지 해제 실패(${r.reason}): user=${msg.authorId} channel=${cid}`);
-    autoguard.observe("unlockFail", { reason: r.reason, user: msg.authorId, channel: cid }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
-    if (r.reason === "blocked") {
-      return msg.reply(`⛔ 코드를 여러 번 틀려서 ${Math.ceil(r.retryMs / 60000)}분 뒤에 다시 시도할 수 있어요. 직접 시도한 게 아니라면 디스코드 계정이 털린 것일 수 있으니 비밀번호를 바꾸세요.`);
-    }
-    if (r.reason === "reused") return msg.reply("이미 쓴 코드예요. 인증 앱에 새 코드가 나오면 그걸로 다시 보내 주세요.");
-    return msg.reply("코드가 맞지 않아요. 인증 앱의 6자리 코드를 `!긴급 해제 123456`처럼 보내 주세요.");
-  }
   // 해제: 동결 풀기 + emergency 기록 지우기 + (잠금이 안 열려 있으면) 예약 다시 켜기 + 사건 리포트
   const info = emergencyInfo || {};
   emergencyActive = false;
   emergencyInfo = null;
   writeLockFile({ emergency: null }); // lock.json의 emergency 기록을 지운다 (재시작해도 풀린 채로 시작)
   if (!unlockGate.lockedManually) setSchedulesPaused(false, `emergency-release:${msg.authorId}`);
-  log.info(`비상 정지 해제: user=${msg.authorId} (인증 앱 코드)`);
+  log.info(`비상 정지 해제: user=${msg.authorId}`);
   await msg.reply("🔓 비상 정지를 풀었어요. 사건 리포트를 보안 채널에 올릴게요.");
   const report = [
     "📋 [비상 정지 사건 리포트]",
     `-# 발생: ${info.at || "?"} · 계기: ${info.reason || "?"} · 누른 사람: ${info.by || "?"}`,
     typeof info.stopped === "number" && info.stopped ? `-# 동결하면서 멈춘 작업: ${info.stopped}개` : "",
     info.snapshot ? `-# 포렌식 스냅샷: ${info.snapshot}` : "-# 포렌식 스냅샷: 만들지 못했어요.",
-    `-# 해제: ${new Date().toISOString()} · user=${msg.authorId} (인증 앱 코드)`,
+    `-# 해제: ${new Date().toISOString()} · user=${msg.authorId}`,
     "-# 신호 기록은 `audit.log`·`!보안`에 있어요. 원인이 확인되지 않았으면 계정 도용 런북(비밀번호 변경·2단계 인증·토큰 리셋)을 계속하세요.",
   ]
     .filter(Boolean)
@@ -5956,33 +5906,16 @@ async function releaseEmergency(msg, cid, code) {
 }
 
 /**
- * !긴급 종료(!emergency stop): TOTP 전용 프로세스 종료. EP 동결과 별개 — 봇 프로세스를 우아하게 껐다 켜기 전까지 멈춘다.
+ * !긴급 종료(!emergency stop): 프로세스 종료. EP 동결과 별개 — 봇 프로세스를 우아하게 껐다 켜기 전까지 멈춘다.
  * 동결(메모리)과 달리 프로세스를 끝내므로, 계정을 못 만지고 동결도 신뢰하기 어려울 때의 최종 스위치다.
- * 코드가 맞으면: 하던 작업 중단 → 연결 정리 → 종료 (사람이 다시 켜기 전까지 자동 재시작 없음).
+ * 종료: 하던 작업 중단 → 연결 정리 → 종료 (사람이 다시 켜기 전까지 자동 재시작 없음).
  */
-async function emergencyStop(msg, cid, code) {
-  if (!unlockGate.enabled) {
-    return msg.reply("🛑 코드 잠금이 꺼져 있어 `!긴급 종료`를 쓸 수 없어요 — PC에서 관리 메뉴(manage.bat stop, 리눅스는 ./manage.sh)로 멈춰 주세요.");
-  }
-  if (!/^\d{6}$/.test(code)) {
-    return msg.reply("사용법: `!긴급 종료 123456` — 인증 앱의 6자리 코드. 코드가 맞으면 봇이 우아하게 종료해요. 종료 후에는 사람이 다시 켜기 전까지 멈춰요.");
-  }
-  await msg.deleteSource?.().catch(() => {}); // 코드가 채팅에 남지 않게
-  const r = unlockGate.check(msg.authorId, code);
-  if (!r.ok) {
-    log.warn(`긴급 종료 실패(${r.reason}): user=${msg.authorId} channel=${cid}`);
-    autoguard.observe("unlockFail", { reason: r.reason, user: msg.authorId, channel: cid }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
-    if (r.reason === "blocked") {
-      return msg.reply(`⛔ 코드를 여러 번 틀려서 ${Math.ceil(r.retryMs / 60000)}분 뒤에 다시 시도할 수 있어요. 직접 시도한 게 아니라면 디스코드 계정이 털린 것일 수 있으니 비밀번호를 바꾸세요.`);
-    }
-    if (r.reason === "reused") return msg.reply("이미 쓴 코드예요. 인증 앱에 새 코드가 나오면 그걸로 다시 보내 주세요.");
-    return msg.reply("코드가 맞지 않아요. 인증 앱의 6자리 코드를 `!긴급 종료 123456`처럼 보내 주세요.");
-  }
-  log.warn(`긴급 종료: user=${msg.authorId} (인증 앱 코드 확인) — 우아하게 종료합니다`);
+async function emergencyStop(msg, cid) {
+  log.warn(`긴급 종료: user=${msg.authorId} — 우아하게 종료합니다`);
   await msg.reply("🛑 종료합니다. 잠시 뒤 꺼지고, 사람이 다시 켜기 전까지 멈춰 있어요.").catch(() => {});
   // 최선의 노력: 종료 전에 보안 채널에 남긴다 (3초 넘기면 포기 — 종료가 우선)
   await Promise.race([
-    postSecurityNotice(`🛑 [긴급 종료] user=${msg.authorId}가 인증 앱 코드로 \`!긴급 종료\`를 실행했어요. 봇이 방금 종료합니다 — 사람이 다시 켜기 전까지 멈춰요.`).catch(() => {}),
+    postSecurityNotice(`🛑 [긴급 종료] user=${msg.authorId}가 \`!긴급 종료\`를 실행했어요. 봇이 방금 종료합니다 — 사람이 다시 켜기 전까지 멈춰요.`).catch(() => {}),
     sleep(3000),
   ]).catch(() => {});
   if (requestShutdown) requestShutdown("emergency-stop");
@@ -6012,31 +5945,25 @@ async function runHeldMessage(msg) {
 export async function handleMessage(msg) {
   const cid = msg.channelId;
   if (IGNORED_CHANNEL_IDS.has(String(cid ?? "")) || IGNORED_CHANNEL_IDS.has(String(msg.channel?.parentId ?? ""))) return;
-  // 오토타 가드 동결: 치명 신호가 떴는데 코드 잠금이 꺼져 있으면 명령·작업을 멈춘다 (재시작하면 풀림)
+  // 오토타 가드 동결: 치명 신호가 떴으면 명령·작업을 멈춘다 (재시작하면 풀림)
   if (autoguard.frozen) {
     log.warn(`동결 상태에서 요청 거부: user=${msg.authorId} channel=${cid}`);
     return msg.reply(
-      "🧊 봇이 동결했어요 — 치명 신호가 감지됐는데 코드 잠금이 꺼져 있어 자동 잠금 대신 동결했습니다. 명령·작업·예약을 멈췄고 봇을 재시작하면 풀려요. " +
-        "PC에서 관리 메뉴(manage.bat stop)로 멈춘 뒤 설정을 고치고(TOTP 켜기 등) 다시 켜 주세요.",
+      "🧊 봇이 동결했어요 — 치명 신호가 감지돼 명령·작업·예약을 멈췄어요. 봇을 재시작하면 풀려요. " +
+        "본인이 한 일이 아니라면 PC에서 관리 메뉴(manage.bat stop)로 멈춘 뒤 설정을 확인하고 다시 켜 주세요.",
     );
   }
   // 비상 정지(EP): !긴급 명령 빼고 전부 거부 — 명령·작업·예약 정지 (해제·종료 명령은 잠긴 상태에서도 동작해야 하니 아래 핸들러로 보낸다)
   if (emergencyActive && !/^!\s*(emergency(\s|$)|긴급(\s|$))/i.test(String(msg.text ?? ""))) {
     log.warn(`비상 정지 상태에서 요청 거부: user=${msg.authorId} channel=${cid}`);
     return msg.reply(
-      unlockGate.enabled
-        ? "🚨 봇이 비상 정지(EP) 상태예요 — 명령·작업·예약을 멈췄어요. 해제: `!긴급 해제 인증앱코드`(인증 앱의 6자리 코드). 원인을 모른다면 런북(비밀번호 변경·2단계 인증·토큰 리셋)부터 확인하세요."
-        : "🚨 봇이 비상 정지(EP) 상태예요 — 명령·작업·예약을 멈췄어요. 코드 잠금이 꺼져 있어 코드로 풀 수 없어요 — 봇을 재시작하면 풀려요.",
+      "🚨 봇이 비상 정지(EP) 상태예요 — 명령·작업·예약을 멈췄어요. 해제: `!긴급 해제`. 원인을 모른다면 런북(비밀번호 변경·2단계 인증·토큰 리셋)부터 확인하세요.",
     );
   }
   const epoch = lockEpoch; // 이 요청을 받은 뒤에 !잠금이 있었는지 알아보려고 적어 둔다
   let text = normalizeCommand(msg.text); // 한국어 명령(!검토 등)을 영어 명령으로
   const attachments = msg.attachments || [];
-  // 잠금 해제 코드(!unlock 명령·!긴급 해제·!긴급 종료와 6자리만 보낸 메시지)는 로그에 남기지 않는다
-  const logText = text
-    .replace(/^(!unlock)\s+\S+/, "$1 ***")
-    .replace(/^(!emergency (?:release|stop))\s+\S+/, "$1 ***")
-    .replace(/^\d{6}$/, "***");
+  const logText = text;
   log.info(
     `요청: user=${msg.authorId} channel=${cid} text=${JSON.stringify(R(logText).slice(0, 200))}` +
       (attachments.length ? ` 첨부=${attachments.length}` : ""),
@@ -6045,118 +5972,70 @@ export async function handleMessage(msg) {
   const isOwner = ALLOWED_USER_IDS.has(String(msg.authorId));
   if (!isOwner) return handleGuestMessage(msg, text, attachments);
 
-  // ── 비상 정지(EP) ── (코드 잠금 앞에 둔다: 해제·종료 명령은 잠긴 상태에서도 동작해야 하기 때문)
+  // ── 비상 정지(EP) ── (잠금 명령 앞에 둔다: 해제·종료 명령은 잠긴 상태에서도 동작해야 하기 때문)
   if (text === "!emergency" || text.startsWith("!emergency ")) {
     const rest = text.slice("!emergency".length).trim();
     if (!rest) {
       // !긴급 — 비상 정지(EP) 발동: 동결 → 밀폐 → 보존 → 알림
       if (emergencyActive) {
-        return msg.reply("🚨 이미 비상 정지(EP) 상태예요. 해제: `!긴급 해제 인증앱코드`.");
+        return msg.reply("🚨 이미 비상 정지(EP) 상태예요. 해제: `!긴급 해제`.");
       }
       const r = await engageEmergency(`user=${msg.authorId}`, "수동 !긴급");
       return msg.reply(
         "🚨 비상 정지(EP)했어요. 명령·작업·예약을 멈췄어요." +
           (r.stopped ? ` 하던 작업 ${r.stopped}개도 멈췄어요.` : "") +
-          (unlockGate.enabled
-            ? " lock.json에 emergency 기록을 남겼어요 — `!긴급 해제 인증앱코드`로 풀 수 있어요."
-            : " 코드 잠금이 꺼져 있어 동결만 했어요 — 봇을 재시작하면 풀려요.") +
+          " lock.json에 emergency 기록을 남겼어요 — `!긴급 해제`로 풀 수 있어요." +
           (r.snapshot ? `\n-# 포렌식 스냅샷: ${r.snapshot}` : "") +
           "\n-# 본인이 한 일이 아니라면 계정 도용 의심: 비밀번호 변경·2단계 인증·토큰 리셋을 하세요.",
       );
     }
-    if (rest === "release" || rest.startsWith("release ")) return releaseEmergency(msg, cid, rest.slice("release".length).trim());
-    if (rest === "stop" || rest.startsWith("stop ")) return emergencyStop(msg, cid, rest.slice("stop".length).trim());
+    if (rest === "release" || rest.startsWith("release ")) return releaseEmergency(msg, cid);
+    if (rest === "stop" || rest.startsWith("stop ")) return emergencyStop(msg, cid);
     return msg.reply(
-      "사용법: `!긴급` 비상 정지(EP) · `!긴급 해제 코드` 풀기 · `!긴급 종료 코드` 봇 종료 — 소유자 전용이고, 해제·종료는 인증 앱 코드가 필요해요.",
+      "사용법: `!긴급` 비상 정지(EP) · `!긴급 release` 풀기 · `!긴급 stop` 봇 종료 — 소유자 전용이에요.",
     );
   }
 
   if (text === "!help" || text === "!도움말") return msg.reply(HELP_CARD);
 
-  // ── 인증 앱 코드 잠금 ──
-  if (!unlockGate.enabled && (text === "!lock" || text === "!unlock" || text.startsWith("!unlock "))) {
-    // 잠금을 쓰지 않는데 잠금 명령이 오면, Claude에게 작업으로 넘기지 않고 켜는 법을 알려준다
-    return msg.reply("인증 앱 코드 잠금을 쓰고 있지 않아요. 켜려면 봇 폴더의 관리 메뉴(manage.bat, 리눅스는 ./manage.sh)에서 설치·설정 도우미를 실행해 코드 잠금을 켠 뒤 봇을 다시 켜세요. (`npm run setup`도 같아요)");
+  // ── 잠금/잠금 해제 (응급 브레이크) ──
+  // 평시에는 명령어·작업이 코드 없이 실행된다. !lock으로 전부 멈추고, !unlock으로 코드를 없이 푼다.
+  if (text === "!lock" || text.startsWith("!lock ")) {
+    if (emergencyActive) return msg.reply("🚨 이미 비상 정지(EP) 상태예요. `!긴급 해제`로 먼저 풀어 주세요.");
+    if (unlockGate.lockedManually) return msg.reply("🔒 이미 잠금 상태예요. `!잠금해제` (또는 `!unlock`)로 풀 수 있어요.");
+    const stopped = engageLock(`user=${msg.authorId}`); // 계정 도용이 의심될 때 바로 쓰는 명령이라, 지금부터 명령·작업·예약을 모두 막는다
+    return msg.reply(
+      `🔒 잠갔어요.${stopped ? ` 하던 작업 ${stopped}개도 멈췄어요.` : ""} 명령어와 예약 작업도 \`!잠금해제\` (또는 \`!unlock\`)로 풀 때까지 실행하지 않아요 — 코드는 없어요.`,
+    );
   }
-  if (unlockGate.enabled) {
-    if (text === "!lock") {
-      const stopped = engageLock(`user=${msg.authorId}`); // 계정 도용이 의심될 때 바로 쓰는 명령이라, 지금부터 명령·작업·예약을 모두 막는다
-      return msg.reply(
-        `🔒 잠갔어요.${stopped ? ` 하던 작업 ${stopped}개도 멈췄어요.` : ""} 명령어와 예약 작업도 \`!잠금해제 인증앱코드\`로 풀 때까지 실행하지 않아요.`,
-      );
-    }
-    if (text === "!unlock" || text.startsWith("!unlock ")) {
-      // 코드가 채팅에 남지 않게 지운다 (서버 채널에서만 가능, DM은 디스코드가 허용하지 않음)
-      await msg.deleteSource?.().catch(() => {});
-      const code = text.slice("!unlock".length).trim();
-      const r = unlockGate.unlock(msg.authorId, code);
-      if (r.ok) {
-        log.info(`잠금 해제: user=${msg.authorId}`);
-        writeLockFile({ locked_manually: false });
-        const wasPaused = schedulesPaused;
-        setSchedulesPaused(false, msg.authorId);
-        await msg.reply(
-          `🔓 풀었어요. 다 쓰면 \`!잠금\`으로 바로 잠글 수 있어요.` +
-            (wasPaused && schedules.length
-              ? `\n-# 멈춰 있던 예약 작업 ${schedules.length}개가 다시 실행돼요. 본인이 만든 것이 맞는지 \`!예약 목록\`으로 확인하세요.`
-              : ""),
-        );
-        await runHeldMessage(msg); // 잠길 때 보관했던 메시지가 있으면 바로 실행
-        return;
-      }
-      log.warn(`잠금 해제 실패(${r.reason}): user=${msg.authorId} channel=${cid}`);
-      autoguard.observe("unlockFail", { reason: r.reason, user: msg.authorId, channel: cid }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
-      if (r.reason === "blocked") {
-        return msg.reply(`⛔ 코드를 여러 번 틀려서 ${Math.ceil(r.retryMs / 60000)}분 뒤에 다시 시도할 수 있어요. 직접 시도한 게 아니라면 디스코드 계정이 털린 것일 수 있으니 비밀번호를 바꾸세요.`);
-      }
-      if (r.reason === "reused") return msg.reply("이미 쓴 코드예요. 인증 앱에 새 코드가 나오면 그걸로 다시 보내세요.");
-      return msg.reply("코드가 맞지 않아요. 인증 앱의 6자리 코드를 `!잠금해제 123456`처럼 보내세요.");
-    }
-    // 평시에는 명령을 막지 않는다: !lock으로 잠갔을 때만 보관·코드 받는다
-    if (unlockGate.lockedManually) {
-      // 6자리 숫자만 보냈다면: 잠금 해제 코드로 삼아 그 자리에서 푼다 (보류했던 메시지가 있으면 함께 실행)
-      const trimmed = text.trim();
-      if (/^\d{6}$/.test(trimmed)) {
-        await msg.deleteSource?.().catch(() => {}); // 코드가 채팅에 남지 않게 (서버 채널에서만 가능, DM은 디스코드가 허용하지 않음)
-        const r = unlockGate.unlock(msg.authorId, trimmed);
-        if (r.ok) {
-          log.info(`잠금 해제(현장 코드): user=${msg.authorId}`);
-          writeLockFile({ locked_manually: false });
-          const wasPaused = schedulesPaused;
-          setSchedulesPaused(false, msg.authorId);
-          await msg.reply(
-            `🔓 풀었어요. 다 쓰면 \`!잠금\`으로 바로 잠글 수 있어요.` +
-              (wasPaused && schedules.length
-                ? `\n-# 멈춰 있던 예약 작업 ${schedules.length}개가 다시 실행돼요. 본인이 만든 것이 맞는지 \`!예약 목록\`으로 확인하세요.`
-                : ""),
-          );
-          await runHeldMessage(msg);
-          return;
-        }
-        log.warn(`잠금 해제 실패(${r.reason}): user=${msg.authorId} channel=${cid}`);
-        autoguard.observe("unlockFail", { reason: r.reason, user: msg.authorId, channel: cid }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
-        if (r.reason === "blocked") {
-          return msg.reply(`⛔ 코드를 여러 번 틀려서 ${Math.ceil(r.retryMs / 60000)}분 뒤에 다시 시도할 수 있어요. 직접 시도한 게 아니라면 디스코드 계정이 털린 것일 수 있으니 비밀번호를 바꾸세요.`);
-        }
-        if (r.reason === "reused") return msg.reply("이미 쓴 코드예요. 인증 앱에 새 코드가 나오면 그걸로 다시 보내세요.");
-        return msg.reply("코드가 맞지 않아요. 인증 앱의 6자리 코드를 그냥 보내 주세요 (6자리만 보내면 그 자리에서 풀려요).");
-      }
-      // 이 메시지를 보관한다: 코드를 치는 그 자리에서 풀고 바로 실행해 준다
-      const heldNow = Date.now();
-      for (const [u, p] of pendingUnlock) if (heldNow - p.at > PENDING_UNLOCK_MS) pendingUnlock.delete(u);
-      pendingUnlock.set(msg.authorId, { msg, at: heldNow });
-      log.warn(`잠긴 상태에서 요청 거부·보류(코드 기다림): user=${msg.authorId} channel=${cid}`);
-      autoguard.observe("lockedRequest", { user: msg.authorId, channel: cid }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
-      return msg.reply(
-        "🔒 봇이 잠겨 있어요. 방금 보낸 메시지를 10분 동안 보관할게요 — 인증 앱의 6자리 코드만 보내 주세요. " +
-          "코드를 받으면 잠금을 풀면서 그 메시지를 바로 실행해요. (`!잠금해제 코드`로도 풀 수 있어요)",
-      );
-    }
-    // 잠기지 않았는데 6자리 숫자만 오면: 해제를 기다리던 예전 생각이므로 작업으로 넘기지 않고 알려 준다
-    if (/^\d{6}$/.test(text.trim())) {
-      await msg.deleteSource?.().catch(() => {});
-      return msg.reply("🔓 봇은 지금 잠기지 않아서 코드가 필요 없어요. 하려던 일을 그대로 보내 주세요.");
-    }
+  if (text === "!unlock" || text.startsWith("!unlock ")) {
+    if (!unlockGate.lockedManually) return msg.reply("🔓 잠금 상태가 아니에요. 잠그려면 `!lock`을 쓰세요.");
+    unlockGate.unlock(); // 응급 브레이크를 푼다 (코드 없음)
+    writeLockFile({ locked_manually: false });
+    const wasPaused = schedulesPaused;
+    setSchedulesPaused(false, msg.authorId);
+    log.info(`잠금 해제: user=${msg.authorId} — 명령어·작업·예약 다시 움직임`);
+    await msg.reply(
+      "🔓 풀었어요. 다 쓰면 `!lock`으로 바로 잠글 수 있어요." +
+        (wasPaused && schedules.length
+          ? `\n-# 멈춰 있던 예약 작업 ${schedules.length}개가 다시 실행돼요. 본인이 만든 것이 맞는지 \`!예약 목록\`으로 확인하세요.`
+          : ""),
+    );
+    await runHeldMessage(msg); // 잠길 때 보관했던 메시지가 있으면 바로 실행
+    return;
+  }
+  // 평시에는 명령을 막지 않는다: !lock으로 잠갔을 때만 보관해 두고 !unlock을 기다린다
+  if (unlockGate.lockedManually) {
+    // 이 메시지를 보관한다: !unlock을 치는 그 자리에서 풀고 바로 실행해 준다
+    const heldNow = Date.now();
+    for (const [u, p] of pendingUnlock) if (heldNow - p.at > PENDING_UNLOCK_MS) pendingUnlock.delete(u);
+    pendingUnlock.set(msg.authorId, { msg, at: heldNow });
+    log.warn(`잠긴 상태에서 요청 거부·보류(!unlock 기다림): user=${msg.authorId} channel=${cid}`);
+    autoguard.observe("lockedRequest", { user: msg.authorId, channel: cid }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
+    return msg.reply(
+      "🔒 봇이 잠겨 있어요. 방금 보낸 메시지를 10분 동안 보관할게요 — `!잠금해제` (또는 `!unlock`)를 보내 주세요. " +
+        "풀면 그 메시지를 바로 실행해요.",
+    );
   }
 
   // ── 서버 관리 명령 (소유자 전용) ──
@@ -6787,7 +6666,7 @@ const schedActive = new Map();
 export async function runScheduled(s, send, typing, { status, sendAs, batch = Symbol("batch") } = {}) {
   const cid = String(s.channel_id);
   if (emergencyActive) {
-    // 비상 정지(EP): 예약 작업도 멈춘다 (!긴급 해제 코드로 풀거나 재시작하면 다시 도)
+    // 비상 정지(EP): 예약 작업도 멈춘다 — !긴급으로 풀거나 재시작하면 다시 돈다
     log.warn(`예약 건너뜀: #${s.id} channel=${cid} (비상 정지(EP) — 명령·작업·예약 정지)`);
     return false;
   }
@@ -6797,7 +6676,7 @@ export async function runScheduled(s, send, typing, { status, sendAs, batch = Sy
     return false;
   }
   if (autoguard.frozen) {
-    // 오토타 가드 동결: 치명 신호가 떴는데 코드 잠금이 꺼져 있으면 예약 작업도 멈춘다 (재시작하면 풀림)
+    // 오토타 가드 동결: 치명 신호가 떴으면 예약 작업도 멈춘다 (재시작하면 풀림)
     log.warn(`예약 건너뜀: #${s.id} channel=${cid} (오토타 가드 동결 — 명령·작업·예약 정지)`);
     return false;
   }
@@ -6892,8 +6771,7 @@ async function runScheduledLocked(s, cid, send, typing, status, mine, sendAs) {
 async function start() {
   const {
     Client, GatewayIntentBits, Partials, Events, ChannelType,
-    ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, MessageFlags,
-    ModalBuilder, TextInputBuilder, TextInputStyle, ActivityType,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, MessageFlags, ActivityType,
   } = await import("discord.js");
 
   // 자동 환영·자동 역할·퇴장 기록을 쓸 때만 Server Members Intent를 요청한다
@@ -7014,7 +6892,6 @@ async function start() {
    */
   const askButtons = async (channel, { text: raw, signal }) => {
     const text = R(raw);
-    const needCode = unlockGate.enabled && (APPROVAL_TOTP || autoguard.narrowed); // 오토타 가드 좁힘(L3)이면 위험 승인에 코드를 강제한다
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("approve").setLabel("허용").setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId("deny").setLabel("거부").setStyle(ButtonStyle.Danger),
@@ -7036,14 +6913,14 @@ async function start() {
             return false;
           }
           if (emergencyActive) {
-            await i.reply({ content: "봇이 비상 정지(EP) 상태라 승인할 수 없어요. `!긴급 해제 인증앱코드`로 먼저 풀어 주세요.", flags: MessageFlags.Ephemeral }).catch(() => {});
+            await i.reply({ content: "봇이 비상 정지(EP) 상태라 승인할 수 없어요. `!긴급 해제`로 먼저 풀어 주세요.", flags: MessageFlags.Ephemeral }).catch(() => {});
             return false;
           }
           // 작업 도중에 !lock으로 잠갔으면, 그 뒤에는 '거부'만 누를 수 있다 (평시 잠금 검사는 하지 않는다)
           if (i.customId === "approve" && unlockGate.lockedManually) {
             log.warn(`승인 버튼 거부(잠김): user=${i.user.id} channel=${channel.id}`);
             autoguard.observe("approvalFail", { reason: "locked", user: i.user.id, channel: channel.id }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
-            await i.reply({ content: "봇이 잠겨 있어서 허용할 수 없어요. 채팅에 6자리 코드만 보내거나 `!잠금해제 코드`로 푼 뒤 다시 누르세요.", flags: MessageFlags.Ephemeral }).catch(() => {});
+            await i.reply({ content: "봇이 잠겨 있어서 허용할 수 없어요. `!잠금해제`로 푼 뒤 다시 누르세요.", flags: MessageFlags.Ephemeral }).catch(() => {});
             return false;
           }
           return true;
@@ -7071,51 +6948,7 @@ async function start() {
       collector.on("collect", async (i) => {
         const allow = i.customId === "approve";
         if (!allow) return finish({ allow: false, by: i.user.id }, `🚫 <@${i.user.id}> 님이 거부했어요.`, i);
-        if (!needCode) return finish({ allow: true, by: i.user.id }, `✅ <@${i.user.id}> 님이 허용했어요.`, i);
-
-        // 디스코드 계정만 가진 사람이 '허용'을 누를 수 없게, 인증 앱 코드를 한 번 더 받는다
-        const modalId = `approve-code:${m.id}:${Date.now()}`;
-        const modal = new ModalBuilder().setCustomId(modalId).setTitle("승인 확인").addComponents(
-          new ActionRowBuilder().addComponents(
-            new TextInputBuilder()
-              .setCustomId("code")
-              .setLabel("인증 앱의 6자리 코드")
-              .setStyle(TextInputStyle.Short)
-              .setMinLength(6)
-              .setMaxLength(6)
-              .setRequired(true),
-          ),
-        );
-        try {
-          await i.showModal(modal);
-        } catch (e) {
-          log.warn(`승인 코드 입력창을 띄우지 못함: ${e?.message}`);
-          return;
-        }
-        let sub;
-        try {
-          sub = await i.awaitModalSubmit({ filter: (x) => x.customId === modalId && x.user.id === i.user.id, time: 120_000 });
-        } catch {
-          return; // 입력창을 닫았거나 시간이 지남. 버튼은 그대로 두고 전체 시간 제한에 맡긴다
-        }
-        if (done) {
-          await sub.reply({ content: "이미 끝난 요청이에요.", flags: MessageFlags.Ephemeral }).catch(() => {});
-          return;
-        }
-        const r = unlockGate.check(i.user.id, sub.fields.getTextInputValue("code").trim());
-        if (!r.ok) {
-          log.warn(`승인 코드 실패(${r.reason}): user=${i.user.id} channel=${channel.id}`);
-          autoguard.observe("approvalFail", { reason: r.reason, user: i.user.id, channel: channel.id }).catch((e) => log.warn(`오토타 가드 신호 처리 실패: ${e?.message || e}`));
-          const why =
-            r.reason === "blocked"
-              ? `코드를 여러 번 틀려서 ${Math.ceil(r.retryMs / 60000)}분 동안 막혔어요.`
-              : r.reason === "reused"
-                ? "이미 쓴 코드예요. 새 코드가 나오면 다시 눌러 주세요."
-                : "코드가 맞지 않아요. 다시 눌러서 입력해 주세요.";
-          await sub.reply({ content: why, flags: MessageFlags.Ephemeral }).catch(() => {});
-          return;
-        }
-        finish({ allow: true, by: i.user.id }, `✅ <@${i.user.id}> 님이 코드를 확인하고 허용했어요.`, sub);
+        finish({ allow: true, by: i.user.id }, `✅ <@${i.user.id}> 님이 허용했어요.`, i);
       });
       // 메시지가 지워지는 등으로 수집이 끝나면 거부로 처리
       collector.on("end", () => finish({ allow: false, reason: "closed" }, "🛑 요청이 닫혔어요."));
@@ -7573,7 +7406,7 @@ async function start() {
         })),
         reply: (t) => sendOut((p) => message.reply(p), t),
         send: (t) => sendOut((p) => message.channel.send(p), t),
-        // !unlock 코드가 채팅에 남지 않게 (서버 채널에서 '메시지 관리' 권한이 있을 때만 됨)
+        // (과거: !unlock 코드가 채팅에 남지 않게 지웠음 — 이제 코드가 없어 그대로 둔다)
         deleteSource: () => (message.inGuild() ? message.delete() : Promise.resolve()),
         typing: () => startTyping(message.channel),
         status: (t) => sendStatus(message.channel, t),
@@ -7650,11 +7483,11 @@ async function start() {
     }
     if (emergencyActive) {
       log.warn(`중단 버튼 거부(비상 정지): user=${it.user.id} channel=${it.channelId}`);
-      return it.reply({ content: "봇이 비상 정지(EP) 상태예요 — 하던 작업은 이미 멈췄어요. `!긴급 해제 인증앱코드`로 풀어 주세요.", flags: MessageFlags.Ephemeral });
+      return it.reply({ content: "봇이 비상 정지(EP) 상태예요 — 하던 작업은 이미 멈췄어요. `!긴급 해제`로 풀어 주세요.", flags: MessageFlags.Ephemeral });
     }
     if (unlockGate.lockedManually) {
       log.warn(`중단 버튼 거부(잠김): user=${it.user.id} channel=${it.channelId}`);
-      return it.reply({ content: "봇이 잠겨 있어요. 채팅에 6자리 코드만 보내거나 `!잠금해제 코드`로 푼 뒤 다시 누르세요.", flags: MessageFlags.Ephemeral });
+      return it.reply({ content: "봇이 잠겨 있어요. `!잠금해제` (또는 `!unlock`)로 푼 뒤 다시 누르세요.", flags: MessageFlags.Ephemeral });
     }
     await it.deferUpdate(); // 눌렀다는 것만 알린다. 상태 메시지는 작업이 멈추면서 지워진다
     log.info(`중단 버튼: user=${it.user.id} channel=${it.channelId}`);
@@ -7688,10 +7521,8 @@ async function start() {
       const opt = (n) => it.options.get(n)?.value ?? "";
       const text = slashToText(it.commandName, opt, it.options.getSubcommand(false));
       if (!text) return await it.reply({ content: "알 수 없는 명령이거나 내용이 비어 있어요.", flags: MessageFlags.Ephemeral });
-      // 잠금 해제 코드와 그 결과는 다른 사람에게 보이지 않게 한다
-      const secret = it.commandName === "잠금해제";
       const isTask = it.commandName === "작업" || it.commandName === "검토";
-      await it.deferReply(secret ? { flags: MessageFlags.Ephemeral } : {});
+      await it.deferReply();
       const channel = it.channel ?? (await client.channels.fetch(it.channelId).catch(() => null));
       // 슬래시 명령의 답장 창구는 15분만 쓸 수 있다. 오래 걸리는 작업은 먼저 받았다고 답하고, 결과는 채널에 올린다.
       const started = Date.now();
@@ -7701,8 +7532,8 @@ async function start() {
         const what = it.commandName === "검토" ? "🔍 검토 요청" : "📝 요청";
         await it.editReply(`**${what}**\n>>> ${clip(R(String(opt("내용"))), 1800)}`);
       }
-      // 답장 자리를 쓴 뒤에 올릴 곳: 잠금 해제의 답은 나만 보이게, 그 밖에는 채널에 (채널을 모르면 답장에 이어서)
-      const more = secret ? (p) => it.followUp({ ...p, flags: MessageFlags.Ephemeral }) : channel ? (p) => channel.send(p) : (p) => it.followUp(p);
+      // 답장 자리를 쓴 뒤에 올릴 곳: 채널을 알면 채널에, 못 알면 답장에 이어서 올린다
+      const more = channel ? (p) => channel.send(p) : (p) => it.followUp(p);
       const out = async (t) => {
         if (first && Date.now() - started < 14 * 60_000) {
           first = false;
@@ -7725,7 +7556,7 @@ async function start() {
         send: out,
         deleteSource: () => Promise.resolve(),
         typing: () => (channel ? startTyping(channel) : () => {}),
-        ...(channel && !secret
+        ...(channel
           ? {
               status: (t) => sendStatus(channel, t),
               ask: (req) => askButtons(channel, req),

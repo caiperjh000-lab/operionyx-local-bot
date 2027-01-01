@@ -1,17 +1,15 @@
 // 스트림 방식의 시간 제한과 !잠금을 가짜 Claude로 끝까지 돌려 본다 (OPX 0-2b).
-// test/stream-path.test.js와 같은 가짜 Claude 대본을 쓰지만, 시간 제한을 10초로 줄이고 인증 앱 코드 잠금을 켠 봇이 필요해서 따로 둔다.
+// test/stream-path.test.js와 같은 가짜 Claude 대본을 쓰지만, 시간 제한을 10초로 줄이고 응급 브레이크(!lock) 시험이 필요해서 따로 둔다.
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { base32Encode, totpAt, totpCounter } from "../security.js";
 import { fakeClaudeBin } from "../tools/fake-bin.mjs";
 
 const FAKE = fakeClaudeBin("fake-claude-session.cjs");
 const skip = FAKE ? false : "가짜 Claude 실행 파일을 만들 수 없음 (윈도우는 Node 25.5 이상 필요)";
-const SECRET = base32Encode(Buffer.from("stream-timeout-test-key"));
 const LIMIT_MS = 10_000; // TIMEOUT_SEC (느린 자동 확인에서도 가짜 Claude와 자식 · 손자가 다 뜰 만큼)
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bot-stream-timeout-"));
@@ -30,7 +28,7 @@ Object.assign(process.env, {
   CLAUDE_BIN: FAKE || process.execPath,
   STATE_DIR: path.join(tmp, "state"),
   WORKING_DIR: ws,
-  TOTP_SECRET: SECRET,
+  TOTP_SECRET: "", // 코드 잠금은 전부 제거됨 — 남은 값이 있어도 시험에 영향 없게 빈 값으로 고정
   REVIEW_MODE: "command",
   PERSONAS: "false",
   PROGRESS: "true",
@@ -78,7 +76,6 @@ async function until(check, ms, what) {
   assert.fail(`${ms}ms 안에 일어나지 않음: ${what}`);
 }
 
-const base = totpCounter();
 let seq = 0;
 const result = (text) => ({ type: "result", subtype: "success", is_error: false, result: text, session_id: `t-${seq}`, num_turns: 1, usage: {} });
 const askFor = (id, command) => ({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: "Bash", input: { command } } });
@@ -107,7 +104,8 @@ function channel(actions, { ask } = {}) {
 before(async () => {
   if (skip) return;
   const c = channel([]);
-  await c.say(`!잠금해제 ${totpAt(SECRET, base - 1)}`);
+  await c.say("!잠금"); // 응급 브레이크를 건다 (코드는 없다)
+  await c.say("!잠금해제"); // 코드 없이 바로 푼다
   assert.match(c.posted(), /풀었어요/);
 });
 

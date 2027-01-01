@@ -6,7 +6,6 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { spawnSync } from "node:child_process";
-import { totpAt, totpCounter } from "../security.js";
 import {
   applyEnv, checkDiscord, createAsker, describeSettings, envValue, expandHome, inviteUrl, mask, parseIds, parseYesNo, prepareWorkingDir, readEnv, runWizard, saveEnv,
   tokenProblem,
@@ -83,7 +82,6 @@ test("처음 설정: 물음에 답하면 .env가 만들어진다", async () => {
   const botDir = tmp();
   const home = tmp();
   fs.writeFileSync(path.join(botDir, ".env.example"), "# 봇 토큰\nDISCORD_BOT_TOKEN=\nALLOWED_USER_IDS=\nWORKING_DIR=\nREVIEW_MODE=command\nPROGRESS_REPORT_SEC=120\nMODEL=\n");
-  const now = Date.now();
   const s = script([
     "잘못된토큰", TOKEN, // 토큰: 한 번 틀리고 다시
     "제현", "123456789012345678", // 사용자 ID: 한 번 틀리고 다시
@@ -92,14 +90,11 @@ test("처음 설정: 물음에 답하면 .env가 만들어진다", async () => {
     "10", "60", // 알림 간격: 너무 짧음 → 60
     "", // 검토 방식 기본
     "", // 역할별 이름 끔
-    "y", // 코드 잠금 켬
-    "000000", // 틀린 코드
-    (screen) => totpAt(/키: ([A-Z2-7]+)/.exec(screen)[1], totpCounter(now)), // 화면에 나온 키로 만든 맞는 코드
     "y", // 채팅 승인
     "y", // 다른 기기
     "", // 저장
   ]);
-  const updates = await runWizard(s.io, {}, readEnv(fs.readFileSync(path.join(botDir, ".env.example"), "utf8")), { botDir, home, platform: "linux", now: () => now });
+  const updates = await runWizard(s.io, {}, readEnv(fs.readFileSync(path.join(botDir, ".env.example"), "utf8")), { botDir, home, platform: "linux" });
   assert.equal(s.left(), 0, "대본을 모두 씀");
   assert.equal(updates.DISCORD_BOT_TOKEN, TOKEN);
   assert.equal(updates.ALLOWED_USER_IDS, "123456789012345678");
@@ -107,7 +102,6 @@ test("처음 설정: 물음에 답하면 .env가 만들어진다", async () => {
   assert.equal(updates.PROGRESS_REPORT_SEC, "60");
   assert.equal(updates.REVIEW_MODE, "command");
   assert.equal(updates.PERSONAS, "false");
-  assert.match(updates.TOTP_SECRET, /^[A-Z2-7]{32}$/);
   assert.equal(updates.APPROVALS, "true");
   assert.equal(updates.REMOTE, "true");
   const screen = s.out.join("\n");
@@ -115,15 +109,12 @@ test("처음 설정: 물음에 답하면 .env가 만들어진다", async () => {
   assert.match(screen, /토큰 꼴이 아니에요/);
   assert.ok(screen.includes(`토큰을 받았어요 (${TOKEN.length}자)`), "가려서 받은 토큰이 들어갔는지 길이로 알려줌");
   assert.match(screen, /숫자로만 된/);
-  assert.match(screen, /코드가 맞지 않아요/);
-  assert.match(screen, /확인됐어요/);
   assert.equal(s.asked.find(([q]) => q.includes("토큰: "))[1], true, "토큰은 가려서 입력받음");
   assert.equal(s.asked.find(([q]) => q.includes("사용자 ID"))[1], false);
 
   const file = saveEnv(botDir, updates);
   const saved = readEnv(fs.readFileSync(file, "utf8"));
   assert.equal(saved.DISCORD_BOT_TOKEN, TOKEN);
-  assert.equal(saved.TOTP_SECRET, updates.TOTP_SECRET);
   assert.equal(saved.REMOTE, "true");
   assert.match(fs.readFileSync(file, "utf8"), /^# 봇 토큰\n/, "예시 파일의 설명을 그대로 가져옴");
   assert.equal(fs.existsSync(path.join(botDir, ".env.bak")), false, "처음이면 백업 없음");
@@ -134,12 +125,11 @@ test("다시 설정: 지금 값을 기본으로 보여주고, 엔터만 치면 �
   const botDir = tmp();
   const home = tmp();
   const work = path.join(home, "proj");
-  const before = `DISCORD_BOT_TOKEN=${TOKEN}\nALLOWED_USER_IDS=123456789012345678\nWORKING_DIR=${work}\nMODEL=sonnet\nTOTP_SECRET=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP\nAPPROVALS=true\nREMOTE=true\nREVIEW_MODE=always\n`;
+  const before = `DISCORD_BOT_TOKEN=${TOKEN}\nALLOWED_USER_IDS=123456789012345678\nWORKING_DIR=${work}\nMODEL=sonnet\nAPPROVALS=true\nREMOTE=true\nREVIEW_MODE=always\n`;
   fs.writeFileSync(path.join(botDir, ".env"), before);
-  const s = script(["", "", "", "", "", "", "", "", "", "", ""]);
+  const s = script(["", "", "", "", "", "", "", "", "", ""]);
   const updates = await runWizard(s.io, readEnv(before), { PROGRESS_REPORT_SEC: "120" }, { botDir, home, platform: "linux" });
   assert.equal("DISCORD_BOT_TOKEN" in updates, false, "토큰은 그대로 두면 건드리지 않음");
-  assert.equal("TOTP_SECRET" in updates, false, "잠금 비밀값도 그대로");
   assert.equal(updates.ALLOWED_USER_IDS, "123456789012345678");
   assert.equal(updates.WORKING_DIR, work);
   assert.equal(updates.REVIEW_MODE, "always");
@@ -147,35 +137,25 @@ test("다시 설정: 지금 값을 기본으로 보여주고, 엔터만 치면 �
   assert.equal(updates.REMOTE, "true");
   const screen = s.out.join("\n");
   assert.equal(screen.includes(TOKEN), false);
-  assert.equal(screen.includes("JBSWY3DPEHPK3PXP"), false, "잠금 비밀값도 화면에 보여주지 않음");
   saveEnv(botDir, updates);
   const after = readEnv(fs.readFileSync(path.join(botDir, ".env"), "utf8"));
   assert.equal(after.DISCORD_BOT_TOKEN, TOKEN);
   assert.equal(after.MODEL, "sonnet", "묻지 않은 항목은 그대로");
-  assert.equal(after.TOTP_SECRET, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP");
   assert.equal(fs.readFileSync(path.join(botDir, ".env.bak"), "utf8"), before, "이전 설정을 백업");
 });
 
-test("코드 잠금과 채팅 승인이 없으면 다른 기기 관리는 묻지 않고 끈다", async () => {
+test("채팅 승인이 없으면 다른 기기 관리는 묻지 않고 끈다", async () => {
   const home = tmp();
-  const s = script([TOKEN, "123456789012345678", "", "", "", "", "", "n", "n", ""]);
+  const s = script([TOKEN, "123456789012345678", "", "", "", "", "", "n", ""]);
   const updates = await runWizard(s.io, { REMOTE: "true" }, {}, { botDir: tmp(), home, platform: "linux" });
   assert.equal(updates.REMOTE, "false");
   assert.equal(updates.APPROVALS, "false");
-  assert.equal("TOTP_SECRET" in updates, false);
-  assert.match(s.out.join("\n"), /둘 다 켜져 있어야/);
+  assert.match(s.out.join("\n"), /채팅 승인이 켜져 있어야/);
   assert.equal(s.asked.some(([q]) => q.includes("다른 기기 관리를 켤까요")), false);
 });
 
-test("코드를 세 번 틀리면 잠금을 켜지 않는다 (잠겨서 못 쓰는 일을 막음)", async () => {
-  const s = script([TOKEN, "123456789012345678", "", "", "", "", "", "y", "111111", "222222", "333333", "n", ""]);
-  const updates = await runWizard(s.io, {}, {}, { botDir: tmp(), home: tmp(), platform: "linux" });
-  assert.equal("TOTP_SECRET" in updates, false);
-  assert.match(s.out.join("\n"), /코드 잠금은 켜지 않았어요/);
-});
-
 test("저장하지 않거나 중간에 그만두면 아무것도 바꾸지 않는다", async () => {
-  const s1 = script([TOKEN, "123456789012345678", "", "", "", "", "", "n", "n", "n"]);
+  const s1 = script([TOKEN, "123456789012345678", "", "", "", "", "", "n", "n"]);
   assert.equal(await runWizard(s1.io, {}, {}, { botDir: tmp(), home: tmp(), platform: "linux" }), null);
   assert.match(s1.out.join("\n"), /저장하지 않았어요/);
   const s2 = script([TOKEN]); // 입력이 중간에 끊김
@@ -184,9 +164,8 @@ test("저장하지 않거나 중간에 그만두면 아무것도 바꾸지 않�
 });
 
 test("지금 설정 보기: 설명을 붙이고 비밀값은 가린다", () => {
-  const text = describeSettings({ DISCORD_BOT_TOKEN: TOKEN, ALLOWED_USER_IDS: "123456789012345678", TOTP_SECRET: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", REMOTE: "true" }, { REVIEW_MODE: "command" });
+  const text = describeSettings({ DISCORD_BOT_TOKEN: TOKEN, ALLOWED_USER_IDS: "123456789012345678", REMOTE: "true" }, { REVIEW_MODE: "command" });
   assert.equal(text.includes(TOKEN), false);
-  assert.equal(text.includes("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"), false);
   assert.match(text, /DISCORD_BOT_TOKEN = \*{4}89AB/);
   assert.match(text, /ALLOWED_USER_IDS = 123456789012345678\n\s+봇을 쓸 수 있는 사람/);
   assert.match(text, /REVIEW_MODE = command \(기본값\)/);
@@ -199,15 +178,15 @@ const ID = "123456789012345678";
 const TOKEN_OLD = "AAAAAAAAAAAAAAAAAAAAAAAA.BBBBBB.CCCCCCCCCCCCCCCCCCCCCCCCCCCC";
 const okBot = (more = {}) => ({ status: "ok", id: "999000111222333444", name: "시험봇", intent: true, guilds: 1, ...more });
 
-test("간단 설정(처음 설치): 꼭 필요한 네 가지만 묻고, 나머지 항목은 건드리지 않는다", async () => {
+test("간단 설정(처음 설치): 꼭 필요한 세 가지만 묻고, 나머지 항목은 건드리지 않는다", async () => {
   const home = tmp();
-  const s = script([TOKEN, ID, "", "n", ""]);
+  const s = script([TOKEN, ID, "", ""]);
   const updates = await runWizard(s.io, {}, { REVIEW_MODE: "command", PROGRESS_REPORT_SEC: "120" }, { botDir: tmp(), home, platform: "linux", quick: true });
   assert.equal(s.left(), 0, "대본을 모두 씀");
   assert.deepEqual(updates, { DISCORD_BOT_TOKEN: TOKEN, ALLOWED_USER_IDS: ID, WORKING_DIR: path.join(home, "claude-workspace") });
   const screen = s.out.join("\n");
-  assert.match(screen, /꼭 필요한 네 가지만 물어볼게요/);
-  assert.deepEqual(screen.match(/^\[\d\/\d\] .*$/gm), ["[1/4] 봇 토큰", "[2/4] 봇을 쓸 사람", "[3/4] 작업 폴더", "[4/4] 인증 앱 코드 잠금 (강력 권장)"]);
+  assert.match(screen, /꼭 필요한 세 가지만 물어볼게요/);
+  assert.deepEqual(screen.match(/^\[\d\/\d\] .*$/gm), ["[1/3] 봇 토큰", "[2/3] 봇을 쓸 사람", "[3/3] 작업 폴더"]);
   assert.equal(s.asked.some(([q]) => /채널 ID|몇 초마다|검토 방식|역할별 이름|채팅 승인|다른 기기/.test(q)), false, "나머지 항목은 묻지 않음");
   assert.match(screen, /나머지 항목은 건드리지 않아요/);
   assert.equal(screen.includes(TOKEN), false);
@@ -221,20 +200,14 @@ test("간단 설정(처음 설치): 꼭 필요한 네 가지만 묻고, 나머�
   assert.equal(saved.DISCORD_BOT_TOKEN, TOKEN);
 });
 
-test("간단 설정: 코드 잠금을 켜면 비밀값이 들어가고, 잠금 없이는 못 쓰는 '다른 기기 관리'는 함께 끈다", async () => {
-  const now = Date.now();
-  const on = script([TOKEN, ID, "", "y", (screen) => totpAt(/키: ([A-Z2-7]+)/.exec(screen)[1], totpCounter(now)), ""]);
-  const withLock = await runWizard(on.io, {}, {}, { botDir: tmp(), home: tmp(), platform: "linux", quick: true, now: () => now });
-  assert.match(withLock.TOTP_SECRET, /^[A-Z2-7]{32}$/);
-  assert.equal("REMOTE" in withLock, false);
-
-  // 전에 다른 기기 관리를 켜 두었는데 이번에 잠금을 끄면: 그대로 두면 봇이 켜지지 않으므로 함께 끈다
-  const before = { DISCORD_BOT_TOKEN: TOKEN, ALLOWED_USER_IDS: ID, TOTP_SECRET: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", APPROVALS: "true", REMOTE: "true" };
-  const off = script(["", "", "", "n", "y", ""]); // 토큰 그대로, ID 그대로, 폴더 기본, 잠금 그대로 두지 않음, 끔, 저장
-  const noLock = await runWizard(off.io, before, {}, { botDir: tmp(), home: tmp(), platform: "linux", quick: true });
-  assert.equal(noLock.TOTP_SECRET, "");
-  assert.equal(noLock.REMOTE, "false");
-  assert.match(off.out.join("\n"), /다른 기기 관리는 코드 잠금이 켜져 있어야 쓸 수 있어서 함께 끕니다/);
+test("간단 설정: 채팅 승인이 꺼져 있으면 '다른 기기 관리'는 함께 끈다", async () => {
+  // 전에 다른 기기 관리를 켜 두었는데 채팅 승인이 꺼져 있으면: 그대로 두면 봇이 켜지지 않으므로 함께 끈다
+  const before = { DISCORD_BOT_TOKEN: TOKEN, ALLOWED_USER_IDS: ID, APPROVALS: "false", REMOTE: "true" };
+  const s = script(["", "", "", ""]); // 토큰 그대로, ID 그대로, 폴더 기본, 저장
+  const updates = await runWizard(s.io, before, {}, { botDir: tmp(), home: tmp(), platform: "linux", quick: true });
+  assert.equal(updates.REMOTE, "false");
+  assert.equal("APPROVALS" in updates, false, "간단 설정에서는 채팅 승인을 묻지 않음");
+  assert.match(s.out.join("\n"), /다른 기기 관리는 채팅 승인이 켜져 있어야 쓸 수 있어서 함께 끕니다/);
 });
 
 test("토큰 확인: 디스코드가 거부한 토큰은 다시 받고, 맞으면 봇 이름을 보여준다", async () => {
@@ -244,7 +217,7 @@ test("토큰 확인: 디스코드가 거부한 토큰은 다시 받고, 맞으�
     return t === TOKEN_OLD ? { status: "bad" } : okBot();
   };
   const info = {};
-  const s = script([TOKEN_OLD, TOKEN, ID, "", "n", ""]);
+  const s = script([TOKEN_OLD, TOKEN, ID, "", ""]);
   const updates = await runWizard(s.io, {}, {}, { botDir: tmp(), home: tmp(), platform: "linux", quick: true, discord, info });
   assert.deepEqual(seen, [TOKEN_OLD, TOKEN]);
   assert.equal(updates.DISCORD_BOT_TOKEN, TOKEN, "거부된 토큰은 저장하지 않음");
@@ -255,7 +228,7 @@ test("토큰 확인: 디스코드가 거부한 토큰은 다시 받고, 맞으�
   assert.equal(screen.includes(TOKEN) || screen.includes(TOKEN_OLD), false, "토큰을 화면에 보여주지 않음");
 
   // 전에 저장해 둔 토큰을 그대로 쓰겠다고 해도 확인한다 (개발자 포털에서 토큰을 새로 받으면 옛 토큰은 못 쓴다)
-  const kept = script(["", TOKEN, "", "", "n", ""]);
+  const kept = script(["", TOKEN, "", "", ""]);
   const again = await runWizard(kept.io, { DISCORD_BOT_TOKEN: TOKEN_OLD, ALLOWED_USER_IDS: ID }, {}, { botDir: tmp(), home: tmp(), platform: "linux", quick: true, discord });
   assert.equal(again.DISCORD_BOT_TOKEN, TOKEN);
   assert.match(kept.out.join("\n"), /디스코드가 이 토큰을 거부했어요/);
@@ -264,7 +237,7 @@ test("토큰 확인: 디스코드가 거부한 토큰은 다시 받고, 맞으�
 test("토큰 확인: Message Content Intent가 꺼져 있으면 켜는 법을 알려주고 다시 확인한다", async () => {
   let calls = 0;
   const discord = async () => okBot({ intent: ++calls >= 2 });
-  const s = script([TOKEN, "y", ID, "", "n", ""]);
+  const s = script([TOKEN, "y", ID, "", ""]);
   const updates = await runWizard(s.io, {}, {}, { botDir: tmp(), home: tmp(), platform: "linux", quick: true, discord });
   assert.equal(calls, 2, "켰다고 하면 다시 확인");
   assert.equal(updates.DISCORD_BOT_TOKEN, TOKEN);
@@ -274,19 +247,19 @@ test("토큰 확인: Message Content Intent가 꺼져 있으면 켜는 법을 �
 
   // 나중에 켜겠다고 하면 그대로 진행한다 (설정은 저장할 수 있어야 한다)
   calls = -10;
-  const later = script([TOKEN, "n", ID, "", "n", ""]);
+  const later = script([TOKEN, "n", ID, "", ""]);
   assert.ok(await runWizard(later.io, {}, {}, { botDir: tmp(), home: tmp(), platform: "linux", quick: true, discord }));
   assert.equal(later.left(), 0);
 });
 
 test("토큰 확인: 봇이 아직 서버에 없으면 알려주고, 디스코드에 연결하지 못하면 확인 없이 진행한다", async () => {
   const info = {};
-  const s = script([TOKEN, ID, "", "n", ""]);
+  const s = script([TOKEN, ID, "", ""]);
   await runWizard(s.io, {}, {}, { botDir: tmp(), home: tmp(), platform: "linux", quick: true, discord: async () => okBot({ guilds: 0 }), info });
   assert.match(s.out.join("\n"), /봇이 아직 어느 서버에도 들어가 있지 않아요\. 저장한 뒤에 초대 주소를 알려 드릴게요/);
   assert.equal(info.bot.guilds, 0);
 
-  const offline = script([TOKEN, ID, "", "n", ""]);
+  const offline = script([TOKEN, ID, "", ""]);
   const updates = await runWizard(offline.io, {}, {}, { botDir: tmp(), home: tmp(), platform: "linux", quick: true, discord: async () => ({ status: "unknown" }) });
   assert.equal(updates.DISCORD_BOT_TOKEN, TOKEN);
   assert.match(offline.out.join("\n"), /디스코드에 연결하지 못해서 토큰이 맞는지는 확인하지 못했어요\. 그대로 진행합니다/);
@@ -404,8 +377,8 @@ test("설치 도우미가 불렀을 때(--no-next): 저장하지 않고 끝나�
 });
 
 test(".env 고쳐 쓰기: 같은 항목이 두 번 적혀 있으면 모두 고친다 (봇은 마지막 것을 읽는다)", () => {
-  const out = applyEnv("TOTP_SECRET=\nMODEL=opus\nTOTP_SECRET=\n", { TOTP_SECRET: "JBSWY3DPEHPK3PXP" });
-  assert.equal(readEnv(out).TOTP_SECRET, "JBSWY3DPEHPK3PXP");
+  const out = applyEnv("APPROVALS=\nMODEL=opus\nAPPROVALS=\n", { APPROVALS: "true" });
+  assert.equal(readEnv(out).APPROVALS, "true");
   assert.equal(readEnv(out).MODEL, "opus");
 });
 

@@ -1,4 +1,4 @@
-// 서버급 보안 시험: TOTP 재사용·잠금 상태 영속화, 감사 로그 HMAC 체인, 비밀값 가리기·하위 프로세스 차단, !보안 표시.
+// 서버급 보안 시험: 잠금 상태 영속화, 감사 로그 HMAC 체인, 비밀값 가리기·하위 프로세스 차단, !보안 표시.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -7,7 +7,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import {
-  UnlockGate, base32Encode, totpAt, totpCounter, redactSecrets, childEnv,
+  redactSecrets, childEnv,
   AUDIT_CHAIN_GENESIS, auditChainOf, auditChainStep, auditLinesOf, verifyAuditSeal,
 } from "../security.js";
 
@@ -18,7 +18,6 @@ const workDir = path.join(tmp, "ws");
 fs.mkdirSync(stateDir, { recursive: true });
 fs.mkdirSync(workDir, { recursive: true });
 
-const SECRET = base32Encode(Buffer.from("security-server-grade-secret-123"));
 const BACKUP_PASSWORD = "backup-pass-DO-NOT-PRINT-123456";
 const S3_SECRET = "s3-secret-DO-NOT-PRINT-abcdef123456";
 Object.assign(process.env, {
@@ -28,7 +27,7 @@ Object.assign(process.env, {
   STATE_DIR: stateDir,
   WORKING_DIR: workDir,
   TIMEZONE: "Asia/Seoul",
-  TOTP_SECRET: SECRET,
+  TOTP_SECRET: "", // 코드 잠금은 전부 제거됨 — 남은 값이 있어도 시험에 영향 없게 빈 값으로 고정
   BACKUP_PASSWORD,
   BACKUP_S3_BUCKET: "test-bucket",
   BACKUP_S3_REGION: "us-east-1",
@@ -42,63 +41,9 @@ const { testEnv } = await import("../tools/testenv.mjs");
 testEnv(); // .env 새짐 방지(시험이 이미 정한 값은 안 덮음): 백엔드·게스트 대화·기억 폴더·잠금
 const bot = await import("../bot.js");
 
-test("서버급 보안: TOTP 재사용 방지와 실패·잠금 상태가 재시작(새 인스턴스)에도 이어진다", () => {
-  let t = 1_700_000_000_000;
-  const g1 = new UnlockGate({ secret: SECRET, now: () => t });
-  const code = totpAt(SECRET, totpCounter(t));
-  assert.equal(g1.unlock("u1", code).ok, true);
-  assert.equal(g1.isUnlocked("u1"), true);
-  const state = g1.exportState();
-  assert.equal(state.usedCounter, totpCounter(t));
-
-  // 새 인스턴스(재시작): 같은 코드는 다시 쓸 수 없고, '풀린 세션'은 이어지지 않는다 (평시엔 잠기지 않으므로 명령은 바로 실행된다)
-  const g2 = new UnlockGate({ secret: SECRET, state, now: () => t });
-  assert.equal(g2.isUnlocked("u1"), false, "재시작해도 풀린 세션은 이어지지 않음");
-  assert.equal(g2.check("u1", code).reason, "reused");
-
-  // 5번 틀려 잠긴 상태도 재시작 뒤 그대로 막힌다
-  const g3 = new UnlockGate({ secret: SECRET, now: () => t });
-  for (let i = 0; i < 5; i++) assert.equal(g3.unlock("u2", "000000").ok, false);
-  const lockedState = g3.exportState();
-  t += 30_000; // 새 코드가 나올 시간이 지나도 잠금은 유지
-  const g4 = new UnlockGate({ secret: SECRET, state: lockedState, now: () => t });
-  const good = totpAt(SECRET, totpCounter(t));
-  const blocked = g4.unlock("u2", good);
-  assert.equal(blocked.reason, "blocked");
-  assert.ok(blocked.retryMs > 14 * 60_000 && blocked.retryMs <= 15 * 60_000);
-  t += 15 * 60_000 + 1;
-  assert.equal(g4.unlock("u2", totpAt(SECRET, totpCounter(t))).ok, true, "잠금 시간이 지나면 풀림");
-
-  // 망가진 상태 파일은 잠금 사고를 만들지 않도록 무시한다
-  const g5 = new UnlockGate({ secret: SECRET, state: { usedCounter: "bad", fails: [null, ["x"], ["u3", { n: "x", blockedUntil: -5, strikes: -1 }]] }, now: () => t });
-  assert.equal(g5.exportState().usedCounter, -1);
-  assert.deepEqual(g5.exportState().fails, [["u3", { n: 0, blockedUntil: 0, strikes: 0 }]]);
-  assert.equal(new UnlockGate({ secret: SECRET, state: "broken" }).exportState().usedCounter, -1);
-});
-
-test("서버급 보안: 봇의 인증 상태가 lock.json에 저장되고 예약 일시정지 상태와 함께 보존된다", async () => {
-  const code = totpAt(SECRET, totpCounter());
-  const r = bot.unlockGate.unlock("1", code);
-  assert.equal(r.ok, true);
-  assert.equal(bot.unlockGate.isUnlocked("1"), true);
+test("서버급 보안: !lock 응급 잠금 상태가 재시작(새 인스턴스)에도 이어진다", async () => {
   const lockFile = path.join(stateDir, "lock.json");
-  const data = JSON.parse(fs.readFileSync(lockFile, "utf8"));
-  assert.equal(data.auth.usedCounter, totpCounter());
-  assert.ok(Array.isArray(data.auth.fails));
-  assert.equal(fs.existsSync(path.join(stateDir, "audit.key")), true, "감사 로그 열쇠 파일 생성");
-  assert.match(fs.readFileSync(path.join(stateDir, "audit.key"), "utf8").trim(), /^[0-9a-f]{64}$/);
-  const seal = JSON.parse(fs.readFileSync(path.join(stateDir, "audit-integrity.json"), "utf8"));
-  assert.equal(seal.version, 1);
-  assert.equal(seal.active.file, "audit.log");
-
-  // 같은 코드를 다시 쓰면 거부되고 그 실패 기록도 파일에 남는다
-  assert.equal(bot.unlockGate.check("1", code).reason, "reused");
-  const after = JSON.parse(fs.readFileSync(lockFile, "utf8"));
-  assert.ok(Array.isArray(after.auth.fails) && after.auth.fails.length >= 1, "실패 기록 저장");
-  bot.unlockGate.lockAll();
-  assert.equal(bot.unlockGate.isUnlocked("1"), false);
-
-  // !잠금으로 예약을 멈춘 뒤 인증 실패 기록이 저장돼도 schedules_paused가 지워지지 않는다
+  if (fs.existsSync(lockFile)) fs.rmSync(lockFile);
   const replies = [];
   const msg = {
     text: "!lock", channelId: "c-lock", authorId: "1",
@@ -107,13 +52,46 @@ test("서버급 보안: 봇의 인증 상태가 lock.json에 저장되고 예약
   };
   await bot.handleMessage(msg);
   assert.match(replies.join("\n"), /잠갔어요/);
-  assert.equal(JSON.parse(fs.readFileSync(lockFile, "utf8")).schedules_paused, true);
-  // 응급 브레이크는 재시작으로 녹지 않게 잠김 표시도 파일에 남긴다 (!unlock 하면 False로 바뀜)
+  // 잠김 표시는 파일에 남는다: 재시작으로 녹지 않게
   assert.equal(JSON.parse(fs.readFileSync(lockFile, "utf8")).locked_manually, true);
-  bot.unlockGate.check("1", "000000");
-  const pausedAfterFail = JSON.parse(fs.readFileSync(lockFile, "utf8"));
-  assert.equal(pausedAfterFail.schedules_paused, true, "예약 일시정지 상태 유지");
-  assert.ok(pausedAfterFail.auth.fails.length >= 1);
+  // 재시작: 새 인스턴스가 lock.json을 읽고 잠긴 채로 시작한다
+  const script = `import(${JSON.stringify(pathToFileURL(path.join(repo, "bot.js")).href)}).then((m) => { process.stdout.write(String(m.unlockGate.lockedManually)); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });`;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: repo, env: { ...process.env }, encoding: "utf8", timeout: 60_000 });
+  assert.equal(String(r.stdout).trim(), "true", "재시작 뒤에도 잠긴 상태로 시작");
+  // 뒤 시험을 위해 풀어 둔다 (파일까지 정리)
+  const unlocked = [];
+  await bot.handleMessage({ ...msg, text: "!unlock", reply: async (t) => unlocked.push(String(t)), send: async (t) => unlocked.push(String(t)) });
+  assert.match(unlocked.join("\n"), /풀었어요/);
+  assert.equal(JSON.parse(fs.readFileSync(lockFile, "utf8")).locked_manually, false);
+});
+
+test("서버급 보안: !lock이 lock.json에 잠김·일시정지 상태를 남기고 감사 로그 열쇠와 봉인을 만든다", async () => {
+  const lockFile = path.join(stateDir, "lock.json");
+  if (fs.existsSync(lockFile)) fs.rmSync(lockFile);
+  const replies = [];
+  const msg = {
+    text: "!lock", channelId: "c-lock", authorId: "1",
+    reply: async (t) => replies.push(String(t)), send: async (t) => replies.push(String(t)),
+    typing: () => () => {}, deleteSource: async () => {},
+  };
+  await bot.handleMessage(msg);
+  assert.match(replies.join("\n"), /잠갔어요/);
+  const data = JSON.parse(fs.readFileSync(lockFile, "utf8"));
+  assert.equal(data.schedules_paused, true, "예약 일시정지 상태 저장");
+  // 응급 브레이크는 재시작으로 녹지 않게 잠김 표시도 파일에 남긴다 (!unlock 하면 False로 바뀜)
+  assert.equal(data.locked_manually, true);
+  assert.equal(fs.existsSync(path.join(stateDir, "audit.key")), true, "감사 로그 열쇠 파일 생성");
+  assert.match(fs.readFileSync(path.join(stateDir, "audit.key"), "utf8").trim(), /^[0-9a-f]{64}$/);
+  const seal = JSON.parse(fs.readFileSync(path.join(stateDir, "audit-integrity.json"), "utf8"));
+  assert.equal(seal.version, 1);
+  assert.equal(seal.active.file, "audit.log");
+
+  // !unlock 로 풀면 파일의 잠김 표시도 함께 내려간다
+  const unlocked = [];
+  await bot.handleMessage({ ...msg, text: "!unlock", reply: async (t) => unlocked.push(String(t)), send: async (t) => unlocked.push(String(t)) });
+  assert.match(unlocked.join("\n"), /풀었어요/);
+  assert.equal(JSON.parse(fs.readFileSync(lockFile, "utf8")).locked_manually, false);
+  assert.equal(bot.unlockGate.lockedManually, false);
 });
 
 test("서버급 보안: 감사 로그 HMAC-SHA256 체인이 줄 변조·삭제·추가·열쇠 불일치를 잡아낸다", () => {
@@ -169,7 +147,7 @@ test("서버급 보안: !보안 카드가 백업 암호화·원격 백업·감�
   assert.match(text, /✅ 백업 암호화: 켜짐 \(AES-256-GCM\)/);
   assert.match(text, /✅ 원격 백업\(S3\): 설정됨 \(암호화 백업만 서명 업로드/);
   assert.match(text, /✅ 감사 로그 무결성: 확인됨 \(HMAC-SHA256 체인/);
-  for (const s of [SECRET, BACKUP_PASSWORD, S3_SECRET, "TESTACCESSKEY", "test-token-DO-NOT-PRINT"]) {
+  for (const s of [BACKUP_PASSWORD, S3_SECRET, "TESTACCESSKEY", "test-token-DO-NOT-PRINT"]) {
     assert.ok(!text.includes(s), "민감값 노출 없음");
   }
 });

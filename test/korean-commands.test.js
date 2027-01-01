@@ -156,7 +156,7 @@ function checkOptions(opts, where) {
 }
 
 test("슬래시 명령어는 디스코드 규칙에 맞는 한국어 이름과 설명을 가진다", () => {
-  for (const flags of [{ totp: false, remote: false }, { totp: true, remote: true }]) {
+  for (const flags of [{ remote: false }, { remote: true }]) {
     const cmds = bot.slashCommands(flags);
     assert.ok(cmds.length <= 100);
     assert.equal(new Set(cmds.map((c) => c.name)).size, cmds.length, "명령 이름이 겹치지 않음");
@@ -169,9 +169,9 @@ test("슬래시 명령어는 디스코드 규칙에 맞는 한국어 이름과 �
     }
   }
   const names = (f) => bot.slashCommands(f).map((c) => c.name);
-  assert.ok(!names({ totp: false }).includes("잠금해제"), "코드 잠금을 안 쓰면 잠금 명령은 숨김");
-  assert.ok(names({ totp: true }).includes("잠금해제"));
-  assert.ok(!names({ remote: false }).includes("기기"));
+  assert.ok(names({ remote: false }).includes("잠금해제"), "잠금 해제는 코드 없이 항상 제공돼요 (remote와 무관)");
+  assert.ok(names({ remote: false }).includes("잠금"), "잠금도 항상 제공돼요");
+  assert.ok(!names({ remote: false }).includes("기기"), "원격이 꺼짐이면 기기 명령은 숨김");
 });
 
 test("고른 슬래시 명령을 같은 뜻의 명령으로 바꾼다", () => {
@@ -186,7 +186,7 @@ test("고른 슬래시 명령을 같은 뜻의 명령으로 바꾼다", () => {
   assert.equal(t("예약", { 언제: "평일 09:00", 작업: "점검해" }, "추가"), "!schedule 평일 09:00 점검해");
   assert.equal(t("예약", {}, "목록"), "!schedule list");
   assert.equal(t("예약", { 번호: 2 }, "삭제"), "!schedule del 2");
-  assert.equal(t("잠금해제", { 코드: "123456" }), "!unlock 123456");
+  assert.equal(t("잠금해제"), "!unlock");
   assert.equal(t("학습", {}, "현황"), "!learn");
   assert.equal(t("학습", { 단어: "시발,욕설" }, "금지어"), "!learn word 시발,욕설");
   assert.equal(t("학습", { 번호: "2,3" }, "적용"), "!learn apply 2,3");
@@ -207,10 +207,10 @@ test("고른 슬래시 명령을 같은 뜻의 명령으로 바꾼다", () => {
   assert.equal(t("학습", { 동작: "켜기" }, "자율"), "!learn autonomy 켜기");
   assert.equal(t("없는명령"), null);
   // 등록하는 모든 명령이 처리된다
-  for (const c of bot.slashCommands({ totp: true, remote: true })) {
+  for (const c of bot.slashCommands({ remote: true })) {
     const subs = (c.options || []).filter((o) => o.type === 1).map((o) => o.name);
     for (const s of subs.length ? subs : [null]) {
-      assert.notEqual(t(c.name, { 내용: "x", 언제: "매일 09:00", 작업: "x", 번호: 1, 코드: "1" }, s), null, `${c.name} ${s ?? ""}`);
+      assert.notEqual(t(c.name, { 내용: "x", 언제: "매일 09:00", 작업: "x", 번호: 1 }, s), null, `${c.name} ${s ?? ""}`);
     }
   }
 });
