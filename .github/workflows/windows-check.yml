@@ -184,7 +184,7 @@ jobs:
         shell: powershell
         run: |
           $bad = 0
-          foreach ($f in "scripts\windows-bot.ps1", "scripts\windows-setup.ps1", "install.ps1") {
+          foreach ($f in "scripts\windows-bot.ps1", "scripts\windows-setup.ps1", "scripts\bot-watch.ps1", "install.ps1") {
             $errs = $null; $tokens = $null
             [System.Management.Automation.Language.Parser]::ParseFile("$PWD\$f", [ref]$tokens, [ref]$errs) | Out-Null
             if ($errs.Count -gt 0) { $errs | ForEach-Object { Write-Host "${f}:$($_.Extent.StartLineNumber): $($_.Message)" }; $bad = 1 }

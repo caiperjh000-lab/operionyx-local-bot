@@ -1149,6 +1149,17 @@
         "test/store.test.js › 기존 deliveries.json은 SQLite로 한 번 이관되고 원본은 .imported-*로 보존된다",
         "test/store.test.js › JSON 폴백에서도 전달 기록 왕복이 된다 (Node 20 경로)"
       ]
+    },
+    {
+      "task": "bot-watch",
+      "tests": [
+        "test/bot-watch.test.js › 감시 도구도 PowerShell 5.1이 한글을 제대로 읽도록 저장돼 있다",
+        "test/bot-watch.test.js › 감시는 별도 작업으로 등록하고, 관리 도구와 같은 봇 확인을 쓴다",
+        "test/bot-watch.test.js › 감시 작업은 5분마다, 한 번에 하나만 돈다",
+        "test/bot-watch.test.js › 감시가 켠 봇은 죽였을 때 다시 켠다 (check는 죽은 봇을 보면 재시작)",
+        "test/bot-watch.test.js › 살아 있는 봇에는 감시가 손대지 않는다",
+        "test/bot-watch.test.js › status는 감시 등록 여부와 봇 현재 상태를 보여준다"
+      ]
     }
   ],
   "reasons": {
