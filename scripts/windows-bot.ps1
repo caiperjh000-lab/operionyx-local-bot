@@ -3,9 +3,9 @@
 #   setup      설치·설정 도우미: 필요한 프로그램 확인 → 패키지 설치 → 설정 → Claude 로그인 → 켜기
 #   update     새 버전 받기 (받은 뒤 봇을 다시 켭니다)
 #   install    PC에 로그인하면 창 없이 자동으로 켜지게 등록하고, 지금 켭니다
-#   uninstall  자동 시작 등록을 지웁니다 (켜져 있으면 끕니다)
+#   uninstall  자동 시작 등록과 봇 감시를 지웁니다 (켜져 있으면 끕니다)
 #   start      창 없이 켭니다
-#   stop       끕니다 (봇이 실행 중인 Claude 작업도 함께 끝냅니다)
+#   stop       끄고 봇 감시 등록도 지웁니다 (봇이 실행 중인 Claude 작업도 함께 끝냅니다)
 #   restart    껐다 켭니다. .env를 바꾼 뒤에 씁니다
 #   status     켜져 있는지, 자동 시작이 등록돼 있는지 보여줍니다
 #   log        최근 로그를 보여줍니다
@@ -199,6 +199,22 @@ function Stop-Bot {
   }
 }
 
+# 봇 감시 작업(OperionyxBotWatch)을 지운다. 감시가 남아 있으면 5분 안에 봇을 다시 켜 버린다.
+# 봇을 끄거나 자동 시작을 해제할 때 함께 불러, 일시 중지가 정말 일시 중지가 되게 한다.
+# 이 폴더의 감시만 지운다 — 작업은 PC에 하나뿐이라, 다른 폴더가 등록한 감시면 손대지 않는다 (Test-MyTask 관례).
+function Remove-BotWatch {
+  $task = Get-ScheduledTask -TaskName 'OperionyxBotWatch' -ErrorAction SilentlyContinue
+  if (-not $task) { return }
+  $watchPs = Join-Path $PSScriptRoot 'bot-watch.ps1'
+  foreach ($a in @($task.Actions)) {
+    if ($a.Arguments -and $a.Arguments.IndexOf($watchPs, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+      Unregister-ScheduledTask -TaskName 'OperionyxBotWatch' -Confirm:$false
+      Write-Host '봇 감시 등록을 지웠습니다. 이제 봇을 끄면 5분 안에 다시 켜지지 않습니다.'
+      return
+    }
+  }
+}
+
 function Install-BotTask {
   if (-not (Test-EnvReady)) { return }
   $null = Get-NodeExe
@@ -232,6 +248,8 @@ function Install-BotTask {
 }
 
 function Uninstall-BotTask {
+  # 감시를 먼저 지운다 — 자동 시작이 등록돼 있지 않아도, 감시가 남아 있으면 5분 안에 봇을 다시 켠다.
+  Remove-BotWatch
   if (-not (Get-BotTask)) {
     Write-Host '자동 시작이 등록돼 있지 않습니다.'
     return
@@ -385,7 +403,7 @@ function Show-Menu {
     if ($null -eq $c) { return }  # 입력이 끝났으면(창이 닫히는 중 등) 나감
     switch ($c.Trim()) {
       '1' { Start-Bot }
-      '2' { Stop-Bot }
+      '2' { Stop-Bot; Remove-BotWatch }
       '3' { Stop-Bot; Start-Bot }
       '4' { Show-Log 30 }
       '5' { Install-BotTask }
@@ -414,7 +432,7 @@ switch ($Action) {
   'install' { Install-BotTask }
   'uninstall' { Uninstall-BotTask }
   'start' { Start-Bot }
-  'stop' { Stop-Bot }
+  'stop' { Stop-Bot; Remove-BotWatch }
   'restart' { Stop-Bot; Start-Bot }
   'status' { Write-BotState; Show-Log 10 }
   'log' { Show-Log 50 }

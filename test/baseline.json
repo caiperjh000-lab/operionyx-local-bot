@@ -1160,6 +1160,12 @@
         "test/bot-watch.test.js › 살아 있는 봇에는 감시가 손대지 않는다",
         "test/bot-watch.test.js › status는 감시 등록 여부와 봇 현재 상태를 보여준다"
       ]
+    },
+    {
+      "task": "bot-watch-off",
+      "tests": [
+        "test/windows-bot-script.test.js › 끄거나 자동 시작을 해제하면 이 폴더의 봇 감시 등록도 함께 지운다"
+      ]
     }
   ],
   "reasons": {

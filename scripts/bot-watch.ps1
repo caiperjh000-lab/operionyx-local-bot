@@ -6,6 +6,7 @@
 #   .\bot-watch.ps1 check        작업 스케줄러가 부르는 내부 명령입니다. 직접 쓸 일은 없습니다
 #
 # 봇을 일시적으로 끄려면 uninstall을 먼저 하세요 — 그래야 5분 안에 다시 켜지지 않습니다.
+# (관리 도구(manage.bat / windows-bot.ps1 stop)로 끄면 감시 등록이 함께 지워지니, uninstall을 먼저 할 필요가 없습니다.)
 # 감시는 별도 Windows 작업 스케줄러 작업(OperionyxBotWatch)으로 돈다. 이 파일은 인터넷에서 아무것도 받지 않는다.
 param(
   [ValidateSet('install', 'status', 'uninstall', 'check')]
@@ -63,7 +64,7 @@ switch ($WatchAction) {
     }
     # 지금 꺼져 있으면 5분까지 기다리지 않고 바로 한 번 확인한다 (켜져 있으면 바로 끝남)
     Start-ScheduledTask -TaskName $WatchTask
-    Write-Host '봇을 일시적으로 끄려면 .\bot-watch.ps1 uninstall을 먼저 하세요.'
+    Write-Host '봇을 일시적으로 끄려면 .\bot-watch.ps1 uninstall을 먼저 하세요. (관리 도구로 끄면 감시 등록도 함께 지워집니다.)'
   }
   'status' { Show-WatchState }
   'uninstall' {

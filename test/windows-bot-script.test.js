@@ -74,3 +74,14 @@ test("보안 설정을 바꾸거나 받아 온 글을 실행하지 않는다", (
 test("로그 폴더는 깃에 올라가지 않는다", () => {
   assert.match(read(".gitignore").toString("utf8"), /^logs\/$/m);
 });
+
+test("끄거나 자동 시작을 해제하면 이 폴더의 봇 감시 등록도 함께 지운다", () => {
+  // 감시(OperionyxBotWatch)가 남아 있으면 5분 안에 봇을 다시 켠다. 일시 중지는 감시 없이 일시 중지가 된다.
+  assert.match(ps, /function Remove-BotWatch \{/, "감시를 지우는 함수가 있다");
+  assert.match(ps, /Unregister-ScheduledTask -TaskName 'OperionyxBotWatch'/, "감시 작업은 그 이름으로 지운다");
+  assert.match(ps, /IndexOf\(\$watchPs, \[System\.StringComparison\]::OrdinalIgnoreCase\)/, "이 폴더의 감시만 지운다 (Test-MyTask 관례)");
+  assert.match(ps, /'stop' \{ Stop-Bot; Remove-BotWatch \}/, "끄면 감시도 함께 지운다");
+  assert.match(ps, /'2' \{ Stop-Bot; Remove-BotWatch \}/, "메뉴의 끄기도 감시도 함께 지운다");
+  assert.match(ps, /function Uninstall-BotTask \{\r?\n(?:\s*#[^\r\n]*\r?\n)*\s*Remove-BotWatch\r?\n/, "자동 시작 해제는 감시부터 지운다");
+  assert.doesNotMatch(ps, /'restart' \{[^}]*Remove-BotWatch/, "다시 켜기(restart)는 감시를 유지한다");
+});
