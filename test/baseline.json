@@ -1309,7 +1309,10 @@
         "test/windows-bot-run.test.js › 봇 폴더에서 'node .\\\\bot.js'나 'node bot'으로 켠 봇도 찾고, 하나 더 켜지 않는다",
         "test/windows-bot-run.test.js › 관리자 권한으로 켜서 명령줄이 보이지 않는 봇은, 번호와 켜진 때가 맞으면 이 봇으로 친다",
         "test/backup.test.js › manage.bat backup → backup list → restore가 실제로 동작한다 (윈도우)",
-        "test/local-setup.test.js › 설치 도우미(윈도우): AGENT_BACKEND=local이면 Claude Code를 부르지 않고 로컬 모델 경로로 끝까지 간다"
+        "test/local-setup.test.js › 설치 도우미(윈도우): AGENT_BACKEND=local이면 Claude Code를 부르지 않고 로컬 모델 경로로 끝까지 간다",
+        "test/bot-watch.test.js › 감시가 켠 봇은 죽였을 때 다시 켠다 (check는 죽은 봇을 보면 재시작)",
+        "test/bot-watch.test.js › 살아 있는 봇에는 감시가 손대지 않는다",
+        "test/bot-watch.test.js › status는 감시 등록 여부와 봇 현재 상태를 보여준다"
       ]
     },
     "env": {
@@ -1589,7 +1592,10 @@
         "test/windows-bot-run.test.js › 봇 폴더에서 'node .\\\\bot.js'나 'node bot'으로 켠 봇도 찾고, 하나 더 켜지 않는다",
         "test/windows-bot-run.test.js › 관리자 권한으로 켜서 명령줄이 보이지 않는 봇은, 번호와 켜진 때가 맞으면 이 봇으로 친다",
         "test/backup.test.js › manage.bat backup → backup list → restore가 실제로 동작한다 (윈도우)",
-        "test/local-setup.test.js › 설치 도우미(윈도우): AGENT_BACKEND=local이면 Claude Code를 부르지 않고 로컬 모델 경로로 끝까지 간다"
+        "test/local-setup.test.js › 설치 도우미(윈도우): AGENT_BACKEND=local이면 Claude Code를 부르지 않고 로컬 모델 경로로 끝까지 간다",
+        "test/bot-watch.test.js › 감시가 켠 봇은 죽였을 때 다시 켠다 (check는 죽은 봇을 보면 재시작)",
+        "test/bot-watch.test.js › 살아 있는 봇에는 감시가 손대지 않는다",
+        "test/bot-watch.test.js › status는 감시 등록 여부와 봇 현재 상태를 보여준다"
       ],
       "리눅스에서만 확인": [
         "test/startup.test.js › 리눅스: 봇이 보는 '무시하는 신호'가 실제와 같다 (SIGHUP을 무시하게 켠 경우)"
