@@ -1121,6 +1121,13 @@
         "test/gitlab-watch.test.js › fetchMergeRequest: MR 본문·답글·승인자를 조립한다",
         "test/gitlab-watch.test.js › fetchMergeRequest: 실패한 보조 조회는 빈 값으로 낮춘다"
       ]
+    },
+    {
+      "task": "ejclaw-port-1",
+      "tests": [
+        "test/discord-message-error.test.js › 10008 허용: 디스코드의 권위 있는 부재(메시지 사라짐)만 인정한다",
+        "test/discord-message-error.test.js › 10008 래핑: 메시지가 사라졌으면 null, 다른 오류는 그대로 다시 던진다"
+      ]
     }
   ],
   "reasons": {

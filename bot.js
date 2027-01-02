@@ -1893,8 +1893,12 @@ export function makeProgress(ui, { interval = PROGRESS_INTERVAL_MS, reportEvery 
       if (closed) return;
       try {
         const view = render();
-        if (handle) await handle.edit(view);
-        else if (ui.status) handle = await ui.status(view);
+        if (handle) {
+          const edited = await handle.edit(view);
+          // 메시지가 없어졌으면(10008) 옛 손잡이를 포기하고 새 표시를 만든다 (EJClaw openCard 패턴).
+          // 편집 결과가 null이면 그 뜻이고, 그 외에는 원래대로 둔다.
+          if (edited === null) handle = ui.status ? await ui.status(view) : null;
+        } else if (ui.status) handle = await ui.status(view);
       } catch (e) {
         log.warn(`진행 상황 표시 실패: ${e?.message}`);
       }
@@ -5820,6 +5824,43 @@ function nonceReconciler(channel, botUserId) {
 }
 
 /**
+ * 오류 객체에서 디스코드 오류 코드를 뽑는다. 코드가 숫자든 숫자 문자열이든 모두 허용하고,
+ * 맨 위쪽에 코드가 없으면 rawError 안에 중첩된 코드도 확인한다 (디스코드 REST 오류 모양).
+ * (EJClaw discord-message-error.ts 포팅 — 순수 JS, 의존성 0.)
+ */
+function discordErrorCode(error) {
+  if (!error || typeof error !== "object") return null;
+  const direct = error.code;
+  if (typeof direct === "number") return direct;
+  if (typeof direct === "string" && /^\d+$/.test(direct)) return Number(direct);
+  const raw = error.rawError;
+  if (!raw || typeof raw !== "object") return null;
+  const nested = raw.code;
+  if (typeof nested === "number") return nested;
+  if (typeof nested === "string" && /^\d+$/.test(nested)) return Number(nested);
+  return null;
+}
+
+/** 오류가 디스코드 10008(Unknown Message)인가 — 대상 메시지가 정말 없어졌음을 알리는 권위 있는 부재이다. */
+export function isUnknownDiscordMessage(error) {
+  return discordErrorCode(error) === 10008;
+}
+
+/**
+ * 있는 메시지에 대한 조작(편집·삭제 등)을 감싼다.
+ * 10008이 나오면 메시지는 없어진 것 — 옛 메시지를 포기하고 null을 돌려주고, 다른 오류는 그대로 다시 던진다.
+ * (EJClaw resolveExistingDiscordMessage 포팅.)
+ */
+export async function resolveExistingDiscordMessage(operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    if (isUnknownDiscordMessage(error)) return null;
+    throw error;
+  }
+}
+
+/**
  * 글이나 카드를 올린다. deliver(payload)가 실제로 보내는 함수다.
  * 임베드는 쓰지 않는다: 카드는 같은 내용을 강조 글(**제목**, **항목** 값, -# 꼬리말)로 올려 보낸다.
  * 비밀값을 가리고 섞인 한자를 걷어낸 뒤 보내고, 디스코드의 글자 수 제한(2,000자)을 넘지 않게 나눈다.
@@ -7504,9 +7545,10 @@ async function start() {
   const sendStatus = async (channel, view) => {
     const m = await sendOut((p) => channel.send(p), view);
     return {
-      // 고칠 때 예전 버튼이 남지 않게, 버튼을 먼저 비운 뒤 새 내용을 쓴다
-      edit: (v) => sendOut((p) => m.edit({ components: [], ...p }), v),
-      remove: () => m.delete(),
+      // 고칠 때 예전 버튼이 남지 않게, 버튼을 먼저 비운 뒤 새 내용을 쓴다.
+      // 메시지가 없어졌으면(10008) 옛 메시지를 포기하고 null을 돌려준다 (다른 오류는 그대로 던진다).
+      edit: (v) => resolveExistingDiscordMessage(() => sendOut((p) => m.edit({ components: [], ...p }), v)),
+      remove: () => resolveExistingDiscordMessage(() => m.delete()),
     };
   };
 
@@ -8080,7 +8122,8 @@ async function start() {
         reply: (t) => sendOut((p) => message.reply(p), t, { delivery: msgDelivery() }),
         send: (t) => sendOut((p) => message.channel.send(p), t, { delivery: msgDelivery() }),
         // (과거: !unlock 코드가 채팅에 남지 않게 지웠음 — 이제 코드가 없어 그대로 둔다)
-        deleteSource: () => (message.inGuild() ? message.delete() : Promise.resolve()),
+        // 원본 메시지가 이미 없어졌으면(10008) 조용히 넘어간다 (다른 오류는 그대로 던진다).
+        deleteSource: () => (message.inGuild() ? resolveExistingDiscordMessage(() => message.delete()) : Promise.resolve()),
         typing: () => startTyping(message.channel),
         status: (t) => sendStatus(message.channel, t),
         ask: (req) => askButtons(message.channel, req),
