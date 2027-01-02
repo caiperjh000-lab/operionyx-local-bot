@@ -1140,6 +1140,15 @@
         "test/store.test.js › 저장 계층은 폴더 정리를 막지 않는다 (DB 핸들을 쥐지 않음)",
         "test/store.test.js › 깨진 review.json은 .broken-*로 남겨 두고 새로 시작한다"
       ]
+    },
+    {
+      "task": "delivery-idempotency",
+      "tests": [
+        "test/store.test.js › 전달 기록을 쓰고 다시 읽는다",
+        "test/store.test.js › 7일이 지난 전달 기록은 읽을 때 걷어낸다",
+        "test/store.test.js › 기존 deliveries.json은 SQLite로 한 번 이관되고 원본은 .imported-*로 보존된다",
+        "test/store.test.js › JSON 폴백에서도 전달 기록 왕복이 된다 (Node 20 경로)"
+      ]
     }
   ],
   "reasons": {

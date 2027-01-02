@@ -1,11 +1,11 @@
-// SQLite 저장 계층(store.js) 시험: 검토 이력·감시 등록부 왕복과 한도, 기존 JSON 1회 이관, 깨진 DB의 JSON 폴백.
+// SQLite 저장 계층(store.js) 시험: 검토 이력·감시 등록부·전달 기록 왕복과 한도, 기존 JSON 1회 이관, 깨진 DB의 JSON 폴백.
 // 내장 SQLite가 없는 Node(20)에서도 통과해야 한다 — 단정은 계층이 실제로 고른 저장 방식(store.kind)에 따라 나눈다.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createStore, REVIEW_CAP, STORE_DB_NAME } from "../store.js";
+import { createStore, REVIEW_CAP, STORE_DB_NAME, DELIVERY_RECORD_KEEP_MS } from "../store.js";
 
 /** 시험마다 새로 쓰는 임시 폴더 (createStore가 없으면 만들어 준다). */
 let n = 0;
@@ -110,5 +110,56 @@ test("깨진 review.json은 .broken-*로 남겨 두고 새로 시작한다", () 
   const store = createStore({ stateDir: dir, backend: "json" });
   assert.deepEqual(store.loadReview(), []);
   assert.equal(fs.readdirSync(dir).filter((f) => f.startsWith("review.json.broken-")).length, 1, "깨진 파일은 보존한다");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("전달 기록을 쓰고 다시 읽는다", () => {
+  const dir = tmpDir();
+  const now = Date.now();
+  const store = createStore({ stateDir: dir });
+  store.saveDelivery("sched:1:t0:0", { cursor: 2, chunks: 3, notBefore: now, at: now });
+  store.saveDelivery("msg:2:3:0", { cursor: 1, chunks: 1, notBefore: now, at: now });
+  // 같은 jobId를 다시 쓰면 제자리에서 고친다 — 다른 작업의 기록은 잃지 않는다
+  store.saveDelivery("sched:1:t0:0", { cursor: 3, chunks: 3, notBefore: now, at: now });
+  const got = createStore({ stateDir: dir }).loadDeliveries();
+  assert.deepEqual(Object.keys(got).sort(), ["msg:2:3:0", "sched:1:t0:0"]);
+  assert.equal(got["sched:1:t0:0"].cursor, 3, "덮어 쓴 기록이 제자리로 온다");
+  assert.equal(got["sched:1:t0:0"].chunks, 3);
+  assert.equal(got["msg:2:3:0"].chunks, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("7일이 지난 전달 기록은 읽을 때 걷어낸다", () => {
+  const dir = tmpDir();
+  const store = createStore({ stateDir: dir });
+  store.saveDelivery("오래된", { cursor: 1, chunks: 1, notBefore: 1, at: 1 }); // 1ms 시각 — 이미 오래됨
+  store.saveDelivery("fresh", { cursor: 1, chunks: 1, notBefore: Date.now(), at: Date.now() });
+  const got = createStore({ stateDir: dir }).loadDeliveries();
+  assert.deepEqual(Object.keys(got), ["fresh"], "오래된 기록만 걷힌다");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("기존 deliveries.json은 SQLite로 한 번 이관되고 원본은 .imported-*로 보존된다", () => {
+  const dir = tmpDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const rec = { cursor: 2, chunks: 3, notBefore: Date.now(), at: Date.now() };
+  fs.writeFileSync(path.join(dir, "deliveries.json"), JSON.stringify({ "sched:old:0": rec }));
+  const store = createStore({ stateDir: dir });
+  assert.equal(store.loadDeliveries()["sched:old:0"].cursor, 2, "이관된 기록이 그대로 읽힌다");
+  assert.ok(
+    fs.readdirSync(dir).some((f) => f.startsWith("deliveries.json.imported-")),
+    "원본 deliveries.json은 .imported-*로 보존된다",
+  );
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("JSON 폴백에서도 전달 기록 왕복이 된다 (Node 20 경로)", () => {
+  const dir = tmpDir();
+  const now = Date.now();
+  const store = createStore({ stateDir: dir, backend: "json" });
+  store.saveDelivery("sched:j:0", { cursor: 1, chunks: 2, notBefore: now, at: now });
+  const got = createStore({ stateDir: dir, backend: "json" }).loadDeliveries();
+  assert.equal(got["sched:j:0"].cursor, 1, "JSON 파일로 왕복된다");
+  assert.equal(got["sched:j:0"].chunks, 2);
   fs.rmSync(dir, { recursive: true, force: true });
 });

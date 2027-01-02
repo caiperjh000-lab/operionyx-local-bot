@@ -1,4 +1,4 @@
-// SQLite 저장 계층: 검토 이력(review_history)·감시 등록부(watches)를 내장 SQLite에 저장.
+// SQLite 저장 계층: 검토 이력(review_history)·감시 등록부(watches)·전달 기록(idempotency)을 내장 SQLite에 저장.
 // Node 22.13+에서는 node:sqlite를 쓰고, 그보다 낮으면 기존 JSON 저장으로 폴백한다.
 // 학습(learning.json)은 이 계층 범위 밖이다 — 기존 그대로 둔다.
 // SQLite 핸들은 작업마다 열고 닫는다: 윈도우에서는 열린 핸들이 폴더 정리(rmSync)를 EPERM으로 막기 때문.
@@ -68,6 +68,8 @@ function loadJsonFile(file, def, log, name) {
 
 /** 검토 이력 저장 한도 (bot.js 관례와 같음). */
 export const REVIEW_CAP = 200;
+/** 완료된 전달 기록을 이만큼 보관한다. 그보다 오래된 기록은 읽을 때 걷어낸다 (저장이 계속 부풀지 않게). */
+export const DELIVERY_RECORD_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 /** STATE_DIR 안의 SQLite 파일 이름. */
 export const STORE_DB_NAME = "state.db";
 
@@ -80,12 +82,17 @@ CREATE TABLE IF NOT EXISTS watches (
   key TEXT PRIMARY KEY,
   entry TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS idempotency (
+  job_id TEXT PRIMARY KEY,
+  entry TEXT NOT NULL
+);
 `;
 
-/** JSON 폴백 저장: 기존 review.json·watches.json 파일을 그대로 쓴다 (Node 20 등 SQLite가 없는 곳). */
+/** JSON 폴백 저장: 기존 review.json·watches.json·deliveries.json 파일을 그대로 쓴다 (Node 20 등 SQLite가 없는 곳). */
 function makeJsonStore({ stateDir, log }) {
   const reviewFile = path.join(stateDir, "review.json");
   const watchesFile = path.join(stateDir, "watches.json");
+  const deliveriesFile = path.join(stateDir, "deliveries.json");
   return {
     kind: "json",
     loadReview() {
@@ -102,16 +109,36 @@ function makeJsonStore({ stateDir, log }) {
     saveWatches(obj) {
       saveJsonFile(watchesFile, obj !== null && typeof obj === "object" && !Array.isArray(obj) ? obj : {});
     },
+    loadDeliveries() {
+      const all = loadJsonFile(deliveriesFile, {}, log, "deliveries.json");
+      if (all === null || typeof all !== "object" || Array.isArray(all)) return {};
+      const now = Date.now();
+      const kept = {};
+      let pruned = 0;
+      for (const [jobId, rec] of Object.entries(all)) {
+        if (rec && Number.isFinite(rec.at) && now - rec.at <= DELIVERY_RECORD_KEEP_MS) kept[jobId] = rec;
+        else pruned++;
+      }
+      if (pruned) saveJsonFile(deliveriesFile, kept); // 걷어낸 것은 파일에도 남긴다
+      return kept;
+    },
+    saveDelivery(jobId, rec) {
+      const all = loadJsonFile(deliveriesFile, {}, log, "deliveries.json");
+      const obj = all !== null && typeof all === "object" && !Array.isArray(all) ? all : {};
+      obj[String(jobId)] = rec;
+      saveJsonFile(deliveriesFile, obj);
+    },
     close() {},
   };
 }
 
-/** SQLite 저장: 검토 이력·감시 등록부를 내장 SQLite(state.db)에 담는다.
+/** SQLite 저장: 검토 이력·감시 등록부·전달 기록을 내장 SQLite(state.db)에 담는다.
  *  DB 핸들은 작업마다 열고 닫는다 — 사이에 핸들을 쥐고 있지 않아야 윈도우 정리(rmSync)가 EPERM에 막히지 않는다. */
 function makeSqliteStore(sqlite, { stateDir, log, mode }) {
   const dbFile = path.join(stateDir, STORE_DB_NAME);
   const reviewFile = path.join(stateDir, "review.json");
   const watchesFile = path.join(stateDir, "watches.json");
+  const deliveriesFile = path.join(stateDir, "deliveries.json");
 
   /** DB를 열고 표를 만든 뒤 fn(db)을 실행하고 핸들을 닫는다. */
   function withDb(fn) {
@@ -175,6 +202,21 @@ function makeSqliteStore(sqlite, { stateDir, log, mode }) {
         log?.info?.("watches.json을 SQLite(state.db)로 옮기고 원본을 watches.json.imported-*로 보존함");
       } catch (e) {
         log?.error?.("옮긴 뒤 watches.json을 보존하지 못함 (데이터는 state.db에 있음)", e);
+      }
+    }
+    if (count(db, "idempotency") === 0 && fs.existsSync(deliveriesFile)) {
+      const obj = loadJsonFile(deliveriesFile, {}, log, "deliveries.json");
+      if (obj !== null && typeof obj === "object" && !Array.isArray(obj)) {
+        tx(db, () => {
+          const st = db.prepare("INSERT INTO idempotency (job_id, entry) VALUES (?, ?)");
+          for (const [k, v] of Object.entries(obj)) st.run(String(k), JSON.stringify(v));
+        });
+      }
+      try {
+        fs.renameSync(deliveriesFile, `${deliveriesFile}.imported-${Date.now()}`);
+        log?.info?.("deliveries.json을 SQLite(state.db)로 옮기고 원본을 deliveries.json.imported-*로 보존함");
+      } catch (e) {
+        log?.error?.("옮긴 뒤 deliveries.json을 보존하지 못함 (데이터는 state.db에 있음)", e);
       }
     }
   }
@@ -242,6 +284,41 @@ function makeSqliteStore(sqlite, { stateDir, log, mode }) {
           db.exec("DELETE FROM watches");
           const st = db.prepare("INSERT INTO watches (key, entry) VALUES (?, ?)");
           for (const [k, v] of entries) st.run(String(k), JSON.stringify(v));
+        });
+      });
+    },
+    loadDeliveries() {
+      return withDb((db) => {
+        importJsonOnce(db);
+        const rows = db.prepare("SELECT job_id, entry FROM idempotency").all();
+        const now = Date.now();
+        const out = {};
+        const stale = [];
+        for (const r of rows) {
+          try {
+            const e = JSON.parse(r.entry);
+            if (e && Number.isFinite(e.at) && now - e.at <= DELIVERY_RECORD_KEEP_MS) out[r.job_id] = e;
+            else stale.push(r.job_id);
+          } catch {
+            stale.push(r.job_id); // 깨진 기록은 다시 쓰지 말고 걷어낸다
+          }
+        }
+        if (stale.length) {
+          tx(db, () => {
+            const del = db.prepare("DELETE FROM idempotency WHERE job_id = ?");
+            for (const k of stale) del.run(k);
+          });
+        }
+        return out;
+      });
+    },
+    saveDelivery(jobId, rec) {
+      withDb((db) => {
+        importJsonOnce(db);
+        tx(db, () => {
+          // 같은 작업 기록은 제자리에서 고친다 (UPSERT) — 다른 작업의 기록을 잃지 않는다
+          db.prepare("INSERT INTO idempotency (job_id, entry) VALUES (?, ?) ON CONFLICT(job_id) DO UPDATE SET entry = excluded.entry")
+            .run(String(jobId), JSON.stringify(rec));
         });
       });
     },

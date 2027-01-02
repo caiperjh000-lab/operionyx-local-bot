@@ -5742,8 +5742,9 @@ export function extractMedia(text, { root = WORKING_DIR } = {}) {
 }
 
 // ── 전달 중복 방지 (EJClaw 이식) ─────────────────────────────────────
-// 같은 전달 작업(jobId)의 조각마다 결정적 nonce를 붙이고, 보낸 뒤에는 STATE_DIR/deliveries.json에
-// 커서(몇 번째 조각까지 보냈는지)를 남긴다. 같은 jobId로 다시 보내면(재전송·재시도) 이미 보낸
+// 같은 전달 작업(jobId)의 조각마다 결정적 nonce를 붙이고, 보낸 뒤에는 저장 계층(store)의 전달 기록에
+// 커서(몇 번째 조각까지 보냈는지)를 남긴다. 기록은 SQLite(state.db)의 idempotency 표에 담기고,
+// SQLite가 없으면 deliveries.json으로 폴백한다. 같은 jobId로 다시 보내면(재전송·재시도) 이미 보낸
 // 조각은 건너뛴다. reconcile 함수를 주면 보내기 전에 채널을 nonce로 뒤져 '보냈는데 기록만 잃은'
 // 조각(재시작 뒤 정합)도 찾아낸다. 이 봇은 재시작 뒤 진행 중 작업을 자동 재개하지 않지만,
 // 재전송·재시도에서 중복 조각이 나가지 않게 하는 기반을 마련해 둔다.
@@ -5759,35 +5760,10 @@ export function extractMedia(text, { root = WORKING_DIR } = {}) {
 //   - 상태 카드 — 한 메시지를 고쳐 쓰는(수정) 구조라 조각 전달과 맞지 않음
 //   - 역할 이름 웹훅 sendAs — sendOut 밖에서 보내므로 delivery 옵션을 받을 수 없음
 
-const DELIVERIES_FILE = path.join(STATE_DIR, "deliveries.json");
-/** 완료된 전달 기록을 이만큼 보관한다. 그보다 오래된 기록은 읽을 때 걷어낸다 (파일이 계속 부풀지 않게). */
-const DELIVERY_RECORD_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
-
 /** (작업 ID, 조각 번호)에서 결정적 nonce를 만든다. EJClaw와 같은 방식: sha256 16진수 앞 16글자 → 10진수 문자열. */
 export function deliveryNonce(jobId, index) {
   const hex = createHash("sha256").update(`${jobId}:${index}`).digest("hex").slice(0, 16);
   return BigInt(`0x${hex}`).toString(10);
-}
-
-/** 전달 기록을 읽는다. 7일이 지난 기록은 이때 함께 걷어낸다. */
-function loadDeliveries() {
-  const all = loadJson(DELIVERIES_FILE, {});
-  const now = Date.now();
-  const kept = {};
-  let pruned = 0;
-  for (const [jobId, rec] of Object.entries(all)) {
-    if (rec && Number.isFinite(rec.at) && now - rec.at <= DELIVERY_RECORD_KEEP_MS) kept[jobId] = rec;
-    else pruned++;
-  }
-  if (pruned) saveJson(DELIVERIES_FILE, kept);
-  return kept;
-}
-
-/** 조각 하나를 보낸 뒤 커서를 남긴다. 읽기·고치기·쓰기가 한 번에 끝나서 다른 전달의 기록을 잃지 않는다. */
-function saveDeliveryProgress(jobId, cursor, chunks, notBefore) {
-  const all = loadDeliveries();
-  all[jobId] = { cursor, chunks, notBefore, at: Date.now() };
-  saveJson(DELIVERIES_FILE, all);
 }
 
 /**
@@ -5878,7 +5854,7 @@ export async function resolveExistingDiscordMessage(operation) {
  * MEDIA: 줄은 비밀값 가림·한자 걷어내기와 무관하게 원본 텍스트에서 먼저 추출해 마지막 조각에 첨부로 단다
  * (한국어 파일명·경로가 한자 걷어내기에 깨지지 않게 하는 것이 이유).
  * delivery({ jobId, reconcile })를 주면 전달 중복 방지를 쓴다: 조각마다 결정적 nonce를 붙이고
- * STATE_DIR/deliveries.json에 커서를 남긴다. 같은 jobId로 다시 보내면 이미 보낸 조각은 건너뛰고,
+ * 저장 계층(store)에 커서를 남긴다 (SQLite idempotency 표, 없으면 deliveries.json). 같은 jobId로 다시 보내면 이미 보낸 조각은 건너뛰고,
  * reconcile(nonce, notBefore)를 주면 보내기 전에 채널에서 그 nonce를 찾아 중복을 막는다.
  * (재시작 뒤 진행 중 작업의 자동 재개까지는 하지 않는다 — 중복 방지 기반만.)
  */
@@ -5890,12 +5866,12 @@ export async function sendOut(deliver, out, { mention = null, delivery = null } 
   const safe = isCard(redacted) ? redacted.map((s) => stripHanja(String(s ?? ""))) : typeof redacted === "string" ? stripHanja(redacted) : redacted;
   const buttons = isCard(safe) ? safe.toComponents() : [];
   const parts = chunk(String(safe ?? ""));
-  // 전달 중복 방지: jobId가 있으면 조각마다 결정적 nonce를 단고 deliveries.json에 커서를 남긴다.
+  // 전달 중복 방지: jobId가 있으면 조각마다 결정적 nonce를 단고 저장 계층(store)에 커서를 남긴다.
   // 같은 jobId로 다시 보내면 이미 보낸 조각은 건너뛴다 (재전송·재시도의 중복 조각 방지 기반).
   const jobId = delivery && delivery.jobId ? String(delivery.jobId) : null;
   let record = null;
   if (jobId) {
-    const found = loadDeliveries()[jobId];
+    const found = store.loadDeliveries()[jobId];
     // 조각 수가 다른 기록은 다른 전달으로 보고 새로 보낸다 (새 전달이 예전 기록을 덮어씀)
     if (found && found.chunks === parts.length) record = found;
   }
@@ -5928,7 +5904,7 @@ export async function sendOut(deliver, out, { mention = null, delivery = null } 
         const hit = await delivery.reconcile(extra.nonce, notBefore);
         if (hit) {
           done = i + 1;
-          saveDeliveryProgress(jobId, done, parts.length, notBefore);
+          store.saveDelivery(jobId, { cursor: done, chunks: parts.length, notBefore, at: Date.now() });
           last = hit;
           continue;
         }
@@ -5937,7 +5913,7 @@ export async function sendOut(deliver, out, { mention = null, delivery = null } 
     last = await deliver(Object.keys(extra).length ? { ...payload, ...extra } : payload);
     if (jobId) {
       done = i + 1;
-      saveDeliveryProgress(jobId, done, parts.length, notBefore);
+      store.saveDelivery(jobId, { cursor: done, chunks: parts.length, notBefore, at: Date.now() });
     }
   }
   return last;

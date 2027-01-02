@@ -354,8 +354,8 @@ test("전달 중복 방지: 같은 jobId로 다시 보내면 이미 보낸 조�
   await bot.sendOut(deliver, long, { delivery });
   assert.equal(sent.length, 3, "첫 전달은 3조각 모두 보냄");
   assert.deepEqual(sent.map((p) => p.nonce), [0, 1, 2].map((i) => bot.deliveryNonce("중복시험-1", i)), "조각마다 결정적 nonce");
-  // 기록이 STATE_DIR/deliveries.json에 남았는지
-  const rec = JSON.parse(fs.readFileSync(path.join(bot.STATE_DIR, "deliveries.json"), "utf8"))["중복시험-1"];
+  // 기록이 저장 계층(state.db 또는 deliveries.json 폴백)에 남았는지
+  const rec = bot.store.loadDeliveries()["중복시험-1"];
   assert.equal(rec.cursor, 3, "마지막 조각까지 보냈음");
   assert.equal(rec.chunks, 3);
   // 같은 jobId로 다시: 한 조각도 다시 보내지 않음 (재전송 중복 방지)
@@ -426,7 +426,7 @@ test("전달 중복 방지: reconcile이 채널에서 찾으면 그 조각은 �
   assert.equal(sent.length, 1, "찾은 조각(1번)은 다시 보내지 않고, 없는 조각(2번)만 보냄");
   assert.equal(sent[0].nonce, bot.deliveryNonce("중복시험-4", 2));
   // 기록이 정합 결과까지 반영해 앞으로 갔는지
-  const rec = JSON.parse(fs.readFileSync(path.join(bot.STATE_DIR, "deliveries.json"), "utf8"))["중복시험-4"];
+  const rec = bot.store.loadDeliveries()["중복시험-4"];
   assert.equal(rec.cursor, 3);
 });
 
@@ -522,7 +522,7 @@ test("슬래시 경로 배선: 답장 자리(firstThen)와 전달 중복 방지�
   assert.equal(slot.length, 1, "첫 조각만 답장 자리");
   assert.equal(follow.length, 2, "나머지 두 조각은 이어서");
   assert.deepEqual([...slot, ...follow].map((p) => p.nonce), [0, 1, 2].map((i) => bot.deliveryNonce(jobId, i)), "조각마다 결정적 nonce");
-  const rec = JSON.parse(fs.readFileSync(path.join(bot.STATE_DIR, "deliveries.json"), "utf8"))[jobId];
+  const rec = bot.store.loadDeliveries()[jobId];
   assert.equal(rec.cursor, 3, "세 조각 모두 보냈음");
   assert.equal(rec.chunks, 3);
   // 같은 상호작용을 다시 처리해도(같은 jobId) 이미 보낸 조각은 다시 나가지 않는다
@@ -543,7 +543,7 @@ test("메시지 경로 배선: reply 호출마다 다른 작업 ID를 쓰고, �
   // 첫 번째 처리의 첫 reply: msg:채널-5:메시지-77:0
   await bot.sendOut(deliver, long, { delivery: mkDelivery() });
   assert.equal(sent.length, 3, "첫 전달은 3조각 모두 보냄");
-  const rec = JSON.parse(fs.readFileSync(path.join(bot.STATE_DIR, "deliveries.json"), "utf8"))["msg:채널-5:메시지-77:0"];
+  const rec = bot.store.loadDeliveries()["msg:채널-5:메시지-77:0"];
   assert.equal(rec.cursor, 3);
   assert.equal(rec.chunks, 3);
   // 같은 메시지를 다시 처리: 순번이 0부터 다시 시작해 같은 작업 ID가 된다 → 중복 조각 없음
