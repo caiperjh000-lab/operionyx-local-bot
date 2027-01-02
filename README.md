@@ -75,6 +75,39 @@ Invoke-RestMethod http://127.0.0.1:8080/health
 
 `status: ok`, `model: qwen4`, `loaded: true`, `max_context: 262144`가 나오면 됩니다. PC를 재부팅하면 Basalt 서버도 다시 켜야 합니다.
 
+### 터미널에서 Basalt 서버 직접 켜기
+
+`run_serve.ps1` 없이 터미널에서 바로 켜고 볼 수 있습니다:
+
+```powershell
+cd G:\ai\engine\basalt
+.\bin\basalt.exe serve --config basalt_config.json
+```
+
+- `basalt_config.json`이 엔진 설정(컨텍스트 한도, KV 저장 방식, 기본 추론 강도 등)입니다. `max-context`·`kv`를 바꾸려면 엔진을 재시작해야 합니다.
+- 다른 창에서 `Invoke-RestMethod http://127.0.0.1:8080/health`로 준비 상태를 확인합니다.
+- `basalt.exe --model FILE.basalt --tokens 1,2,3`처럼 단독 실행도 가능하지만 토큰 ID를 직접 넣고 채팅 템플릿이 없어서 테스트·벤치마크용입니다. 실사용은 위 `serve` 방식입니다.
+
+### 터미널에서 모델에 직접 말 걸어보기
+
+서버가 켜져 있으면 디스코드 없이도 터미널에서 Qwen4와 바로 대화할 수 있습니다. 봇과 동일한 OpenAI 호환 API(`http://127.0.0.1:8080/v1`)입니다:
+
+```powershell
+$body = @{
+  model = 'qwen4'
+  messages = @(@{ role = 'user'; content = '안녕?' })
+  reasoning_effort = 'high'
+} | ConvertTo-Json -Depth 5
+
+(Invoke-RestMethod -Uri 'http://127.0.0.1:8080/v1/chat/completions' `
+  -ContentType 'application/json; charset=utf-8' `
+  -Body ([Text.Encoding]::UTF8.GetBytes($body))).choices[0].message.content
+```
+
+- `reasoning_effort`는 `xhigh` / `high` / `low` / `off` 중 하나입니다. 명시적으로 보내는 것을 권합니다(요약·분류·번역 같은 단순 작업은 `low`/`off`, 어려운 디버깅·설계·수학·다단계 계획에만 `xhigh`). 안 보내면 엔진 설정의 기본값(`basalt_config.json`의 `"reasoning-effort"`)이 쓰입니다.
+- 한국어는 반드시 UTF-8 바디로 보내세요(위 예시처럼 `Encoding]::UTF8.GetBytes`). `Invoke-RestMethod`에 문자열을 그대로 넘기면 인코딩이 깨져 400 오류가 날 수 있습니다.
+- 봇의 컨텍스트 창(`LOCAL_CONTEXT_WINDOW`, 현재 131072)과 독립적으로, 엔진이 허용하는 만큼(`max-context`) 긴 프롬프트도 보낼 수 있습니다.
+
 ## 설치와 실행
 
 ### 1. 저장소 받기
