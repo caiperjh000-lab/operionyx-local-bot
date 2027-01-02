@@ -30,6 +30,9 @@ backup.json
 review.json
 learning-report.json
 learning-export-*.jsonl
+# 전달 중복 방지 커서와 감시 목록은 실행 중에 만들어지는 상태 파일이다
+deliveries.json
+watches.json
 knowledge/
 *.tmp
 *.broken-*
