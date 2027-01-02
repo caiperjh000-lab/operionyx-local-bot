@@ -488,7 +488,7 @@ curl -fsSL https://raw.githubusercontent.com/caiperjh000-lab/claude-discord-bot/
 
 ## 백업과 복원 (Linux로 옮기기)
 
-설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`weather.json`·`transit.json`·`home.json`·`stops.json`·`subway.json`·`autonomy.json`·`backup.json`·`updates.json`·`review.json`·`learning-report.json`·`audit.log`·`audit.key`·`audit-integrity.json`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요). 봇이 켜져 있으면 **자동 백업**이 기본 24시간마다 실행되고, AES-256-GCM 암호화(선택)·SHA-256 무결성 체크섬·동시 실행 잠금·보관 개수/기간/전체 용량 정리·S3 호환 원격 백업(선택)·작업 폴더 제외 규칙·파일 크기 제한을 지원합니다.
+설정(`.env`), 상태 파일(`sessions.json`·`schedules.json`·`hosts.json`·`usage.json`·`lock.json`·`learning.json`·`weather.json`·`transit.json`·`home.json`·`stops.json`·`subway.json`·`autonomy.json`·`backup.json`·`updates.json`·`review.json`·`state.db`·`learning-report.json`·`audit.log`·`audit.key`·`audit-integrity.json`), 기본 지식 폴더(`STATE_DIR/knowledge`), 기억, 작업 폴더를 `.tar.gz` 하나로 백업하고 다른 PC나 Linux에서 그대로 복원할 수 있습니다. 봇 코드와 `node_modules`는 백업하지 않으며, 복원해도 봇 코드는 건드리지 않습니다. 백업 도구는 `tools/backup.mjs`이며 Node.js 내장 기능만 씁니다(외부 `tar` 불필요). 봇이 켜져 있으면 **자동 백업**이 기본 24시간마다 실행되고, AES-256-GCM 암호화(선택)·SHA-256 무결성 체크섬·동시 실행 잠금·보관 개수/기간/전체 용량 정리·S3 호환 원격 백업(선택)·작업 폴더 제외 규칙·파일 크기 제한을 지원합니다.
 
 ### 백업 만들기
 
@@ -545,7 +545,7 @@ manage.bat backup
 ## 시험
 
 ```bash
-npm test                       # 전체 자동 시험 (693개: 통과 665, 건너뜀 28, 실패 0 — Windows 로컬 기준)
+npm test                       # 전체 자동 시험 (793개: 통과 762, 건너뜀 31, 실패 0 — Windows 로컬 기준)
 node tools/selftest.mjs check  # 실제 .env·토큰·Basalt 연결·작업 폴더 점검
 node tools/selftest.mjs flow   # 가짜 모델로 검토·중재 흐름 시험
 node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재·테스트 도구 실행 시험
@@ -563,7 +563,7 @@ node tools/selftest.mjs real   # 실제 로컬 모델로 오너·검토·중재�
 - `test/lock.test.js`와 `test/lock-queue.test.js`는 응급 잠금 시험으로, 평시에는 명령이 코드 없이 실행되는지, `!lock`으로 잠그면 명령·작업·예약이 멈추고 잠긴 상태에서 명령은 거부되지만 메시지는 10분 보관되는지, `!lock` 후 `!unlock`을 치면 코드 없이 풀리고 보관했던 메시지가 바로 실행되는지(`!lock`으로 다시 잠그면 보관한 것을 버림), 이미 잠겼을 때의 `!lock`·안 잠겼을 때의 `!unlock`이 각각 알리기만 하는지, 잠금 기록이 깨진 `lock.json`에서는 예약 작업을 멈춘 채로 켜지는지(실패 안전)를 확인합니다.
 - `test/memory-notes.test.js`는 기억 시험으로, `!기억` 목록·보기·수정·삭제(번호를 헷갈려도 엉뚱한 것을 지우지 않고 목록을 다시 보여줌, 목차·파일 안전, 비밀값 거부), `기억해줘: …` 직접 저장(모델을 거치지 않음·여러 표현·비밀값 거부), 기억 저장·변경 알림을 확인합니다. 가짜 Claude 실행 파일을 만들 수 없는 환경에서는 일부 알림 시험이 건너뜁니다.
 - `test/backup-report.test.js`는 자동 백업 데이터 보고가 성공 시 백업 파일명·생성 시각·크기·포함 항목·암호화·건너뜀·보관 정리를, 실패 시 오류·최근 성공·재시도 안내를 표시하며 전체 경로·비밀번호를 노출하지 않는지 확인합니다.
-- `test/review-upgrade.test.js`는 로컬 역할별 모델(`LOCAL_REVIEW_MODEL`·`LOCAL_ARBITER_MODEL`), 구조화 JSON 판정과 형식 오류 재요청, `review.json` 검토 이력·역할별 비용 기록을 가짜 로컬 모델 서버로 확인합니다.
+- `test/review-upgrade.test.js`는 로컬 역할별 모델(`LOCAL_REVIEW_MODEL`·`LOCAL_ARBITER_MODEL`), 구조화 JSON 판정과 형식 오류 재요청, 검토 이력·역할별 비용 기록(`state.db`에 저장 — Node 22.13 미만이면 `review.json`)을 가짜 로컬 모델 서버로 확인합니다.
 - `test/server-admin.test.js`는 서버 관리 명령(권한·사유·감사 로그·슬래시 변환), 게스트 기본 대화(도구 없음·대화 분리·소유자 명령 차단·하루 한도·공개 지식 범위), `IGNORED_CHANNEL_IDS` 무시 채널(소유자·게스트·멘션·스레드 모두 무응답·모델 미호출)을 가짜 길드와 가짜 로컬 모델 서버로 확인합니다.
 - `test/learning.test.js`는 학습 금지어·차단 도메인 후보/적용, FAQ·대화 취향, 지식 자료(노트·폴더 동기화·URL), BM25·한국어 변형·문자 n-gram·관련도 임계값·출처 다양성·FAQ 통합 검색, 피드백 점수와 번호 정정·FAQ 수정, 학습 보고(새 지식·FAQ·활동·관심 주제), 복습 후보, 파인튜닝용 JSONL 내보내기와 비밀값 거부·가리기를 확인합니다.
 - `test/web-learning.test.js`는 실시간 웹 검색·페이지 읽기 결과 저장·갱신, 실패 시 검색 요약 대체, 읽은 페이지 유지와 스니펫 지식 정리(7일·60개 한도), 질문과 무관한 검색 결과 제외, 자동 주제 잡음 필터와 기존 잡음 정리, 자동 웹 학습 판단·쿨다운·동시 실행 방지, `!학습 웹` 옵션과 명령 처리, 관심 주제 추가·한도·활동 기록, 배경 학습기의 우선순위·질문 해결·재시도·동시 실행 방지, 심화 질문 대기열·새 페이지 제목 확장·지식 1000개 한도, 한국어 주제 번역·외국 자료 함께 검색·전 세계 검색 옵션을 가짜 검색·페이지로 확인합니다.

@@ -1,4 +1,4 @@
-// 검토 업그레이드 시험: 로컬 역할별 모델, JSON 스키마 판정·형식 재시도, review.json 이력·비용 기록.
+// 검토 업그레이드 시험: 로컬 역할별 모델, JSON 스키마 판정·형식 재시도, 검토 이력·비용 기록(state.db·JSON 폴백).
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -160,9 +160,8 @@ test("검토 업그레이드: 역할별 로컬 모델·구조화 JSON 재시도�
   assert.doesNotMatch(all, /VERDICT:|RULING:|PROGRESS:|CHECK:/, "사람에게는 프로토콜 줄을 보여 주지 않는다");
   assert.doesNotMatch(all, /"verdict"|"ruling"/, "사람에게는 JSON 원문을 보여 주지 않는다");
 
-  const historyFile = path.join(state, "review.json");
-  assert.ok(fs.existsSync(historyFile), "검토 이력 파일 생성");
-  const history = JSON.parse(fs.readFileSync(historyFile, "utf8"));
+  const history = bot.store.loadReview(); // SQLite(state.db)·JSON 폴백(review.json) 양쪽 경로를 함께 본다
+  assert.ok(history.length > 0, "검토 이력 저장");
   const last = history.at(-1);
   assert.equal(last.outcome, "accepted");
   assert.equal(last.reviews, 2);

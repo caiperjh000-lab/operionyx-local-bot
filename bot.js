@@ -67,6 +67,7 @@ import {
   targetOf,
 } from "./remote.js";
 import { Card, cut, isCard, stripHanja, toDiscord } from "./ui.js";
+import { createStore, REVIEW_CAP } from "./store.js";
 import { requireNode } from "./version.js";
 import {
   buildLocalSystemPrompt, compileDenyRules, normalizeBaseUrl, resolveLocalModel, resolveTools, runLocalAgent, splitToolSpec,
@@ -557,12 +558,9 @@ const SESSIONS_FILE = path.join(STATE_DIR, "sessions.json");
 const SCHEDULES_FILE = path.join(STATE_DIR, "schedules.json");
 const HOSTS_FILE = path.join(STATE_DIR, "hosts.json");
 const USAGE_FILE = path.join(STATE_DIR, "usage.json");
-const REVIEW_FILE = path.join(STATE_DIR, "review.json");
 const LOG_FILE = path.join(STATE_DIR, "audit.log");
 // 재시작 보안 점검 상태 (마지막 점검의 ⚠️ 줄 — 재시작 뒤에도 같은 위험이 이어지는지 비교에 씀)
 const SECURITY_CHECK_FILE = path.join(STATE_DIR, "security-check.json");
-// PR·MR 감시 등록부 (EJClaw 이식 ④·⑤): 키는 "<저장소 소문자>#<번호>", 값은 감시 상태 한 건
-const WATCHES_FILE = path.join(STATE_DIR, "watches.json");
 const WATCH_TTL_DAYS = 14; // 등록 후 감시 유지 기간 (EJClaw 기본값 미러)
 const WATCH_WAKE_LIMIT = 12; // 같은 감시를 깨워 세션을 다시 일시키는 횟수 상한
 // ── 실시간 날씨 (Open-Meteo, 지정한 채널에 몇 시간마다 자동 전송) ──
@@ -806,7 +804,7 @@ const ENV_FILE = path.join(CONFIG_DIR, ".env");
 {
   const fixed = tightenFiles([
     ENV_FILE,
-    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "stops.json", "subway.json", "autonomy.json", "backup.json", "updates.json", "review.json", "learning-report.json", "audit.log", "audit.log.1", "audit.key", "audit-integrity.json", "ml-model.json"].map((f) => path.join(STATE_DIR, f)),
+    ...["sessions.json", "schedules.json", "hosts.json", "usage.json", "lock.json", "learning.json", "weather.json", "transit.json", "home.json", "stops.json", "subway.json", "autonomy.json", "backup.json", "updates.json", "review.json", "state.db", "learning-report.json", "audit.log", "audit.log.1", "audit.key", "audit-integrity.json", "ml-model.json"].map((f) => path.join(STATE_DIR, f)),
   ]);
   if (fixed.length) {
     console.warn(`[보안] 다른 사용자가 읽을 수 있던 파일의 권한을 '나만 읽기'로 좁혔습니다: ${fixed.map((f) => path.basename(f)).join(", ")}`);
@@ -852,6 +850,10 @@ export const log = {
   warn: (m) => writeLog("WARNING", m),
   error: (m, e) => writeLog("ERROR", e ? `${m}\n${e.stack || e}` : m),
 };
+
+// 검토 이력·감시 등록부 저장 계층 (EJClaw 이식 ③): Node 22.13+에서는 내장 SQLite(state.db), 그 이하는 기존 JSON 파일로 폴백.
+// SQLite 핸들은 작업마다 열고 닫는다 — state.db를 쥐고 있는 일이 없어서 폴더 정리(rmSync)에 막히지 않는다.
+export const store = createStore({ stateDir: STATE_DIR, log });
 
 // ── 감사 로그 무결성 (HMAC-SHA256 체인) ────────────────
 // audit.log의 모든 줄을 앞 줄 체인 값과 함께 HMAC으로 이어, 봇 밖에서 줄을 고치거나 지우면 봉인이 어긋난다.
@@ -1431,10 +1433,7 @@ const SELF = selfInfo();
 /** 오너의 시스템 프롬프트 끝에 붙이는 지침 (보고 방식 + 원격 기기). 기기를 등록·삭제하면 달라진다. */
 const guideText = () => REPORT_GUIDE_TEXT + (REMOTE ? remoteGuide(hosts, SELF) : "");
 export const usage = loadJson(USAGE_FILE, {}); // 날짜 → 합계
-const reviewHistory = (() => {
-  const h = loadJson(REVIEW_FILE, []);
-  return Array.isArray(h) ? h.slice(-200) : [];
-})();
+const reviewHistory = store.loadReview(); // 계층이 한도(REVIEW_CAP)까지 잘라 준다 — SQLite 또는 JSON 폴백
 export const running = new Map(); // 채널 ID → 실행 중인 프로세스
 export const cancelled = new Set();
 // 봇을 끄는 중이면 참. 끄는 중에는 Claude를 새로 띄우지 않는다.
@@ -3978,7 +3977,7 @@ async function runWithReview(cid, task, post, opts) {
   const code = await reviewLoop(cid, task, post, { ...opts, stats });
   const durationMs = Date.now() - t0;
   log.info(`검토 종료: channel=${cid} 결과=${code || "검토 생략"}`);
-  // 검토 이력·비용을 review.json에 남긴다 (최근 200건). 대화 내용은 저장하지 않는다.
+  // 검토 이력·비용을 저장 계층(state.db 또는 review.json)에 남긴다 (최근 200건). 대화 내용은 저장하지 않는다.
   try {
     reviewHistory.push({
       at: new Date().toISOString(),
@@ -3993,8 +3992,8 @@ async function runWithReview(cid, task, post, opts) {
       verifyCalls: stats.verifyCalls || 0,
       cost: stats.cost || emptyReviewCost(),
     });
-    if (reviewHistory.length > 200) reviewHistory.splice(0, reviewHistory.length - 200);
-    trySave(REVIEW_FILE, reviewHistory);
+    if (reviewHistory.length > REVIEW_CAP) reviewHistory.splice(0, reviewHistory.length - REVIEW_CAP);
+    store.saveReview(reviewHistory);
   } catch (e) {
     log.warn(`검토 이력을 저장하지 못했어요: ${e?.message || e}`);
   }
@@ -4160,9 +4159,20 @@ async function runWatchPreflight(watchMeta) {
   return { ok: false, error: lastError };
 }
 
-// ── EJClaw 이식 ④·⑤: 감시 등록부(watches.json)와 수명주기 ──────────────────
-/** 감시 등록부는 한 번 읽고 메모리에 두고, 쓸 때마다 trySave로 저장한다. */
-const watches = loadJson(WATCHES_FILE, {});
+// ── EJClaw 이식 ④·⑤: 감시 등록부(store)와 수명주기 ──────────────────
+/** 감시 등록부는 한 번 읽고 메모리에 두고, 쓸 때마다 trySaveWatches로 저장한다 (SQLite 또는 JSON 폴백). */
+const watches = store.loadWatches();
+
+/** 감시 등록부 저장: 실패해도 하던 일(감시 추가·관측·완료 응답)은 계속한다 (trySave 관례). */
+function trySaveWatches() {
+  try {
+    store.saveWatches(watches);
+    return true;
+  } catch (e) {
+    log.error("감시 등록부 저장 실패", e);
+    return false;
+  }
+}
 
 /** 감시 중복 제거 키: "<저장소 소문자>#<번호>" (github PR·gitlab MR 같은 키) */
 function watchKey(repo, number) {
@@ -4216,7 +4226,7 @@ function upsertWatch(reference, { platform, channelId }) {
     expiresAt: new Date(Date.now() + WATCH_TTL_DAYS * 86_400_000).toISOString(),
     completedReason: null,
   };
-  trySave(WATCHES_FILE, watches);
+  trySaveWatches();
   return watches[key];
 }
 
@@ -4235,7 +4245,7 @@ function observeWatch(key, signal, wakeJobId = null, wakeSignal = null) {
     w.lastWakeSignal = actionKey;
     w.activeJobId = wakeJobId;
   }
-  trySave(WATCHES_FILE, watches);
+  trySaveWatches();
   return w;
 }
 
@@ -4247,7 +4257,7 @@ function completeWatch(key, reason) {
   w.completedReason = reason;
   w.activeJobId = null;
   w.updatedAt = new Date().toISOString();
-  trySave(WATCHES_FILE, watches);
+  trySaveWatches();
   return w;
 }
 

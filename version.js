@@ -12,7 +12,7 @@ export function nodeProblem(version = process.versions.node) {
     .map((n) => Number.parseInt(n, 10) || 0);
   if (major > NODE_MIN[0] || (major === NODE_MIN[0] && minor >= NODE_MIN[1])) return "";
   return [
-    `[오류] 설치된 Node.js(${version})가 너무 오래돼서 봇을 켤 수 없습니다. ${NODE_MIN.join(".")} 이상이 필요합니다 (22 이상 권장).`,
+    `[오류] 설치된 Node.js(${version})가 너무 오래돼서 봇을 켤 수 없습니다. ${NODE_MIN.join(".")} 이상이 필요합니다 (22.13 이상 권장 — 내장 SQLite 저장).`,
     "  · 우분투·데비안: apt로 설치한 nodejs는 오래된 버전입니다. https://nodejs.org/ko/download 의 안내대로 새 버전을 설치하세요.",
     "  · 윈도우·macOS: https://nodejs.org 에서 LTS 버전을 내려받아 설치하세요.",
     "설치한 뒤 터미널을 새로 열고 node --version 으로 확인하세요.",

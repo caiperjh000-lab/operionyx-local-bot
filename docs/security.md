@@ -354,7 +354,7 @@ macOS, Linux, WSL2에서만 됩니다. **윈도우에서는 지원하지 않아*
 - `ALLOWED_USER_IDS`가 비어 있으면 봇이 시작되지 않습니다.
 - **응급 잠금** (`!잠금`·`!잠금해제`): 평시에는 무마찰로 돌아가고, `!잠금` 뒤에는 명령·작업·예약이 모두 멈춥니다 (재시작해도 잠긴 채로 시작). 해제는 `!잠금해제`(`!unlock`)로 코드 없이 바로 할 수 있습니다.
 - **작업 폴더 제한**: 에이전트는 `WORKING_DIR` 안에서만 파일을 읽고 수정합니다. 폴더 밖 읽기·쓰기는 거부됩니다 (실제로 확인함). 대화가 바뀌어도 남는 [기억](usage.md#대화가-바뀌어도-기억하게-하기)은 예외로, 홈 폴더의 `.claude` 안에 저장됩니다. 허용한 셸 명령이 실행하는 프로그램에는 이 제한이 걸리지 않습니다. 채팅 승인을 켠 경우에만, 직접 지시한 작업에서 허용 여부를 물어봅니다.
-- **파일 권한** (macOS·Linux): 봇을 켤 때 토큰이 든 `.env`와 상태 파일(`sessions.json`, `schedules.json`, `usage.json`, `hosts.json`, `lock.json`, `learning.json`, `weather.json`, `transit.json`, `home.json`, `stops.json`, `subway.json`, `autonomy.json`, `backup.json`, `updates.json`, `review.json`, `learning-report.json`, `audit.log`, `audit.log.1`, `audit.key`, `audit-integrity.json`)을 이 PC의 다른 사용자가 읽을 수 있으면 '나만 읽기'(600)로 좁힙니다. 윈도우는 권한 방식이 달라 건드리지 않습니다.
+- **파일 권한** (macOS·Linux): 봇을 켤 때 토큰이 든 `.env`와 상태 파일(`sessions.json`, `schedules.json`, `usage.json`, `hosts.json`, `lock.json`, `learning.json`, `weather.json`, `transit.json`, `home.json`, `stops.json`, `subway.json`, `autonomy.json`, `backup.json`, `updates.json`, `review.json`, `state.db`, `learning-report.json`, `audit.log`, `audit.log.1`, `audit.key`, `audit-integrity.json`)을 이 PC의 다른 사용자가 읽을 수 있으면 '나만 읽기'(600)로 좁힙니다. 윈도우는 권한 방식이 달라 건드리지 않습니다.
 - **다른 기기 관리** (`REMOTE`, 선택): 등록한 기기에, 정해진 꼴의 ssh 명령으로만 접속하고, 명령마다 승인을 받습니다. 채팅 승인 없이는 켜지지 않습니다.
 - **보안 점검** (`!보안`): 켜져 있는 보호 장치와 최근 24시간의 수상한 시도를 보여줍니다.
 - **작업 폴더 위치 검사**: `WORKING_DIR`이 홈 폴더, 드라이브 맨 위, 봇 폴더, `STATE_DIR`이거나 그것들을 품고 있으면 봇이 시작되지 않습니다. 그러면 Claude가 봇 토큰이나 `~/.ssh`, 디스코드·브라우저 로그인 정보에 닿을 수 있기 때문입니다.

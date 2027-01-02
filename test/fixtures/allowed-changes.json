@@ -6,43 +6,47 @@
     "tools: { \"file\": 도구 파일, \"reason\": 이유 } — 고정 시험이 기대는 도구 파일(tools/check-fixtures.mjs의 WATCHED_TOOLS)이 달라졌을 때. 신고일 뿐 승인이 아니며, 바뀐 내용 전체는 독립 검토가 본다.",
     "실제로 달라지지 않은 항목이 남아 있으면 실패한다. 변경이 main에 합쳐진 뒤의 다음 변경에서는 지난 항목을 비운다."
   ],
-  "cases": [
-    {
-      "file": "test/fixtures/argv-golden.json",
-      "case": "글/보고 지침 3",
-      "reason": "감시 마커(PR_WATCH·MR_WATCH) 안내를 보고서 지침에 더해서 지침 전문이 든 고정 인자 3건이 함께 달라짐"
-    },
-    {
-      "file": "test/fixtures/argv-golden.json",
-      "case": "글/보고 지침 4",
-      "reason": "감시 마커(PR_WATCH·MR_WATCH) 안내를 보고서 지침에 더해서 지침 전문이 든 고정 인자 3건이 함께 달라짐"
-    },
-    {
-      "file": "test/fixtures/argv-golden.json",
-      "case": "글/보고 지침 5",
-      "reason": "감시 마커(PR_WATCH·MR_WATCH) 안내를 보고서 지침에 더해서 지침 전문이 든 고정 인자 3건이 함께 달라짐"
-    }
-  ],
+  "cases": [],
   "lines": [
     {
+      "file": "test/review-upgrade.test.js",
+      "line": "  const historyFile = path.join(state, \"review.json\");",
+      "reason": "검토 이력·등록부를 review.json 직접 읽기에서 bot.store.loadReview()로 바꿔 SQLite(state.db)·JSON 폴백 양쪽 경로를 함께 본다"
+    },
+    {
+      "file": "test/review-upgrade.test.js",
+      "line": "  assert.ok(fs.existsSync(historyFile), \"검토 이력 파일 생성\");",
+      "reason": "검토 이력·등록부를 review.json 직접 읽기에서 bot.store.loadReview()로 바꿔 SQLite(state.db)·JSON 폴백 양쪽 경로를 함께 본다"
+    },
+    {
+      "file": "test/review-upgrade.test.js",
+      "line": "  const history = JSON.parse(fs.readFileSync(historyFile, \"utf8\"));",
+      "reason": "검토 이력·등록부를 review.json 직접 읽기에서 bot.store.loadReview()로 바꿔 SQLite(state.db)·JSON 폴백 양쪽 경로를 함께 본다"
+    },
+    {
+      "file": "test/review-upgrade.test.js",
+      "line": "// 검토 업그레이드 시험: 로컬 역할별 모델, JSON 스키마 판정·형식 재시도, review.json 이력·비용 기록.",
+      "reason": "주석의 저장 파일 표기를 state.db·JSON 폴백에 맞게 갱신"
+    },
+    {
       "file": "test/startup.test.js",
-      "line": "for (const f of [\"bot.js\", \"ml.js\", \"security.js\", \"autoguard.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
-      "reason": "새 감시 모듈(github-watch.js·gitlab-watch.js)을 봇 임시 폴더 복사 목록에 더해서 기존 줄이 함께 달라짐"
+      "line": "for (const f of [\"bot.js\", \"ml.js\", \"security.js\", \"autoguard.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"github-watch.js\", \"gitlab-watch.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
+      "reason": "복사 목록에 store.js를 더함 — bot.js가 store.js를 불러오므로 복사에 빠지면 시험이 깨진다"
     },
     {
       "file": "test/discord-glue.test.js",
-      "line": "  for (const f of [\"bot.js\", \"ml.js\", \"security.js\", \"autoguard.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
-      "reason": "새 감시 모듈(github-watch.js·gitlab-watch.js)을 봇 임시 폴더 복사 목록에 더해서 기존 줄이 함께 달라짐"
+      "line": "  for (const f of [\"bot.js\", \"ml.js\", \"security.js\", \"autoguard.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"github-watch.js\", \"gitlab-watch.js\"]) fs.copyFileSync(path.join(repo, f), path.join(botDir, f));",
+      "reason": "복사 목록에 store.js를 더함 — bot.js가 store.js를 불러오므로 복사에 빠지면 시험이 깨진다"
     },
     {
       "file": "test/crossplatform.test.js",
-      "line": "    for (const f of [\"bot.js\", \"ml.js\", \"security.js\", \"autoguard.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(dir, f));",
-      "reason": "새 감시 모듈(github-watch.js·gitlab-watch.js)을 봇 임시 폴더 복사 목록에 더해서 기존 줄이 함께 달라짐"
+      "line": "    for (const f of [\"bot.js\", \"ml.js\", \"security.js\", \"autoguard.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"github-watch.js\", \"gitlab-watch.js\", \"package.json\"]) fs.copyFileSync(path.join(repo, f), path.join(dir, f));",
+      "reason": "복사 목록에 store.js를 더함 — bot.js가 store.js를 불러오므로 복사에 빠지면 시험이 깨진다"
     },
     {
       "file": "test/local-agent.test.js",
-      "line": "for (const f of [\"bot.js\", \"ml.js\", \"security.js\", \"autoguard.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"package.json\"]) {",
-      "reason": "새 감시 모듈(github-watch.js·gitlab-watch.js)을 봇 임시 폴더 복사 목록에 더해서 기존 줄이 함께 달라짐"
+      "line": "for (const f of [\"bot.js\", \"ml.js\", \"security.js\", \"autoguard.js\", \"remote.js\", \"local-agent.js\", \"autonomy.js\", \"backup-report.js\", \"web-tools.js\", \"server-admin.js\", \"learning.js\", \"web-learning.js\", \"weather.js\", \"transit.js\", \"updates.js\", \"ui.js\", \"version.js\", \"github-watch.js\", \"gitlab-watch.js\", \"package.json\"]) {",
+      "reason": "복사 목록에 store.js를 더함 — bot.js가 store.js를 불러오므로 복사에 빠지면 시험이 깨진다"
     }
   ],
   "tools": []
