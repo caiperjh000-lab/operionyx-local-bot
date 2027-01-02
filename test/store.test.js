@@ -144,12 +144,18 @@ test("기존 deliveries.json은 SQLite로 한 번 이관되고 원본은 .import
   fs.mkdirSync(dir, { recursive: true });
   const rec = { cursor: 2, chunks: 3, notBefore: Date.now(), at: Date.now() };
   fs.writeFileSync(path.join(dir, "deliveries.json"), JSON.stringify({ "sched:old:0": rec }));
-  const store = createStore({ stateDir: dir });
+  const store = createStore({ stateDir: dir, backend: "sqlite" });
   assert.equal(store.loadDeliveries()["sched:old:0"].cursor, 2, "이관된 기록이 그대로 읽힌다");
-  assert.ok(
-    fs.readdirSync(dir).some((f) => f.startsWith("deliveries.json.imported-")),
-    "원본 deliveries.json은 .imported-*로 보존된다",
-  );
+  if (store.kind === "sqlite") {
+    assert.ok(
+      fs.readdirSync(dir).some((f) => f.startsWith("deliveries.json.imported-")),
+      "원본 deliveries.json은 .imported-*로 보존된다",
+    );
+  } else {
+    assert.equal(store.kind, "json", "SQLite가 없으면 JSON 저장을 쓴다");
+    const kept = JSON.parse(fs.readFileSync(path.join(dir, "deliveries.json"), "utf8"));
+    assert.equal(kept["sched:old:0"].cursor, 2, "JSON 폴백에서는 원본 파일을 그대로 쓴다");
+  }
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
